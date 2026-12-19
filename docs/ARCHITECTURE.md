@@ -1,7 +1,7 @@
 # ARCHITECTURE — local_harness
 
 > Живой документ, главный в репозитории. Обновляется при **каждом** изменении архитектуры, стека, инструментов, навыков или протокола.
-> Последнее обновление: **2026-12-20**, фаза 1 (каркас монорепо).
+> Последнее обновление: **2026-12-20**, фаза 1 (P1-02 модельный слой).
 
 ## 1. Суть проекта
 
@@ -28,7 +28,7 @@
 | Монорепо | pnpm + Turborepo + TS 7 + Vitest + Biome, `scripts/check-layers.mjs` (ADR-0001) | ✅ готово |
 | Замеры (фаза 0) | `evals/` (probe, мини-агент, 24 задачи), `docs/evals/phase0.md` | 🟨 в работе: прогоны 1–2 (qwen3.8-27b), нужен набор v2 |
 | Протокол UI↔ядро | `packages/protocol` | 🟨 заглушка (`PROTOCOL_VERSION`) |
-| Модельный слой | `packages/model` | 🟨 заглушка (`normalizeReasoningEffort`, BUG-002) |
+| Модельный слой | `packages/model` | ✅ P1-02: Chat Completions, стрим, повторы, discovery, ремонт вызовов, профили (§15) |
 | Ядро `harnessd` | `packages/core` | 🟨 заглушка (`harnessHome`, проверка node:sqlite + FTS5) |
 | Инструменты | `packages/tools` | 🟨 заглушка (`truncateHeadTail`) |
 | Песочница | `packages/sandbox` | ⬜ план |
@@ -206,6 +206,8 @@ LM Studio        Seatbelt /         py-sidecar (uv)     Playwright ⇄ CDP ⇄
 | D-016 | 2026-12-20 | Сборка `tsc → dist` (TypeScript 7.1), а не запуск .ts напрямую | принято (владелец), ADR-0001 |
 | D-017 | 2026-12-20 | pnpm + Turborepo | принято (владелец), ADR-0001 |
 | D-018 | 2026-12-20 | Пакеты фазы 1: protocol, model, tools, core, cli. Остальные (sandbox, memory, mcp-host, browser, ui-kit, desktop) создаются в своей фазе, пустые заглушки заранее не нужны | принято |
+| D-019 | 2026-12-20 | Клиент модели на встроенном `fetch` без SDK; повторы только до начала ответа; `chat()` = дочитанный `stream()` (один путь кода) | принято |
+| D-020 | 2026-12-20 | Профили моделей пока в TS (`profiles.ts`, типизированы), а не YAML в `profiles/`, как в исследовании. Вынести в файлы, когда понадобятся пользовательские профили | принято |
 
 Крупные решения дополнительно оформляются в `docs/adr/`.
 
@@ -218,6 +220,41 @@ LM Studio        Seatbelt /         py-sidecar (uv)     Playwright ⇄ CDP ⇄
 | Монорепо `harness/` | репозиторий `local_harness` | только имя |
 | Лицензия не выбрана | репозиторий публичный | выбрана Apache-2.0 (D-008) |
 | Только macOS | проект для всех | платформенные интерфейсы (D-010, §14) |
+
+## 15. Модельный слой (`@harness/model`)
+
+```mermaid
+flowchart LR
+  Core[core / runner] -->|ChatRequest| C[ChatCompletionsClient]
+  C -->|POST /v1/chat/completions, stream| LM[LM Studio]
+  LM -->|SSE| P[readSseData] --> A[сборка дельт:<br/>text · reasoning · tool_calls]
+  A -->|StreamEvent ... done| Core
+  Core -->|нет tool_calls| R[extractTextToolCalls<br/>ремонт текстовых вызовов]
+  Core -->|аргументы| V[validateToolArgs]
+  D[discoverModels<br/>GET /api/v1/models] --> Core
+  PR[profileFor] --> Core
+```
+
+| Модуль | Назначение |
+|---|---|
+| `types.ts` | `ModelClient`, `ChatRequest`, `ChatMessage`, `ToolCall`, `StreamEvent`, `ChatResult` |
+| `chat-completions.ts` | клиент на `fetch`: стрим SSE, сборка `tool_calls` из дельт, TTFT, usage |
+| `errors.ts` | `ModelError`: `http`, `network`, `timeout`, `aborted`, `stream_interrupted`, `protocol` |
+| `sse.ts` | парсер SSE (UTF-8 между чанками, CRLF, многострочный `data`) |
+| `discovery.ts` | модели LM Studio: загружена ли, контекст, слоты, tool use, vision, reasoning; fallback на `/v1/models` |
+| `repair.ts` | восстановление вызовов из текста (`<tool_call>`, Qwen XML, JSON) и проверка аргументов по схеме с примером |
+| `profiles.ts` | профили по замерам: reasoning `none` для механики и `low` для планирования, контекст 64K, компакция 60% |
+| `reasoning.ts` | `off → none`, `on → medium` (BUG-002) |
+
+| Политика | Значение |
+|---|---|
+| Повторы | до 4, экспоненциальная задержка с jitter, только **до** начала ответа: сеть, таймаут, 408/429/5xx |
+| 4xx | без повтора, сообщение сервера передаётся как есть |
+| Обрыв стрима | `stream_interrupted`; продолжение синтетической инструкцией — задача runner (P1-04) |
+| Таймаут | 30 мин на запрос (долгий prefill на локальной модели) |
+| Токен | передаётся в конструктор; хранение (Keychain/env) — в core |
+
+Тесты: 28 юнит-тестов на настоящем локальном HTTP-сервере (без моков `fetch`) и 4 интеграционных против LM Studio (`HARNESS_IT_BASE_URL`), все проходят на `qwen3.8-27b`.
 
 ## 14. Платформенные интерфейсы
 

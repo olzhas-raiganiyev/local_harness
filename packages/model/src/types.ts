@@ -1,0 +1,67 @@
+import type { ReasoningEffort } from "./reasoning.js";
+
+/** JSON Schema параметров инструмента (как в OpenAI tools). */
+export type JsonSchema = Record<string, unknown>;
+
+export interface ToolSchema {
+  name: string;
+  description: string;
+  parameters: JsonSchema;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  /** Сырые аргументы — строка JSON, как её прислала модель. */
+  arguments: string;
+}
+
+export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
+export type ChatMessage =
+  | { role: "system"; content: string }
+  | { role: "user"; content: string | ContentPart[] }
+  | { role: "assistant"; content: string | null; toolCalls?: ToolCall[] }
+  | { role: "tool"; toolCallId: string; content: string };
+
+export interface ChatRequest {
+  model: string;
+  messages: ChatMessage[];
+  tools?: ToolSchema[];
+  toolChoice?: "auto" | "none" | "required";
+  reasoningEffort?: ReasoningEffort;
+  maxTokens?: number;
+  temperature?: number;
+}
+
+export interface Usage {
+  promptTokens: number;
+  completionTokens: number;
+}
+
+export interface ChatResult {
+  content: string;
+  reasoning: string;
+  toolCalls: ToolCall[];
+  finishReason: string | null;
+  usage: Usage | null;
+  timings: { ttftMs: number | null; totalMs: number };
+}
+
+export type StreamEvent =
+  | { type: "text"; delta: string }
+  | { type: "reasoning"; delta: string }
+  | { type: "tool_call"; index: number; name?: string; argumentsDelta: string }
+  | { type: "done"; result: ChatResult };
+
+export interface CallOptions {
+  signal?: AbortSignal;
+}
+
+/** Единый интерфейс модели для ядра. Адаптеры: Chat Completions (основной), позже Responses и Anthropic. */
+export interface ModelClient {
+  /** Стрим событий; последнее событие — `done` с полным результатом. */
+  stream(req: ChatRequest, opts?: CallOptions): AsyncGenerator<StreamEvent, ChatResult>;
+  /** Полный ответ (внутри — тот же стрим). */
+  chat(req: ChatRequest, opts?: CallOptions): Promise<ChatResult>;
+}

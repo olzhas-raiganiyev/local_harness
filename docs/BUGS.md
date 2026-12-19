@@ -6,6 +6,7 @@
 
 | ID | Дата | Кратко | Статус |
 |---|---|---|---|
+| BUG-008 | 2026-12-20 | `TextDecoderStream` не проходил проверку типов с `@types/node` 26 | ✅ исправлен |
 | BUG-007 | 2026-12-20 | Biome 2.6 переформатировал бы Markdown-документацию | ✅ исправлен |
 | BUG-006 | 2026-12-20 | corepack 0.28 не мог скачать pnpm: устаревшие ключи подписи | ✅ исправлен |
 | BUG-005 | 2026-12-20 | Отчёты прогонов перезаписывали друг друга (точка в `qwen3.8`) | ✅ исправлен |
@@ -13,6 +14,20 @@
 | BUG-003 | 2026-12-20 | `.gitignore` прятал фикстуры задач (`*.log`, `build/`) | ✅ исправлен |
 | BUG-002 | 2026-12-20 | `reasoning_effort: "off"` → HTTP 400 в LM Studio | ✅ обойдён |
 | BUG-001 | 2026-12-20 | Комментарии в конце строки ломали `.gitignore` | ✅ исправлен |
+
+---
+
+## BUG-008 — `TextDecoderStream` и типы Node 26
+
+| Поле | Значение |
+|---|---|
+| Дата | 2026-12-20 |
+| Где | `packages/model/src/sse.ts` |
+| Симптом | `tsc`: TS2345 — `TextDecoderStream` не совместим с `ReadableWritablePair<string, Uint8Array<ArrayBufferLike>>`. Тесты при этом проходили (Vitest типы не проверяет) |
+| Причина | Дженерик `Uint8Array<ArrayBufferLike>` в `@types/node` 26 не совпадает с типом `pipeThrough` для `TextDecoderStream` |
+| Решение | Чтение через `getReader()` + `TextDecoder.decode(value, { stream: true })`; тест на кириллицу, разрезанную между чанками |
+| Профилактика | `pnpm check` включает `typecheck`, а не только тесты |
+| Коммит | этот коммит |
 
 ---
 

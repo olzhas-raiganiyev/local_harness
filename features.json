@@ -41,7 +41,7 @@
       "id": "P1-02",
       "phase": 1,
       "name": "packages/model: Chat Completions + discovery + ремонт tool calls",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-03",
