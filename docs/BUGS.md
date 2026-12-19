@@ -6,7 +6,22 @@
 
 | ID | Дата | Кратко | Статус |
 |---|---|---|---|
+| BUG-002 | 2026-12-20 | `reasoning_effort: "off"` → HTTP 400 в LM Studio | ✅ обойдён |
 | BUG-001 | 2026-12-20 | Комментарии в конце строки ломали `.gitignore` | ✅ исправлен |
+
+---
+
+## BUG-002 — `reasoning_effort: "off"` → HTTP 400 в LM Studio
+
+| Поле | Значение |
+|---|---|
+| Дата | 2026-12-20 |
+| Где | LM Studio Chat Completions, `qwen/qwen3.8-27b`; фаза 0 |
+| Симптом | Запрос с `reasoning_effort: "off"` возвращает HTTP 400. `reasoning: {effort: "off"}` и `chat_template_kwargs.enable_thinking: false` не отключают рассуждения |
+| Причина | `GET /api/v1/models` в `capabilities.reasoning.allowed_options` перечисляет `off`/`on`, а Chat API принимает только `none, minimal, low, medium, high, xhigh` |
+| Решение | Отключать рассуждения через `reasoning_effort: "none"`: 3 токена и 0,6 с против 58–125 токенов и 3–6 с |
+| Профилактика | В `packages/model` преобразовывать `off → none`, `on → medium`; контрактный тест на допустимые значения |
+| Коммит | этот коммит |
 
 ---
 
