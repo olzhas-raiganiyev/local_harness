@@ -1,0 +1,131 @@
+import { z } from "zod";
+
+/** Идентификаторы — непрозрачные строки, их выдаёт ядро. */
+export const ThreadId = z.string().min(1);
+export const TurnId = z.string().min(1);
+export const ItemId = z.string().min(1);
+/** Время — ISO 8601 в UTC. */
+export const Timestamp = z.iso.datetime();
+
+export const Thread = z.object({
+  id: ThreadId,
+  title: z.string(),
+  /** Абсолютный путь рабочей папки (проекта). */
+  cwd: z.string().startsWith("/"),
+  model: z.string(),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  archived: z.boolean(),
+  /** Форк: от какого треда и элемента. */
+  forkedFrom: z.object({ threadId: ThreadId, itemId: ItemId.optional() }).optional(),
+});
+export type Thread = z.infer<typeof Thread>;
+
+export const TurnStatus = z.enum(["queued", "running", "completed", "interrupted", "failed"]);
+export type TurnStatus = z.infer<typeof TurnStatus>;
+
+/** Режим нового промпта, пока агент занят (OpenCode): steer — вмешаться в текущий ход, queue — после него. */
+export const TurnMode = z.enum(["steer", "queue"]);
+export type TurnMode = z.infer<typeof TurnMode>;
+
+export const Turn = z.object({
+  id: TurnId,
+  threadId: ThreadId,
+  status: TurnStatus,
+  mode: TurnMode,
+  createdAt: Timestamp,
+  startedAt: Timestamp.optional(),
+  endedAt: Timestamp.optional(),
+  error: z.string().optional(),
+});
+export type Turn = z.infer<typeof Turn>;
+
+export const ApprovalDecision = z.enum(["accept", "acceptForSession", "decline", "cancel"]);
+export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
+
+export const ApprovalAction = z.object({
+  kind: z.enum(["command", "fileWrite", "network", "tool"]),
+  /** Короткая строка для карточки: «bash: rm -rf build/». */
+  summary: z.string(),
+  /** Подробности: команда, путь, diff, URL. */
+  detail: z.string().optional(),
+  /** Правило, которое сработало (allow/ask/deny), для варианта «всегда для этого правила». */
+  rule: z.string().optional(),
+});
+export type ApprovalAction = z.infer<typeof ApprovalAction>;
+
+const itemBase = {
+  id: ItemId,
+  threadId: ThreadId,
+  turnId: TurnId,
+  createdAt: Timestamp,
+};
+
+export const UserMessageItem = z.object({
+  ...itemBase,
+  type: z.literal("userMessage"),
+  text: z.string(),
+  /** Абсолютные пути вложений (файлы, картинки). */
+  attachments: z.array(z.string()).optional(),
+});
+
+export const AgentMessageItem = z.object({ ...itemBase, type: z.literal("agentMessage"), text: z.string() });
+
+export const ReasoningItem = z.object({ ...itemBase, type: z.literal("reasoning"), text: z.string() });
+
+export const ToolCallStatus = z.enum(["pending", "running", "completed", "failed"]);
+
+export const ToolCallItem = z.object({
+  ...itemBase,
+  type: z.literal("toolCall"),
+  callId: z.string(),
+  tool: z.string(),
+  /** Сырые аргументы — строка JSON, как прислала модель. */
+  arguments: z.string(),
+  status: ToolCallStatus,
+  /** Канал content — то, что увидела модель (OpenCode: output/content/metadata). */
+  content: z.string().optional(),
+  /** Канал metadata — для UI-карточки (exit code, число строк, превью). */
+  metadata: z.record(z.string(), z.unknown()).optional(),
+  /** Вызов восстановлен ремонтом из текста. */
+  repaired: z.boolean().optional(),
+});
+
+export const FileChangeItem = z.object({
+  ...itemBase,
+  type: z.literal("fileChange"),
+  path: z.string().startsWith("/"),
+  kind: z.enum(["create", "modify", "delete", "move"]),
+  /** Unified diff (для create/modify). */
+  diff: z.string().optional(),
+  movedTo: z.string().optional(),
+});
+
+export const ApprovalRequestItem = z.object({
+  ...itemBase,
+  type: z.literal("approvalRequest"),
+  requestId: z.string(),
+  action: ApprovalAction,
+  decision: ApprovalDecision.optional(),
+});
+
+export const CompactionItem = z.object({
+  ...itemBase,
+  type: z.literal("compaction"),
+  /** Резюме по шаблону «Цель / Прогресс / Решения / Файлы / Следующие шаги / Критичный контекст». */
+  summary: z.string(),
+  tokensBefore: z.number().int().nonnegative(),
+  tokensAfter: z.number().int().nonnegative(),
+});
+
+export const Item = z.discriminatedUnion("type", [
+  UserMessageItem,
+  AgentMessageItem,
+  ReasoningItem,
+  ToolCallItem,
+  FileChangeItem,
+  ApprovalRequestItem,
+  CompactionItem,
+]);
+export type Item = z.infer<typeof Item>;
+export type ItemType = Item["type"];

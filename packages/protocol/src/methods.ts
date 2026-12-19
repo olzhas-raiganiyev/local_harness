@@ -1,0 +1,121 @@
+import { z } from "zod";
+import { DurableEvent, ItemDelta } from "./events.js";
+import { ApprovalAction, ApprovalDecision, ItemId, Thread, ThreadId, TurnId, TurnMode } from "./items.js";
+
+const Empty = z.object({}).strict();
+
+/** Запросы клиент → сервер. */
+export const ClientRequests = {
+  "thread/start": {
+    params: z.object({
+      cwd: z.string().startsWith("/"),
+      model: z.string().optional(),
+      title: z.string().optional(),
+    }),
+    result: z.object({ thread: Thread }),
+  },
+  "thread/resume": {
+    params: z.object({ threadId: ThreadId }),
+    result: z.object({ thread: Thread, lastSeq: z.number().int().nonnegative() }),
+  },
+  "thread/fork": {
+    params: z.object({ threadId: ThreadId, fromItemId: ItemId.optional() }),
+    result: z.object({ thread: Thread }),
+  },
+  "thread/archive": {
+    params: z.object({ threadId: ThreadId }),
+    result: Empty,
+  },
+  "thread/list": {
+    params: z.object({ includeArchived: z.boolean().optional() }),
+    result: z.object({ threads: z.array(Thread) }),
+  },
+  /** Replay durable-событий после seq. После ответа сервер шлёт живые события с seq > syncSeq. */
+  "thread/events": {
+    params: z.object({ threadId: ThreadId, after: z.number().int().nonnegative() }),
+    result: z.object({ events: z.array(DurableEvent), syncSeq: z.number().int().nonnegative() }),
+  },
+  /** Возвращается сразу после записи в inbox, не дожидаясь хода агента. */
+  "turn/start": {
+    params: z.object({
+      threadId: ThreadId,
+      text: z.string().min(1),
+      mode: TurnMode.default("queue"),
+      attachments: z.array(z.string().startsWith("/")).optional(),
+    }),
+    result: z.object({ turnId: TurnId }),
+  },
+  "turn/interrupt": {
+    params: z.object({ threadId: ThreadId, turnId: TurnId.optional() }),
+    result: Empty,
+  },
+} as const;
+
+/** Уведомления сервер → клиент. */
+export const ServerNotifications = {
+  "thread/event": DurableEvent,
+  "item/delta": ItemDelta,
+} as const;
+
+/**
+ * Запросы сервер → клиент. Ход агента стоит на паузе, пока клиент не ответит (Codex).
+ * Варианты ответа: один раз / всегда для этого правила в сессии / отказать / отменить ход.
+ */
+export const ServerRequests = {
+  "approval/request": {
+    params: z.object({
+      threadId: ThreadId,
+      turnId: TurnId,
+      itemId: ItemId,
+      requestId: z.string(),
+      action: ApprovalAction,
+    }),
+    result: z.object({ decision: ApprovalDecision }),
+  },
+} as const;
+
+export type ClientMethod = keyof typeof ClientRequests;
+export type ServerNotificationMethod = keyof typeof ServerNotifications;
+export type ServerRequestMethod = keyof typeof ServerRequests;
+
+export type ClientParams<M extends ClientMethod> = z.input<(typeof ClientRequests)[M]["params"]>;
+export type ClientResult<M extends ClientMethod> = z.infer<(typeof ClientRequests)[M]["result"]>;
+export type NotificationParams<M extends ServerNotificationMethod> = z.infer<(typeof ServerNotifications)[M]>;
+export type ServerParams<M extends ServerRequestMethod> = z.infer<(typeof ServerRequests)[M]["params"]>;
+export type ServerResult<M extends ServerRequestMethod> = z.infer<(typeof ServerRequests)[M]["result"]>;
+
+export function isClientMethod(m: string): m is ClientMethod {
+  return Object.hasOwn(ClientRequests, m);
+}
+
+export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+function fmt(e: z.ZodError): string {
+  return e.issues.map((i) => `${i.path.join(".") || "(корень)"}: ${i.message}`).join("; ");
+}
+
+/** Проверка параметров запроса клиента (на стороне сервера). */
+export function parseClientParams<M extends ClientMethod>(
+  method: M,
+  params: unknown,
+): ParseResult<z.infer<(typeof ClientRequests)[M]["params"]>> {
+  const r = ClientRequests[method].params.safeParse(params ?? {});
+  return r.success ? { ok: true, value: r.data as never } : { ok: false, error: fmt(r.error) };
+}
+
+/** Проверка результата (на стороне клиента). */
+export function parseClientResult<M extends ClientMethod>(
+  method: M,
+  result: unknown,
+): ParseResult<ClientResult<M>> {
+  const r = ClientRequests[method].result.safeParse(result);
+  return r.success ? { ok: true, value: r.data as never } : { ok: false, error: fmt(r.error) };
+}
+
+export function parseNotification<M extends ServerNotificationMethod>(
+  method: M,
+  params: unknown,
+): ParseResult<NotificationParams<M>> {
+  const r = ServerNotifications[method].safeParse(params);
+  return r.success ? { ok: true, value: r.data as never } : { ok: false, error: fmt(r.error) };
+}

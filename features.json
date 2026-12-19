@@ -47,7 +47,7 @@
       "id": "P1-03",
       "phase": 1,
       "name": "packages/protocol: zod-схемы Thread/Turn/Item + JSON Schema",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-04",

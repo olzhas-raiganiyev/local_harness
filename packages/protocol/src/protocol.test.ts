@@ -1,0 +1,202 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { DurableEvent, ItemDelta } from "./events.js";
+import { Item, type Thread } from "./items.js";
+import { protocolJsonSchema } from "./json-schema.js";
+import { RpcMessage, RpcRequest } from "./jsonrpc.js";
+import {
+  ClientRequests,
+  isClientMethod,
+  parseClientParams,
+  parseClientResult,
+  parseNotification,
+  ServerRequests,
+} from "./methods.js";
+
+const AT = "2026-12-20T10:00:00.000Z";
+const base = { threadId: "t1", turnId: "u1", createdAt: AT };
+const thread: Thread = {
+  id: "t1",
+  title: "Демо",
+  cwd: "/Users/demo/project",
+  model: "qwen/qwen3.8-27b",
+  createdAt: AT,
+  updatedAt: AT,
+  archived: false,
+};
+
+/** Сериализация через JSON и обратно не должна ничего терять. */
+function roundtrip<T>(schema: { parse: (v: unknown) => T }, value: T): void {
+  expect(schema.parse(JSON.parse(JSON.stringify(value)))).toEqual(value);
+}
+
+describe("Item: все типы проходят roundtrip", () => {
+  const items: Item[] = [
+    { ...base, id: "i1", type: "userMessage", text: "Почини тесты", attachments: ["/Users/demo/a.png"] },
+    { ...base, id: "i2", type: "agentMessage", text: "Готово" },
+    { ...base, id: "i3", type: "reasoning", text: "думаю" },
+    {
+      ...base,
+      id: "i4",
+      type: "toolCall",
+      callId: "c1",
+      tool: "bash",
+      arguments: '{"command":"ls"}',
+      status: "completed",
+      content: "exit=0\na.txt",
+      metadata: { exitCode: 0 },
+      repaired: true,
+    },
+    { ...base, id: "i5", type: "fileChange", path: "/Users/demo/a.py", kind: "modify", diff: "@@ -1 +1 @@" },
+    {
+      ...base,
+      id: "i6",
+      type: "approvalRequest",
+      requestId: "r1",
+      action: { kind: "command", summary: "bash: rm -rf build/", rule: "bash:rm *" },
+      decision: "acceptForSession",
+    },
+    { ...base, id: "i7", type: "compaction", summary: "Цель: …", tokensBefore: 40000, tokensAfter: 9000 },
+  ];
+  for (const item of items) it(item.type, () => roundtrip(Item, item));
+});
+
+describe("Item: невалидное отклоняется", () => {
+  it("неизвестный тип", () => {
+    expect(Item.safeParse({ ...base, id: "x", type: "videoCall" }).success).toBe(false);
+  });
+  it("относительный путь в fileChange", () => {
+    expect(
+      Item.safeParse({ ...base, id: "x", type: "fileChange", path: "a.py", kind: "create" }).success,
+    ).toBe(false);
+  });
+  it("время не ISO", () => {
+    expect(
+      Item.safeParse({ ...base, createdAt: "вчера", id: "x", type: "agentMessage", text: "" }).success,
+    ).toBe(false);
+  });
+});
+
+describe("события", () => {
+  it("durable-событие с seq: roundtrip", () => {
+    roundtrip(DurableEvent, { seq: 7, threadId: "t1", at: AT, type: "thread/started", thread });
+    roundtrip(DurableEvent, {
+      seq: 8,
+      threadId: "t1",
+      at: AT,
+      type: "turn/completed",
+      turnId: "u1",
+      status: "interrupted",
+    });
+  });
+  it("turn/completed не принимает статус running", () => {
+    expect(
+      DurableEvent.safeParse({
+        seq: 1,
+        threadId: "t1",
+        at: AT,
+        type: "turn/completed",
+        turnId: "u1",
+        status: "running",
+      }).success,
+    ).toBe(false);
+  });
+  it("отрицательный seq отклоняется", () => {
+    expect(DurableEvent.safeParse({ seq: -1, threadId: "t1", at: AT, type: "thread/archived" }).success).toBe(
+      false,
+    );
+  });
+  it("дельта", () => {
+    roundtrip(ItemDelta, { threadId: "t1", turnId: "u1", itemId: "i2", kind: "text", text: "При" });
+  });
+});
+
+describe("методы клиента", () => {
+  it("turn/start: mode по умолчанию queue", () => {
+    const r = parseClientParams("turn/start", { threadId: "t1", text: "привет" });
+    expect(r).toEqual({ ok: true, value: { threadId: "t1", text: "привет", mode: "queue" } });
+  });
+  it("thread/start: относительный cwd → понятная ошибка с путём поля", () => {
+    const r = parseClientParams("thread/start", { cwd: "project" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/^cwd:/);
+  });
+  it("thread/archive: лишние поля в результате отклоняются", () => {
+    expect(parseClientResult("thread/archive", {}).ok).toBe(true);
+    expect(parseClientResult("thread/archive", { extra: 1 }).ok).toBe(false);
+  });
+  it("thread/events: replay + syncSeq", () => {
+    const r = parseClientResult("thread/events", {
+      events: [{ seq: 1, threadId: "t1", at: AT, type: "turn/started", turnId: "u1" }],
+      syncSeq: 1,
+    });
+    expect(r.ok).toBe(true);
+  });
+  it("isClientMethod", () => {
+    expect(isClientMethod("thread/start")).toBe(true);
+    expect(isClientMethod("toString")).toBe(false);
+    expect(isClientMethod("rm/everything")).toBe(false);
+  });
+  it("у каждого метода есть params и result", () => {
+    for (const [m, s] of Object.entries({ ...ClientRequests, ...ServerRequests })) {
+      expect(s.params, m).toBeDefined();
+      expect(s.result, m).toBeDefined();
+    }
+  });
+});
+
+describe("уведомления и approvals", () => {
+  it("thread/event проверяется схемой DurableEvent", () => {
+    expect(
+      parseNotification("thread/event", { seq: 1, threadId: "t1", at: AT, type: "thread/archived" }).ok,
+    ).toBe(true);
+    expect(parseNotification("thread/event", { type: "thread/archived" }).ok).toBe(false);
+  });
+  it("approval/request → решение из четырёх вариантов", () => {
+    const { params, result } = ServerRequests["approval/request"];
+    expect(
+      params.safeParse({
+        threadId: "t1",
+        turnId: "u1",
+        itemId: "i6",
+        requestId: "r1",
+        action: { kind: "fileWrite", summary: "write /Users/demo/a.py" },
+      }).success,
+    ).toBe(true);
+    for (const d of ["accept", "acceptForSession", "decline", "cancel"]) {
+      expect(result.safeParse({ decision: d }).success).toBe(true);
+    }
+    expect(result.safeParse({ decision: "maybe" }).success).toBe(false);
+  });
+});
+
+describe("JSON-RPC конверт", () => {
+  it("запрос, уведомление, ответ, ошибка", () => {
+    expect(RpcMessage.safeParse({ jsonrpc: "2.0", id: 1, method: "thread/list", params: {} }).success).toBe(
+      true,
+    );
+    expect(RpcMessage.safeParse({ jsonrpc: "2.0", method: "item/delta", params: {} }).success).toBe(true);
+    expect(RpcMessage.safeParse({ jsonrpc: "2.0", id: 1, result: {} }).success).toBe(true);
+    expect(
+      RpcMessage.safeParse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse" } }).success,
+    ).toBe(true);
+  });
+  it("версия не 2.0 отклоняется", () => {
+    expect(RpcRequest.safeParse({ jsonrpc: "1.0", id: 1, method: "x" }).success).toBe(false);
+  });
+});
+
+describe("JSON Schema", () => {
+  it("закоммиченный schema/protocol.schema.json актуален (иначе: pnpm --filter @harness/protocol schema)", () => {
+    const committed = JSON.parse(
+      readFileSync(new URL("../schema/protocol.schema.json", import.meta.url), "utf8"),
+    );
+    expect(committed).toEqual(protocolJsonSchema());
+  });
+  it("все $ref указывают на существующие определения", () => {
+    const s = protocolJsonSchema() as { $defs: Record<string, unknown> };
+    const refs = [...JSON.stringify(s).matchAll(/"#\/\$defs\/([A-Za-z]+)"/g)].map((m) => m[1]);
+    const missing = refs.filter((r) => !(r && r in s.$defs));
+    expect(missing).toEqual([]);
+  });
+});

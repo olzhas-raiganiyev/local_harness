@@ -1,0 +1,65 @@
+import { z } from "zod";
+import {
+  ApprovalDecision,
+  Item,
+  ItemId,
+  Thread,
+  ThreadId,
+  Timestamp,
+  TurnId,
+  TurnMode,
+  TurnStatus,
+} from "./items.js";
+
+/**
+ * Durable-события треда: пишутся в журнал (SQLite, append-only) и имеют монотонный seq.
+ * UI после переподключения запрашивает thread/events {after: seq} и получает пропущенное (OpenCode).
+ */
+const durableBase = {
+  seq: z.number().int().nonnegative(),
+  threadId: ThreadId,
+  at: Timestamp,
+};
+
+export const DurableEvent = z.discriminatedUnion("type", [
+  z.object({ ...durableBase, type: z.literal("thread/started"), thread: Thread }),
+  z.object({ ...durableBase, type: z.literal("thread/archived") }),
+  z.object({
+    ...durableBase,
+    type: z.literal("turn/queued"),
+    turnId: TurnId,
+    mode: TurnMode,
+    text: z.string(),
+  }),
+  z.object({ ...durableBase, type: z.literal("turn/started"), turnId: TurnId }),
+  z.object({
+    ...durableBase,
+    type: z.literal("turn/completed"),
+    turnId: TurnId,
+    status: TurnStatus.extract(["completed", "interrupted", "failed"]),
+    error: z.string().optional(),
+  }),
+  z.object({ ...durableBase, type: z.literal("item/started"), item: Item }),
+  z.object({ ...durableBase, type: z.literal("item/completed"), item: Item }),
+  z.object({
+    ...durableBase,
+    type: z.literal("approval/resolved"),
+    requestId: z.string(),
+    decision: ApprovalDecision,
+  }),
+]);
+export type DurableEvent = z.infer<typeof DurableEvent>;
+export type DurableEventType = DurableEvent["type"];
+
+/**
+ * Эфемерная дельта: стрим текста, рассуждений, аргументов или вывода инструмента.
+ * Не пишется в журнал и не попадает в replay: итог приходит в item/completed.
+ */
+export const ItemDelta = z.object({
+  threadId: ThreadId,
+  turnId: TurnId,
+  itemId: ItemId,
+  kind: z.enum(["text", "reasoning", "toolArguments", "toolOutput"]),
+  text: z.string(),
+});
+export type ItemDelta = z.infer<typeof ItemDelta>;

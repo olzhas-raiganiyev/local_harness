@@ -10,7 +10,8 @@
       "!evals/runs",
       "!evals/results",
       "!.local",
-      "!**/*.md"
+      "!**/*.md",
+      "!packages/protocol/schema"
     ]
   },
   "formatter": {

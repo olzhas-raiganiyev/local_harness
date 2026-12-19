@@ -13,7 +13,7 @@
     },
     "test": {
       "dependsOn": ["^build"],
-      "inputs": ["src/**", "vitest.config.*"],
+      "inputs": ["src/**", "schema/**", "vitest.config.*"],
       "outputs": []
     },
     "clean": {

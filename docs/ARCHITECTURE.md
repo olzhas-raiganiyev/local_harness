@@ -1,7 +1,7 @@
 # ARCHITECTURE — local_harness
 
 > Живой документ, главный в репозитории. Обновляется при **каждом** изменении архитектуры, стека, инструментов, навыков или протокола.
-> Последнее обновление: **2026-12-20**, фаза 1 (P1-02 модельный слой).
+> Последнее обновление: **2026-12-20**, фаза 1 (P1-03 протокол).
 
 ## 1. Суть проекта
 
@@ -27,7 +27,7 @@
 | Лицензия | `LICENSE` (Apache-2.0), `NOTICE` | ✅ готово |
 | Монорепо | pnpm + Turborepo + TS 7 + Vitest + Biome, `scripts/check-layers.mjs` (ADR-0001) | ✅ готово |
 | Замеры (фаза 0) | `evals/` (probe, мини-агент, 24 задачи), `docs/evals/phase0.md` | 🟨 в работе: прогоны 1–2 (qwen3.8-27b), нужен набор v2 |
-| Протокол UI↔ядро | `packages/protocol` | 🟨 заглушка (`PROTOCOL_VERSION`) |
+| Протокол UI↔ядро | `packages/protocol` | ✅ P1-03: zod-схемы, JSON Schema, 26 контрактных тестов (ADR-0002) |
 | Модельный слой | `packages/model` | ✅ P1-02: Chat Completions, стрим, повторы, discovery, ремонт вызовов, профили (§15) |
 | Ядро `harnessd` | `packages/core` | 🟨 заглушка (`harnessHome`, проверка node:sqlite + FTS5) |
 | Инструменты | `packages/tools` | 🟨 заглушка (`truncateHeadTail`) |
@@ -137,17 +137,21 @@ LM Studio        Seatbelt /         py-sidecar (uv)     Playwright ⇄ CDP ⇄
 |---|---|
 | `skills/docx`, `pptx`, `xlsx`, `pdf` | ⬜ план, фаза 4 (пишем свои, код Anthropic не копируем) |
 
-## 8. Протокол (план)
+## 8. Протокол (реализован, ADR-0002)
 
-| Метод / событие | Направление |
-|---|---|
-| `thread/start · resume · fork · archive` | клиент → сервер |
-| `turn/start {mode: steer\|queue}` · `turn/interrupt` | клиент → сервер |
-| `thread/events {after: seq}` | клиент → сервер (replay) |
-| `item/started · delta · completed` | сервер → клиент |
-| `item/*/requestApproval` → `accept · acceptForSession · decline · cancel` | сервер → клиент |
+JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет) или stdio. Версия протокола `0.1.0`.
 
-Типы Item: `userMessage`, `agentMessage`, `reasoning`, `toolCall`, `fileChange`, `approvalRequest`, `compaction`. Схемы — zod, из них генерируются TS-типы и JSON Schema.
+| Метод / событие | Направление | Тип |
+|---|---|---|
+| `thread/start · resume · fork · archive · list` | клиент → сервер | запрос |
+| `turn/start {mode: steer\|queue}` → сразу `{turnId}` · `turn/interrupt` | клиент → сервер | запрос |
+| `thread/events {after: seq}` → `{events, syncSeq}` | клиент → сервер | replay |
+| `thread/event` (с `seq`, пишется в журнал) | сервер → клиент | уведомление |
+| `item/delta` (без `seq`, не пишется) | сервер → клиент | уведомление |
+| `approval/request` → `accept · acceptForSession · decline · cancel` | сервер → клиент | запрос, ход на паузе |
+
+Типы Item: `userMessage`, `agentMessage`, `reasoning`, `toolCall` (каналы `content`/`metadata`, флаг `repaired`), `fileChange`, `approvalRequest`, `compaction`.
+Схемы — zod 4 (`packages/protocol/src`). JSON Schema: `packages/protocol/schema/protocol.schema.json`, тест следит за её актуальностью.
 
 ## 9. Хранилище (план)
 
@@ -208,6 +212,8 @@ LM Studio        Seatbelt /         py-sidecar (uv)     Playwright ⇄ CDP ⇄
 | D-018 | 2026-12-20 | Пакеты фазы 1: protocol, model, tools, core, cli. Остальные (sandbox, memory, mcp-host, browser, ui-kit, desktop) создаются в своей фазе, пустые заглушки заранее не нужны | принято |
 | D-019 | 2026-12-20 | Клиент модели на встроенном `fetch` без SDK; повторы только до начала ответа; `chat()` = дочитанный `stream()` (один путь кода) | принято |
 | D-020 | 2026-12-20 | Профили моделей пока в TS (`profiles.ts`, типизированы), а не YAML в `profiles/`, как в исследовании. Вынести в файлы, когда понадобятся пользовательские профили | принято |
+| D-021 | 2026-12-20 | Одобрения — один метод `approval/request` с `action.kind`, а не отдельный метод на каждый тип, как у Codex | принято (ADR-0002) |
+| D-022 | 2026-12-20 | JSON Schema протокола коммитится; тест падает, если она отстала от zod-схем | принято (ADR-0002) |
 
 Крупные решения дополнительно оформляются в `docs/adr/`.
 

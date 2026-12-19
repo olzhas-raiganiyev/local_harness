@@ -2,6 +2,21 @@
 
 > Что изменилось, новое сверху. Одна запись на коммит или пуш.
 
+## 2026-12-20 — фаза 1, P1-03: протокол UI↔ядро
+
+**Добавлено в `@harness/protocol`** (zod 4.6)
+- `jsonrpc.ts` — конверт JSON-RPC 2.0 и коды ошибок
+- `items.ts` — Thread, Turn, 7 типов Item, ApprovalAction/Decision
+- `events.ts` — durable-события с `seq` и эфемерные дельты
+- `methods.ts` — 8 методов клиента, 2 уведомления, `approval/request`; функции проверки с понятными ошибками
+- `json-schema.ts` + `schema/protocol.schema.json` — JSON Schema с общими `$defs` (35 КБ вместо 164 КБ)
+- 26 контрактных тестов, включая тест актуальности схемы
+- `docs/adr/0002-protocol.md`
+
+**Изменено**
+- `docs/ARCHITECTURE.md` — §8 «Протокол» (реализован), D-021, D-022
+- `biome.json`, `turbo.json` — сгенерированная схема вне форматтера, входит во входы тестов
+
 ## 2026-12-20 — фаза 1, P1-02: модельный слой
 
 **Добавлено в `@harness/model`**
