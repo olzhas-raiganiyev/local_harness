@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Блокирует коммит секретов, баз и весов моделей. Правило описано в CLONE.md.
+set -eu
+
+staged="$(git diff --cached --name-only --diff-filter=ACMR)"
+
+blocked="$(printf '%s\n' "$staged" \
+  | grep -E '(^|/)\.env($|\.)|\.(pem|key|p12|db|sqlite3?|gguf|safetensors)$|(^|/)(secrets|\.local|\.harness)/' \
+  | grep -vE '\.env\.example$' || true)"
+
+if [ -n "$blocked" ]; then
+  echo "pre-commit: эти файлы нельзя коммитить:" >&2
+  printf '  %s\n' $blocked >&2
+  exit 1
+fi
+
+added="$(git diff --cached -U0 --no-color | grep -E '^\+[^+]' || true)"
+if printf '%s' "$added" | grep -qE '(gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)'; then
+  echo "pre-commit: в изменениях похоже на токен или ключ. Уберите его и храните в Keychain/.env." >&2
+  exit 1
+fi
+
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --no-banner
+fi

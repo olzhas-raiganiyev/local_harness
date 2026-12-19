@@ -1,0 +1,206 @@
+# ARCHITECTURE — local_harness
+
+> Живой документ, главный в репозитории. Обновляется при **каждом** изменении архитектуры, стека, инструментов, навыков или протокола.
+> Последнее обновление: **2026-12-20**, фаза 0 (подготовка).
+
+## 1. Суть проекта
+
+Локальный desktop-харнесс уровня Codex app / Claude Cowork, который работает на локальной LLM через LM Studio. Цель — открытый проект, которым может пользоваться любой владелец Mac на Apple silicon.
+
+**Главный принцип:** слабости маленькой модели компенсирует архитектура. Каждая «подпорка» — это **флаг**, а не жёсткий код. При смене модели флаги выключают по данным evals, ядро не переписывают.
+
+| Подпорка | Зачем | Флаг (план) |
+|---|---|---|
+| Ремонт tool calls | Модель печатает вызов текстом вместо настоящего вызова | `repair.toolCalls` |
+| ≤10 ядровых инструментов + отложенная загрузка | Точность выбора инструмента у ~3B активных | `tools.deferred` |
+| Замороженный префикс промпта | Prefill дорог: ~18 с на 37K токенов | `context.frozenPrefix` |
+| Ранняя компакция (~60% окна) | Окно 32–64K вместо 1M | `context.compactAt` |
+| «Сначала прочитай память» в промпте | Слабые модели сами память не используют | `memory.readFirst` |
+| Pending-очередь для самообучения | Защита памяти от отравления | `memory.pendingOnly` |
+| Отдельный скептичный evaluator | Модели перехваливают свою работу | `eval.reviewer` |
+
+## 2. Статус реализации
+
+| Слой | Пакет | Статус |
+|---|---|---|
+| Документация и git-правила | `docs/`, `CLONE.md`, `.githooks/` | ✅ готово |
+| Лицензия | `LICENSE` (Apache-2.0), `NOTICE` | ✅ готово |
+| Замеры (фаза 0) | `evals/` | ⬜ следующий шаг |
+| Протокол UI↔ядро | `packages/protocol` | ⬜ план |
+| Модельный слой | `packages/model` | ⬜ план |
+| Ядро `harnessd` | `packages/core` | ⬜ план |
+| Инструменты | `packages/tools` | ⬜ план |
+| Песочница | `packages/sandbox` | ⬜ план |
+| Память и навыки | `packages/memory` | ⬜ план |
+| MCP-хост | `packages/mcp-host` | ⬜ план |
+| Браузер | `packages/browser` | ⬜ план |
+| Desktop UI | `apps/desktop` | ⬜ план |
+| CLI | `apps/cli` | ⬜ план |
+| Python-сайдкар | `sidecars/py-capabilities` | ⬜ план |
+
+Легенда: ✅ готово · 🟨 в работе · ⬜ план · ⛔ отменено
+
+## 3. Целевая схема
+
+```
+┌──────────────────── Electron (renderer: React + TS) ─────────────────────┐
+│ Сессии │ Чат-таймлайн │ Review/diff │ Файлы/превью │ Терминал │ Браузер │ Память │
+└───────────────┬──────────────────────────────────────────────────────────┘
+                │ JSON-RPC 2.0 / WebSocket: Thread·Turn·Item, approvals, replay(seq)
+┌───────────────▼─────────────── harnessd (Node, TypeScript) ──────────────┐
+│ Session store (SQLite: events, items, FTS5) │ Durable step runner          │
+│ Context manager (prefix, компакция)         │ Permission engine (rules)    │
+│ Tool registry: core tools │ MCP host │ Skills │ Memory svc │ Idle scheduler │
+└──┬────────────────┬──────────────────┬──────────────────┬────────────────┘
+   │                │                  │                  │
+LM Studio        Seatbelt /         py-sidecar (uv)     Playwright ⇄ CDP ⇄
+:1234 + токен    Apple container    MCP: docs, audio,   WebContentsView
+(Ollama — запас) + git worktrees    video, OCR          (видимый браузер)
+```
+
+Правило слоёв: UI импортирует только `protocol`, никогда `core`. Ядро ничего не знает об Electron.
+
+## 4. Слои: решения и откуда идея
+
+| Слой | Решение | Источник идеи |
+|---|---|---|
+| UI | Electron + React + TS, xterm.js + node-pty | Codex app, Hermes Desktop (CDP к видимому браузеру) |
+| Протокол | JSON-RPC 2.0 по WebSocket, Thread → Turn → Item, approvals от сервера | Codex App Server |
+| Надёжность протокола | Durable-лог событий, `thread/events {after: seq}` | OpenCode V2 |
+| Цикл агента | Durable step runner: inbox, persist-before-execute, `running → failed` после падения, лимит шагов | OpenCode V2 |
+| Модель | `ModelClient`: Chat Completions основной; Responses и Anthropic `/v1/messages` вторичные | Hermes, OpenCode |
+| Инструменты | ~10 ядровых, остальное через `tool_search`; каналы `content`/`metadata`/`output`; обрезка голова + хвост | Claude Code, OpenCode |
+| Песочница | 3 кольца: правила allow/ask/deny → Seatbelt на каждый bash → Apple `container` | Codex, Claude Code, Cowork |
+| Контекст | Замороженный префикс, двухфазная компакция, резерв ≥16K | Codex, Hermes, OpenCode |
+| Память | 4 уровня: горячая (USER/MEMORY.md), эпизодическая (FTS5), тематическая (`memory/`), процедурная (SKILL.md) | Hermes + Anthropic dreaming |
+| Мультимодальность | Изображения в VLM, видео через ffmpeg, речь через mlx-whisper | — |
+| Браузер | Playwright по CDP, accessibility-снимки, 7 инструментов | Playwright MCP |
+| Документы | Python-сайдкар как MCP-сервер, свои навыки docx/pptx/xlsx/pdf | Anthropic Skills (паттерн, не код) |
+| Хранение | SQLite `~/.harness/state.db`, экспорт JSONL, теневой git для отката | OpenCode, Claude Code |
+
+## 5. Окружение и модели (замерено 2026-12-20)
+
+| Параметр | Значение |
+|---|---|
+| Машина | Apple M5 Max, **48 ГБ** RAM |
+| macOS | 26.5.1 |
+| `iogpu.wired_limit_mb` | 0 (системный дефолт; лимит GPU ≈ ¾ RAM ≈ 36 ГБ — проверить в фазе 0) |
+| LM Studio | установлен, CLI `lms` есть, сервер `:1234` **не запущен** |
+
+| Модель в LM Studio | Тип | На диске | Роль |
+|---|---|---|---|
+| `qwen/qwen4-35b-a3b` | MoE, ~3B активных | 32,15 ГБ | основная |
+| `qwen/qwen3.8-27b` | dense | 22,81 ГБ | вторая модель («медленно, но аккуратно») |
+| `text-embedding-nomic-embed-text-v1.5` | эмбеддинги | 84 МБ | гибридный поиск памяти (уровень B), позже |
+
+⚠️ Вес основной модели (32,15 ГБ) больше, чем в исследовании (~28,3 GiB для NVFP4). Вместе с KV-кэшем 64K модель может не уложиться в GPU-лимит ~36 ГБ. Это проверка №1 в фазе 0.
+
+## 6. Инструменты агента (план)
+
+| Инструмент | Назначение | Загрузка |
+|---|---|---|
+| `read` | чтение файла с диапазоном строк | всегда |
+| `write` | запись файла | всегда |
+| `edit` | точная замена строки | всегда |
+| `glob` | поиск файлов по маске | всегда |
+| `grep` | поиск по содержимому (ripgrep) | всегда |
+| `bash` | персистентный shell в Seatbelt | всегда |
+| `todo` | план задачи | всегда |
+| `ask_user` | вопрос пользователю | всегда |
+| `web_fetch` | загрузка страницы | всегда |
+| `task` | субагент в чистом контексте (по умолчанию выключен) | всегда |
+| `memory`, `session_search`, `skill_manage` | память и навыки | фаза 3 |
+| `navigate`, `snapshot`, `click`, `type`, `back`, `screenshot`, `tabs` | браузер | по требованию |
+| `transcribe`, `video_extract`, `image_describe`, docs-инструменты | сайдкар | по требованию |
+
+Правила для всех инструментов: только абсолютные пути, 1–3 примера в описании, фиксированный порядок, вывод модели ≤4–8K токенов.
+
+## 7. Навыки (skills)
+
+Формат — открытый стандарт Agent Skills (`SKILL.md`: When to Use / Procedure / Pitfalls / Verification).
+
+| Навык | Статус |
+|---|---|
+| `skills/docx`, `pptx`, `xlsx`, `pdf` | ⬜ план, фаза 4 (пишем свои, код Anthropic не копируем) |
+
+## 8. Протокол (план)
+
+| Метод / событие | Направление |
+|---|---|
+| `thread/start · resume · fork · archive` | клиент → сервер |
+| `turn/start {mode: steer\|queue}` · `turn/interrupt` | клиент → сервер |
+| `thread/events {after: seq}` | клиент → сервер (replay) |
+| `item/started · delta · completed` | сервер → клиент |
+| `item/*/requestApproval` → `accept · acceptForSession · decline · cancel` | сервер → клиент |
+
+Типы Item: `userMessage`, `agentMessage`, `reasoning`, `toolCall`, `fileChange`, `approvalRequest`, `compaction`. Схемы — zod, из них генерируются TS-типы и JSON Schema.
+
+## 9. Хранилище (план)
+
+`~/.harness/state.db`: `threads`, `events` (append-only, монотонный `seq`), `items`, `inbox`, `tool_calls`, `fts_messages` (FTS5), `memory_ledger`, `automations`.
+
+## 10. Безопасность
+
+| Уровень | Мера | Статус |
+|---|---|---|
+| Репозиторий | `.gitignore`: секреты, `.local/`, базы, модели, результаты evals | ✅ |
+| Репозиторий | `pre-commit`: блок секретов, баз, весов; gitleaks, если установлен | ✅ |
+| Репозиторий | `commit-msg`: автор — только владелец, без соавторства ИИ | ✅ |
+| Рантайм | Токен LM Studio в macOS Keychain, не в конфиге | ⬜ |
+| Рантайм | Seatbelt: запись только в workspace и `/tmp`, сеть закрыта, `.git` только для чтения | ⬜ |
+| Рантайм | MCP и сайдкар тоже в песочнице | ⬜ |
+| Рантайм | Недоверенный контент (веб, PDF) не пишет в память напрямую, только через pending | ⬜ |
+| Рантайм | Проектные хуки и навыки работают только после «доверяю этой папке» | ⬜ |
+
+## 11. Инструменты разработки
+
+| Инструмент | Версия | Статус |
+|---|---|---|
+| Node | 26.13.0 | ✅ |
+| uv | 0.13.7 | ✅ |
+| Python | 3.15.0 | ✅ |
+| ripgrep | 14.1.1 | ✅ |
+| ffmpeg | 9.0.2 | ✅ |
+| LM Studio CLI `lms` | есть | ✅ |
+| pnpm | — | ❌ нужен для монорепо |
+| gitleaks | — | ❌ рекомендован для pre-commit |
+| Apple `container` | — | ❌ нужен в фазе 6 |
+
+## 12. Журнал архитектурных решений
+
+| ID | Дата | Решение | Статус |
+|---|---|---|---|
+| D-001 | 2026-12-20 | Свой тонкий демон на TS, чужие харнессы не форкаем, берём идеи | принято (исследование) |
+| D-002 | 2026-12-20 | Chat Completions — основной протокол модели | принято (исследование) |
+| D-003 | 2026-12-20 | Electron, а не Tauri (CDP к видимому браузеру) | принято (исследование) |
+| D-004 | 2026-12-20 | Фаза 0 (замеры) до первой строки UI | принято (исследование) |
+| D-005 | 2026-12-20 | Логи проекта в `docs/`, git-правила в `CLONE.md`, хуки в `.githooks/` | принято |
+| D-006 | 2026-12-20 | Вторая модель — `qwen3.8-27b` (dense) вместо Muse Glimmer 30B из исследования | предварительно, после фазы 0 |
+| D-007 | 2026-12-20 | Исходное исследование хранится в `.local/research/`, вне git | принято (владелец) |
+| D-008 | 2026-12-20 | Лицензия Apache-2.0 + `NOTICE` с атрибуцией идей | принято (владелец) |
+| D-009 | 2026-12-20 | Автор коммитов — GitHub noreply владельца, личная почта скрыта | принято (владелец) |
+| D-010 | 2026-12-20 | Делаем под macOS, но платформенные части за интерфейсами (см. §14) | принято (владелец) |
+
+Крупные решения дополнительно оформляются в `docs/adr/`.
+
+## 13. Отклонения от исходного исследования
+
+| Что в исследовании | Что на деле | Последствие |
+|---|---|---|
+| Qwen4-35B-A3B NVFP4 ≈ 28,3 GiB | файл в LM Studio 32,15 ГБ | риск не уложиться в GPU-лимит на 64K |
+| Вторая модель — Muse Glimmer 30B | на машине `qwen3.8-27b` dense | профиль `profiles/qwen3.8-27b.yaml` |
+| Монорепо `harness/` | репозиторий `local_harness` | только имя |
+| Лицензия не выбрана | репозиторий публичный | выбрана Apache-2.0 (D-008) |
+| Только macOS | проект для всех | платформенные интерфейсы (D-010, §14) |
+
+## 14. Платформенные интерфейсы
+
+Ядро зависит только от интерфейсов. Реализация под macOS — первая и единственная до фазы 6. Другие ОС добавляются новыми адаптерами без правок ядра.
+
+| Интерфейс | macOS (сейчас) | Linux (позже) | Windows (позже) |
+|---|---|---|---|
+| `Sandbox` | Seatbelt `sandbox-exec` | bubblewrap + seccomp | AppContainer / WSL |
+| `IsolatedRunner` | Apple `container` | Docker / Podman | WSL2 / Docker |
+| `SecretStore` | Keychain | libsecret | Credential Manager |
+| `SpeechToText` | mlx-whisper | faster-whisper | faster-whisper |
+| `ModelBackend` | LM Studio | LM Studio / Ollama / llama.cpp | LM Studio / Ollama |

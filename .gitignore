@@ -1,0 +1,70 @@
+# ── Секреты (никогда не коммитим) ──────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+secrets/
+credentials*.json
+.npmrc
+
+# ── Локальное, приватное ───────────────────────────────────────
+# исследования, заметки, личные данные
+.local/
+.claude/settings.local.json
+.DS_Store
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# ── Состояние харнесса и данные пользователя ───────────────────
+.harness/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+# JSONL-экспорты сессий (могут содержать личное)
+exports/
+# профиль встроенного браузера агента
+.browser-profile/
+
+# ── Модели и тяжёлые артефакты ─────────────────────────────────
+/models/
+*.gguf
+*.safetensors
+*.mlx
+*.bin
+
+# ── Evals: результаты и отложенный набор ───────────────────────
+evals/results/
+evals/runs/
+# 20% задач, скрытых от настройки промптов
+evals/holdout/
+
+# ── Node / TS / Electron ───────────────────────────────────────
+node_modules/
+dist/
+build/
+out/
+release/
+*.dmg
+*.tsbuildinfo
+.turbo/
+coverage/
+playwright-report/
+test-results/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# ── Python-сайдкар ─────────────────────────────────────────────
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/

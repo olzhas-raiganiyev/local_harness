@@ -1,0 +1,23 @@
+local_harness
+Copyright 2026 Olzhas Raiganiyev
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This project is an independent implementation. It borrows architectural
+ideas (not code, unless stated below) from the following projects:
+
+- OpenAI Codex (Apache-2.0) — Thread/Turn/Item protocol, server-initiated
+  approvals, prefix-cache discipline, Seatbelt sandbox modes.
+  https://github.com/openai/codex
+- OpenCode (MIT) — durable step runner, event log with replay,
+  output/content/metadata tool channels, allow/ask/deny rules.
+  https://github.com/anomalyco/opencode
+- Hermes Agent (MIT) — bounded memory files, skills, curator, two-phase
+  context compression.
+  https://github.com/NousResearch/hermes-agent
+
+Any code copied or ported from these projects will be listed here with
+its source path and license.
+
+"Claude" is a trademark of Anthropic. This project is not affiliated with,
+endorsed by, or named after Anthropic, OpenAI, or Nous Research.

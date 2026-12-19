@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Владелец репозитория — единственный автор.
+# Удаляет из сообщения коммита трейлеры соавторства ИИ и подписи "Generated with ...".
+# Правило описано в CLONE.md.
+set -eu
+
+msg_file="$1"
+tmp="$(mktemp)"
+
+grep -viE '^[[:space:]]*co-authored-by:.*(claude|anthropic|openai|codex|copilot|gpt|gemini|cursor|qwen)' "$msg_file" \
+  | grep -viE 'generated (with|by) .*(claude|codex|copilot|gpt|gemini|cursor)' \
+  > "$tmp" || true
+
+# Убираем хвостовые пустые строки, оставшиеся после удаления трейлеров
+sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$tmp" > "$msg_file"
+rm -f "$tmp"
+
+if ! grep -qvE '^[[:space:]]*(#|$)' "$msg_file"; then
+  echo "commit-msg: сообщение коммита пустое" >&2
+  exit 1
+fi
