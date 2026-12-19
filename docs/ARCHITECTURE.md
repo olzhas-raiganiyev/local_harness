@@ -1,7 +1,7 @@
 # ARCHITECTURE — local_harness
 
 > Живой документ, главный в репозитории. Обновляется при **каждом** изменении архитектуры, стека, инструментов, навыков или протокола.
-> Последнее обновление: **2026-12-20**, фаза 0 (подготовка).
+> Последнее обновление: **2026-12-20**, фаза 1 (каркас монорепо).
 
 ## 1. Суть проекта
 
@@ -25,17 +25,18 @@
 |---|---|---|
 | Документация и git-правила | `docs/`, `CLONE.md`, `.githooks/` | ✅ готово |
 | Лицензия | `LICENSE` (Apache-2.0), `NOTICE` | ✅ готово |
+| Монорепо | pnpm + Turborepo + TS 7 + Vitest + Biome, `scripts/check-layers.mjs` (ADR-0001) | ✅ готово |
 | Замеры (фаза 0) | `evals/` (probe, мини-агент, 24 задачи), `docs/evals/phase0.md` | 🟨 в работе: прогоны 1–2 (qwen3.8-27b), нужен набор v2 |
-| Протокол UI↔ядро | `packages/protocol` | ⬜ план |
-| Модельный слой | `packages/model` | ⬜ план |
-| Ядро `harnessd` | `packages/core` | ⬜ план |
-| Инструменты | `packages/tools` | ⬜ план |
+| Протокол UI↔ядро | `packages/protocol` | 🟨 заглушка (`PROTOCOL_VERSION`) |
+| Модельный слой | `packages/model` | 🟨 заглушка (`normalizeReasoningEffort`, BUG-002) |
+| Ядро `harnessd` | `packages/core` | 🟨 заглушка (`harnessHome`, проверка node:sqlite + FTS5) |
+| Инструменты | `packages/tools` | 🟨 заглушка (`truncateHeadTail`) |
 | Песочница | `packages/sandbox` | ⬜ план |
 | Память и навыки | `packages/memory` | ⬜ план |
 | MCP-хост | `packages/mcp-host` | ⬜ план |
 | Браузер | `packages/browser` | ⬜ план |
 | Desktop UI | `apps/desktop` | ⬜ план |
-| CLI | `apps/cli` | ⬜ план |
+| CLI | `apps/cli` | 🟨 заглушка (`harness --version`) |
 | Python-сайдкар | `sidecars/py-capabilities` | ⬜ план |
 
 Легенда: ✅ готово · 🟨 в работе · ⬜ план · ⛔ отменено
@@ -175,7 +176,11 @@ LM Studio        Seatbelt /         py-sidecar (uv)     Playwright ⇄ CDP ⇄
 | ripgrep | 14.1.1 | ✅ |
 | ffmpeg | 9.0.2 | ✅ |
 | LM Studio CLI `lms` | есть | ✅ |
-| pnpm | — | ❌ нужен для монорепо |
+| pnpm | 12.30.1 (corepack 0.37, версия закреплена в `package.json`) | ✅ |
+| Turborepo | 2.11.17 | ✅ |
+| TypeScript | 7.1.2 | ✅ |
+| Vitest | 5.1.2 | ✅ |
+| Biome | 2.6.11 | ✅ |
 | gitleaks | — | ❌ рекомендован для pre-commit |
 | Apple `container` | — | ❌ нужен в фазе 6 |
 
@@ -197,6 +202,10 @@ LM Studio        Seatbelt /         py-sidecar (uv)     Playwright ⇄ CDP ⇄
 | D-012 | 2026-12-20 | Base URL модели и токен только из конфига и env (`HARNESS_BASE_URL`, `LMSTUDIO_API_KEY`), без хардкода порта | принято |
 | D-013 | 2026-12-20 | В фазе 0 evals гоняет мини-агент на Python (`evals/runner`, harness-zero); с фазы 1 его заменит `harness eval` из `apps/cli` | принято |
 | D-014 | 2026-12-20 | Профиль Seatbelt: запись только в workspace, сеть закрыта, чтение `~/.ssh`, `~/.aws`, `gh`, Keychain запрещено. Проверено на macOS 26.5 | принято (прототип `evals/runner/sandbox.py`) |
+| D-015 | 2026-12-20 | `node:sqlite` вместо better-sqlite3 (SQLite 3.54, FTS5, без нативной сборки) | принято (владелец), ADR-0001 |
+| D-016 | 2026-12-20 | Сборка `tsc → dist` (TypeScript 7.1), а не запуск .ts напрямую | принято (владелец), ADR-0001 |
+| D-017 | 2026-12-20 | pnpm + Turborepo | принято (владелец), ADR-0001 |
+| D-018 | 2026-12-20 | Пакеты фазы 1: protocol, model, tools, core, cli. Остальные (sandbox, memory, mcp-host, browser, ui-kit, desktop) создаются в своей фазе, пустые заглушки заранее не нужны | принято |
 
 Крупные решения дополнительно оформляются в `docs/adr/`.
 

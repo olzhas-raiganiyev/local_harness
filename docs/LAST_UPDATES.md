@@ -2,6 +2,21 @@
 
 > Что изменилось, новое сверху. Одна запись на коммит или пуш.
 
+## 2026-12-20 — фаза 1, P1-01: каркас монорепо
+
+**Добавлено**
+- `package.json`, `pnpm-workspace.yaml`, `turbo.json`, `tsconfig.base.json`, `biome.json`, `.nvmrc`
+- Пакеты: `@harness/protocol`, `@harness/model`, `@harness/tools`, `@harness/core`, `@harness/cli` — заглушки с тестами (9 тестов)
+- `scripts/check-layers.mjs` — правило слоёв: проверяет и `package.json`, и `import`
+- `docs/adr/0001-stack.md` — стек и команды
+
+**Изменено**
+- `docs/ARCHITECTURE.md` — статусы пакетов, инструменты разработки, D-015…D-018
+- `docs/PROGRESS.md` — фаза 1, раздел «Отложено» (v2, Qwen4)
+- Системно: corepack 0.28 → 0.37 (BUG-006), shim `pnpm` через `corepack enable pnpm`
+
+**Результат:** `pnpm check` (lint + типы + тесты) зелёный; `harness --version` работает.
+
 ## 2026-12-20 — фаза 0, прогон 2: набор из 24 задач
 
 **Добавлено**

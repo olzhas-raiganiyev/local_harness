@@ -68,7 +68,7 @@ flowchart LR
   H --> I[push]
 ```
 
-- [ ] Тесты и evals зелёные
+- [ ] `pnpm check` зелёный (lint + типы + тесты + правило слоёв)
 - [ ] `docs/ARCHITECTURE.md` отражает текущее состояние
 - [ ] `docs/PROGRESS.md` и `docs/LAST_UPDATES.md` обновлены
 - [ ] Баг описан в `docs/BUGS.md` (если был)

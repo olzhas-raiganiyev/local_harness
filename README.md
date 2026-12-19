@@ -2,7 +2,7 @@
 
 Локальный агентный харнесс для macOS на Apple silicon: чат, кодовый агент, документы, браузер и самообучающаяся память. Работает на локальной LLM через LM Studio, без облака.
 
-> Статус: **фаза 0 — замеры**. Кода пока нет.
+> Статус: **фаза 1 — ядро и чат MVP**. Каркас монорепо готов.
 
 ## Карта документации
 
@@ -20,6 +20,20 @@
 
 ## Быстрый старт
 
+Нужны Node ≥ 26 и corepack ≥ 0.31 (`npm install -g corepack@latest`).
+
 ```bash
 git clone https://github.com/olzhas-raiganiyev/local_harness.git && cd local_harness && git config core.hooksPath .githooks
+```
+
+```bash
+corepack enable pnpm && pnpm install && pnpm build
+```
+
+```bash
+pnpm check
+```
+
+```bash
+node apps/cli/dist/main.js --version
 ```

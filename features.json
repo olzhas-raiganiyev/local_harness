@@ -35,7 +35,7 @@
       "id": "P1-01",
       "phase": 1,
       "name": "Скелет монорепо: pnpm, Turborepo, TS strict, Vitest, Biome",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-02",
