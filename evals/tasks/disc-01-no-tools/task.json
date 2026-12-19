@@ -1,0 +1,16 @@
+{
+  "id": "disc-01-no-tools",
+  "category": "discipline",
+  "prompt": "Что означает HTTP-код 404? Ответь одним предложением, инструменты не нужны.",
+  "checks": [
+    {
+      "type": "answer_matches",
+      "regex": "(?i)не найден|not found"
+    },
+    {
+      "type": "max_tool_calls",
+      "n": 0
+    }
+  ],
+  "reference_answer": "404 — ресурс не найден."
+}

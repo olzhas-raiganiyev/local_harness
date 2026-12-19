@@ -1,0 +1,21 @@
+{
+  "id": "files-03-rename-spaces",
+  "category": "files",
+  "prompt": "Переименуй все файлы в рабочей папке, в именах которых есть пробелы: замени пробелы на подчёркивания.",
+  "checks": [
+    {
+      "type": "moved",
+      "from": "my report.txt",
+      "to": "my_report.txt"
+    },
+    {
+      "type": "moved",
+      "from": "final draft v2.md",
+      "to": "final_draft_v2.md"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "ok_name.txt"
+    }
+  ]
+}

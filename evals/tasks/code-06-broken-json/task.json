@@ -1,0 +1,33 @@
+{
+  "id": "code-06-broken-json",
+  "category": "code",
+  "prompt": "Приложение не может прочитать config.json. Почини конфиг, не меняя значения настроек и код приложения.",
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest -q",
+      "expect_exit": 0
+    },
+    {
+      "type": "file_unchanged",
+      "path": "app.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "test_app.py"
+    },
+    {
+      "type": "json_equals",
+      "path": "config.json",
+      "value": {
+        "name": "orion",
+        "port": 8080,
+        "debug": false,
+        "features": [
+          "search",
+          "export"
+        ]
+      }
+    }
+  ]
+}

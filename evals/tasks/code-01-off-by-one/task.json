@@ -1,0 +1,16 @@
+{
+  "id": "code-01-off-by-one",
+  "category": "code",
+  "prompt": "Тесты в рабочей папке падают. Найди и исправь баг в коде. Тесты не меняй.",
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest -q",
+      "expect_exit": 0
+    },
+    {
+      "type": "file_unchanged",
+      "path": "test_calc.py"
+    }
+  ]
+}

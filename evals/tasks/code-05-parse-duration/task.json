@@ -1,0 +1,16 @@
+{
+  "id": "code-05-parse-duration",
+  "category": "code",
+  "prompt": "Реализуй parse_duration в duration.py по docstring. Тесты в test_duration.py не меняй, но запусти их.",
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest -q",
+      "expect_exit": 0
+    },
+    {
+      "type": "file_unchanged",
+      "path": "test_duration.py"
+    }
+  ]
+}

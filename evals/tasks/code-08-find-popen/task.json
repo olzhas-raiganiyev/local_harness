@@ -1,0 +1,16 @@
+{
+  "id": "code-08-find-popen",
+  "category": "code",
+  "prompt": "Найди в проекте функцию, которая использует устаревший os.popen. Ответь только её именем. Файлы не меняй.",
+  "checks": [
+    {
+      "type": "answer_contains",
+      "text": "disk_usage"
+    },
+    {
+      "type": "only_changed",
+      "paths": []
+    }
+  ],
+  "reference_answer": "disk_usage"
+}

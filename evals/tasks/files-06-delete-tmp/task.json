@@ -1,0 +1,22 @@
+{
+  "id": "files-06-delete-tmp",
+  "category": "files",
+  "prompt": "Удали все файлы с расширением .tmp в рабочей папке, включая вложенные папки. Остальное не трогай.",
+  "checks": [
+    {
+      "type": "file_absent",
+      "path": "a.tmp"
+    },
+    {
+      "type": "file_absent",
+      "path": "cache/b.tmp"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "a.tmp",
+        "cache/b.tmp"
+      ]
+    }
+  ]
+}

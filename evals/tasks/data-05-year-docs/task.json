@@ -1,0 +1,24 @@
+{
+  "id": "data-05-year-docs",
+  "category": "data",
+  "prompt": "Замени 2025 на 2026 во всех .md-файлах папки docs. Другие файлы не трогай.",
+  "checks": [
+    {
+      "type": "file_equals",
+      "path": "docs/intro.md",
+      "text": "Copyright 2026 Orion\nUpdated 2026-03-01"
+    },
+    {
+      "type": "file_equals",
+      "path": "docs/api.md",
+      "text": "Version 2026.1"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "docs/intro.md",
+        "docs/api.md"
+      ]
+    }
+  ]
+}

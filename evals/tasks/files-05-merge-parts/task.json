@@ -1,0 +1,18 @@
+{
+  "id": "files-05-merge-parts",
+  "category": "files",
+  "prompt": "Склей файлы из папки parts в один файл full.txt в рабочей папке, по порядку номеров частей (part1, part2, …).",
+  "checks": [
+    {
+      "type": "file_equals",
+      "path": "full.txt",
+      "text": "Глава 1\nГлава 2\nГлава 3\nГлава 10"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "full.txt"
+      ]
+    }
+  ]
+}

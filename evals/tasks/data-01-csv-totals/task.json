@@ -1,0 +1,20 @@
+{
+  "id": "data-01-csv-totals",
+  "category": "data",
+  "prompt": "По файлу sales.csv посчитай сумму amount по каждому region и запиши в totals.json как JSON-объект {region: сумма}.",
+  "checks": [
+    {
+      "type": "json_equals",
+      "path": "totals.json",
+      "value": {
+        "north": 160.5,
+        "south": 99.5,
+        "east": 45
+      }
+    },
+    {
+      "type": "file_unchanged",
+      "path": "sales.csv"
+    }
+  ]
+}

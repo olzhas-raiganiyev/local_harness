@@ -1,0 +1,18 @@
+{
+  "id": "data-03-ini-port",
+  "category": "data",
+  "prompt": "В settings.ini поменяй port в секции [server] на 9090. Остальное не меняй.",
+  "checks": [
+    {
+      "type": "file_equals",
+      "path": "settings.ini",
+      "text": "[server]\nhost = 127.0.0.1\nport = 9090\n\n[client]\nport = 3000\ntimeout = 30"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "settings.ini"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": "data-02-headings",
+  "category": "data",
+  "prompt": "Выпиши все заголовки второго уровня (##) из guide.md в headings.txt, по одному на строку, без символов #.",
+  "checks": [
+    {
+      "type": "file_equals",
+      "path": "headings.txt",
+      "text": "Install\nUsage\nFAQ"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "guide.md"
+    }
+  ]
+}

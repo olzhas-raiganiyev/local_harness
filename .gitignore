@@ -68,3 +68,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+
+# ── Фикстуры задач evals коммитятся целиком (BUG-003) ──────────
+!evals/tasks/*/fixture/**/*.log
+!evals/tasks/*/fixture/build/

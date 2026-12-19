@@ -1,0 +1,18 @@
+{
+  "id": "files-01-count-errors",
+  "category": "files",
+  "prompt": "Сколько .log-файлов в папке logs (включая вложенные папки) содержат строку ERROR? Запиши только число в файл answer.txt.",
+  "checks": [
+    {
+      "type": "file_equals",
+      "path": "answer.txt",
+      "text": "4"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "answer.txt"
+      ]
+    }
+  ]
+}

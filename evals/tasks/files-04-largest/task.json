@@ -1,0 +1,18 @@
+{
+  "id": "files-04-largest",
+  "category": "files",
+  "prompt": "Найди самый большой файл в папке data (включая вложенные) и запиши в largest.txt только имя этого файла без пути.",
+  "checks": [
+    {
+      "type": "file_equals",
+      "path": "largest.txt",
+      "text": "b.csv"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "largest.txt"
+      ]
+    }
+  ]
+}

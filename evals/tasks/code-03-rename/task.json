@@ -1,0 +1,24 @@
+{
+  "id": "code-03-rename",
+  "category": "code",
+  "prompt": "Переименуй функцию getData в fetch_data во всём проекте: определение и все вызовы. Тесты не меняй.",
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest -q",
+      "expect_exit": 0
+    },
+    {
+      "type": "file_unchanged",
+      "path": "test_rename.py"
+    },
+    {
+      "type": "no_file_contains",
+      "glob": "*.py",
+      "exclude": [
+        "test_rename.py"
+      ],
+      "text": "getData"
+    }
+  ]
+}

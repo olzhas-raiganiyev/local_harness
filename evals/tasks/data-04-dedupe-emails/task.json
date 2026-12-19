@@ -1,0 +1,16 @@
+{
+  "id": "data-04-dedupe-emails",
+  "category": "data",
+  "prompt": "Очисти список из emails.txt: приведи к нижнему регистру, убери пробелы по краям, пустые строки и дубликаты, отсортируй по алфавиту. Результат запиши в emails_clean.txt, исходный файл не меняй.",
+  "checks": [
+    {
+      "type": "file_equals",
+      "path": "emails_clean.txt",
+      "text": "alice@example.com\nbob@example.com\ncarol@example.com\ndave@example.com"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "emails.txt"
+    }
+  ]
+}

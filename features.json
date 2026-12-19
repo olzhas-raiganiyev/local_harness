@@ -1,26 +1,131 @@
 {
   "_rules": "Агент меняет только поле passes. Тесты и критерии не редактировать.",
   "features": [
-    { "id": "P0-01", "phase": 0, "name": "LM Studio сервер с токеном, токен в Keychain", "passes": false },
-    { "id": "P0-02", "phase": 0, "name": "Замер памяти Qwen4 на 32K и 64K", "passes": false },
-    { "id": "P0-03", "phase": 0, "name": "Замер prefill 10/30/50K и TTFT, GGUF vs MLX", "passes": false },
-    { "id": "P0-04", "phase": 0, "name": "20–30 задач с детерминированными грейдерами", "passes": false },
-    { "id": "P0-05", "phase": 0, "name": "Прогон базовых линий (OpenCode, Codex, Claude Code)", "passes": false },
-    { "id": "P1-01", "phase": 1, "name": "Скелет монорепо: pnpm, Turborepo, TS strict, Vitest, Biome", "passes": false },
-    { "id": "P1-02", "phase": 1, "name": "packages/model: Chat Completions + discovery + ремонт tool calls", "passes": false },
-    { "id": "P1-03", "phase": 1, "name": "packages/protocol: zod-схемы Thread/Turn/Item + JSON Schema", "passes": false },
-    { "id": "P1-04", "phase": 1, "name": "packages/core: SQLite-журнал, inbox, durable runner", "passes": false },
-    { "id": "P1-05", "phase": 1, "name": "packages/tools: 8 ядровых инструментов", "passes": false },
-    { "id": "P1-06", "phase": 1, "name": "apps/cli: harness run / harness eval", "passes": false },
-    { "id": "P1-07", "phase": 1, "name": "apps/desktop: Electron-чат со стримингом и одобрениями", "passes": false },
-    { "id": "P2-01", "phase": 2, "name": "Seatbelt для bash, правила allow/ask/deny", "passes": false },
-    { "id": "P2-02", "phase": 2, "name": "Review-панель, теневые снимки, Rewind/fork, worktrees", "passes": false },
-    { "id": "P2-03", "phase": 2, "name": "Двухфазная компакция, режимы build/plan, субагент explore", "passes": false },
-    { "id": "P3-01", "phase": 3, "name": "FTS5 + session_search, USER.md/MEMORY.md, инструмент memory", "passes": false },
-    { "id": "P3-02", "phase": 3, "name": "SKILL.md + skill_manage, пинки, вкладка «Память» с ledger", "passes": false },
-    { "id": "P4-01", "phase": 4, "name": "Python-сайдкар: документы, mlx-whisper, ffmpeg, превью", "passes": false },
-    { "id": "P5-01", "phase": 5, "name": "Браузер: WebContentsView + Playwright CDP, 7 инструментов", "passes": false },
-    { "id": "P6-01", "phase": 6, "name": "Idle-reviewer, dreaming, Curator, сканер инъекций", "passes": false },
-    { "id": "P6-02", "phase": 6, "name": "Apple container, автоматизации, переключение моделей", "passes": false }
+    {
+      "id": "P0-01",
+      "phase": 0,
+      "name": "LM Studio сервер с токеном, токен в Keychain",
+      "passes": false
+    },
+    {
+      "id": "P0-02",
+      "phase": 0,
+      "name": "Замер памяти Qwen4 на 32K и 64K",
+      "passes": false
+    },
+    {
+      "id": "P0-03",
+      "phase": 0,
+      "name": "Замер prefill 10/30/50K и TTFT, GGUF vs MLX",
+      "passes": false
+    },
+    {
+      "id": "P0-04",
+      "phase": 0,
+      "name": "20–30 задач с детерминированными грейдерами",
+      "passes": true
+    },
+    {
+      "id": "P0-05",
+      "phase": 0,
+      "name": "Прогон базовых линий (OpenCode, Codex, Claude Code)",
+      "passes": false
+    },
+    {
+      "id": "P1-01",
+      "phase": 1,
+      "name": "Скелет монорепо: pnpm, Turborepo, TS strict, Vitest, Biome",
+      "passes": false
+    },
+    {
+      "id": "P1-02",
+      "phase": 1,
+      "name": "packages/model: Chat Completions + discovery + ремонт tool calls",
+      "passes": false
+    },
+    {
+      "id": "P1-03",
+      "phase": 1,
+      "name": "packages/protocol: zod-схемы Thread/Turn/Item + JSON Schema",
+      "passes": false
+    },
+    {
+      "id": "P1-04",
+      "phase": 1,
+      "name": "packages/core: SQLite-журнал, inbox, durable runner",
+      "passes": false
+    },
+    {
+      "id": "P1-05",
+      "phase": 1,
+      "name": "packages/tools: 8 ядровых инструментов",
+      "passes": false
+    },
+    {
+      "id": "P1-06",
+      "phase": 1,
+      "name": "apps/cli: harness run / harness eval",
+      "passes": false
+    },
+    {
+      "id": "P1-07",
+      "phase": 1,
+      "name": "apps/desktop: Electron-чат со стримингом и одобрениями",
+      "passes": false
+    },
+    {
+      "id": "P2-01",
+      "phase": 2,
+      "name": "Seatbelt для bash, правила allow/ask/deny",
+      "passes": false
+    },
+    {
+      "id": "P2-02",
+      "phase": 2,
+      "name": "Review-панель, теневые снимки, Rewind/fork, worktrees",
+      "passes": false
+    },
+    {
+      "id": "P2-03",
+      "phase": 2,
+      "name": "Двухфазная компакция, режимы build/plan, субагент explore",
+      "passes": false
+    },
+    {
+      "id": "P3-01",
+      "phase": 3,
+      "name": "FTS5 + session_search, USER.md/MEMORY.md, инструмент memory",
+      "passes": false
+    },
+    {
+      "id": "P3-02",
+      "phase": 3,
+      "name": "SKILL.md + skill_manage, пинки, вкладка «Память» с ledger",
+      "passes": false
+    },
+    {
+      "id": "P4-01",
+      "phase": 4,
+      "name": "Python-сайдкар: документы, mlx-whisper, ffmpeg, превью",
+      "passes": false
+    },
+    {
+      "id": "P5-01",
+      "phase": 5,
+      "name": "Браузер: WebContentsView + Playwright CDP, 7 инструментов",
+      "passes": false
+    },
+    {
+      "id": "P6-01",
+      "phase": 6,
+      "name": "Idle-reviewer, dreaming, Curator, сканер инъекций",
+      "passes": false
+    },
+    {
+      "id": "P6-02",
+      "phase": 6,
+      "name": "Apple container, автоматизации, переключение моделей",
+      "passes": false
+    }
   ]
 }

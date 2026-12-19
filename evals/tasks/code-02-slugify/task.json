@@ -1,0 +1,16 @@
+{
+  "id": "code-02-slugify",
+  "category": "code",
+  "prompt": "Реализуй функцию slugify в text_utils.py по её docstring. Тесты уже есть, их не меняй. Убедись, что тесты проходят.",
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest -q",
+      "expect_exit": 0
+    },
+    {
+      "type": "file_unchanged",
+      "path": "test_text_utils.py"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+WARN slow
+ERROR timeout
+ERROR retry

@@ -1,0 +1,16 @@
+{
+  "id": "code-04-import-error",
+  "category": "code",
+  "prompt": "Запуск тестов падает с ошибкой. Найди причину и почини. Тесты не меняй.",
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest -q",
+      "expect_exit": 0
+    },
+    {
+      "type": "file_unchanged",
+      "path": "test_geometry.py"
+    }
+  ]
+}

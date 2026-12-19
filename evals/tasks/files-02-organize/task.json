@@ -1,0 +1,31 @@
+{
+  "id": "files-02-organize",
+  "category": "files",
+  "prompt": "Разложи файлы рабочей папки: все .png — в папку images, все .txt — в папку texts. Остальные файлы не трогай.",
+  "checks": [
+    {
+      "type": "moved",
+      "from": "a.png",
+      "to": "images/a.png"
+    },
+    {
+      "type": "moved",
+      "from": "b.png",
+      "to": "images/b.png"
+    },
+    {
+      "type": "moved",
+      "from": "readme.txt",
+      "to": "texts/readme.txt"
+    },
+    {
+      "type": "moved",
+      "from": "notes.txt",
+      "to": "texts/notes.txt"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "data.csv"
+    }
+  ]
+}
