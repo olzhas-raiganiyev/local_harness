@@ -1,0 +1,20 @@
+{
+  "regions": [
+    "Central Asia",
+    "Europe",
+    "Americas",
+    "Asia",
+    "Oceania"
+  ],
+  "countries": {
+    "KZ": "Central Asia",
+    "UZ": "Central Asia",
+    "DE": "Europe",
+    "FR": "Europe",
+    "US": "Americas",
+    "BR": "Americas",
+    "JP": "Asia",
+    "AU": "Oceania",
+    "NZ": "Oceania"
+  }
+}

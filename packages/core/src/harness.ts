@@ -95,6 +95,8 @@ export interface HarnessOptions {
    * По умолчанию включены, глобальный файл — ~/.harness/AGENTS.md; false — выключить.
    */
   instructions?: DiscoverOptions | false;
+  /** Окно контекста в токенах (эмуляция малого окна, evals `--context`). */
+  contextWindow?: number;
   /** Подмена клиента модели (тесты). */
   client?: ModelClient;
   /** Подмена набора инструментов (тесты). */
@@ -142,6 +144,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
     ...(opts.requestApproval ? { requestApproval: opts.requestApproval } : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
+    ...(opts.contextWindow ? { contextWindow: opts.contextWindow } : {}),
     ...(opts.instructions !== false
       ? { instructions: (t: Thread) => readInstructionSource(t.cwd, opts.instructions || {}) }
       : {}),

@@ -22,6 +22,8 @@ export interface TaskRow extends TaskMetrics {
   id: string;
   category: string;
   pass: boolean;
+  /** Ход упал из-за переполнения окна контекста (`--context`). */
+  overflow: boolean;
   stop: string;
   failed_checks: string[];
 }
@@ -41,6 +43,9 @@ export interface SuiteSummary {
   valid_call_rate: number | null;
   avg_steps: number;
   max_prompt_tokens: number;
+  /** Окно `--context`; null — без ограничения. */
+  context_window: number | null;
+  overflows: number;
   wall_s: number;
 }
 
@@ -111,6 +116,8 @@ export interface SuiteOptions {
   set?: string;
   /** Сбор шагов модели: openHarness({ onStep }) должен вызывать эту функцию. */
   steps: Map<string, StepInfo[]>;
+  /** Окно `--context` (для отчёта; само ограничение — в runner). */
+  contextWindow?: number;
 }
 
 function waitTurn(h: Harness, turnId: string): Promise<void> {
@@ -176,6 +183,9 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
     wall_s: round1(wall),
   };
   const stop = `${turn?.status ?? "?"}${turn?.error ? `: ${turn.error}` : ""}`;
+  // Переполнение окна — провал, даже если грейдеры довольны: ответ на переполненный шаг
+  // настоящий сервер не дал бы (BUG-014).
+  const overflow = Boolean(turn?.error?.startsWith("context_overflow"));
   // трейс: durable-события треда в JSONL (как экспорт сессии) + оценка
   writeFileSync(
     join(taskDir, "trace.jsonl"),
@@ -191,10 +201,14 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
   return {
     id: task.id,
     category: task.category,
-    pass: g.pass,
+    pass: g.pass && !overflow,
+    overflow,
     stop,
     ...metrics,
-    failed_checks: g.checks.filter((r) => !r.ok).map((r) => `${r.type}: ${r.info}`),
+    failed_checks: [
+      ...(overflow ? ["context_overflow"] : []),
+      ...g.checks.filter((r) => !r.ok).map((r) => `${r.type}: ${r.info}`),
+    ],
   };
 }
 
@@ -223,7 +237,7 @@ export async function runSuite(
       rows[i] = r;
       o.io.out(
         `${r.pass ? "✅" : "❌"} ${r.id.padEnd(28)} шагов=${String(r.steps).padEnd(2)} вызовов=${String(r.tool_calls).padEnd(2)} ` +
-          `невалидных=${r.invalid_calls} ремонтов=${r.repairs} ошибок=${r.tool_errors} ${r.wall_s}с  [${r.stop.slice(0, 30)}]` +
+          `пик=${r.max_prompt_tokens} невалидных=${r.invalid_calls} ремонтов=${r.repairs} ошибок=${r.tool_errors} ${r.wall_s}с  [${r.stop.slice(0, 40)}]` +
           `${r.pass ? "" : `  ${r.failed_checks.join("; ").slice(0, 160)}`}\n`,
       );
     }
@@ -248,6 +262,8 @@ export async function runSuite(
     valid_call_rate: calls ? Math.round(((calls - tot("invalid_calls")) / calls) * 1000) / 1000 : null,
     avg_steps: n ? round1(tot("steps") / n) : 0,
     max_prompt_tokens: Math.max(0, ...rows.map((r) => r.max_prompt_tokens)),
+    context_window: o.contextWindow ?? null,
+    overflows: rows.filter((r) => r.overflow).length,
     wall_s: round1(tot("wall_s")),
   };
   writeReports(summary, rows, o);
@@ -257,7 +273,7 @@ export async function runSuite(
 function writeReports(summary: SuiteSummary, rows: TaskRow[], o: SuiteOptions): void {
   mkdirSync(o.resultsDir, { recursive: true });
   // имя собирается вручную: точки в «qwen3.8» не должны съедаться (BUG-005)
-  const setPart = summary.set === "v1" ? "" : `${summary.set}-`;
+  const setPart = `${summary.set === "v1" ? "" : `${summary.set}-`}${summary.context_window ? `ctx${summary.context_window}-` : ""}`;
   const base = join(
     o.resultsDir,
     `harness-${setPart}${summary.model.replace(/\//g, "_")}-${summary.effort}-${o.stamp}`,
@@ -276,11 +292,11 @@ function writeReports(summary: SuiteSummary, rows: TaskRow[], o: SuiteOptions): 
     "|---|---|",
     ...[...byCat.entries()].sort().map(([c, v]) => `| ${c} | ${v.filter(Boolean).length}/${v.length} |`),
     "",
-    "| Задача | ✓ | Шаги | Вызовы | Невалидные | Ремонты | Ошибки | Время, с | Причина провала |",
-    "|---|---|---|---|---|---|---|---|---|",
+    "| Задача | ✓ | Шаги | Вызовы | Пик промпта | Невалидные | Ремонты | Ошибки | Время, с | Причина провала |",
+    "|---|---|---|---|---|---|---|---|---|---|",
     ...rows.map(
       (r) =>
-        `| ${r.id} | ${r.pass ? "✅" : "❌"} | ${r.steps} | ${r.tool_calls} | ${r.invalid_calls} | ${r.repairs} | ${r.tool_errors} | ${r.wall_s} | ${r.failed_checks.join("; ").slice(0, 160).replace(/\|/g, "/")} |`,
+        `| ${r.id} | ${r.pass ? "✅" : "❌"} | ${r.steps} | ${r.tool_calls} | ${r.max_prompt_tokens} | ${r.invalid_calls} | ${r.repairs} | ${r.tool_errors} | ${r.wall_s} | ${r.failed_checks.join("; ").slice(0, 160).replace(/\|/g, "/")} |`,
     ),
   ];
   writeFileSync(`${base}.md`, `${md.join("\n")}\n`);

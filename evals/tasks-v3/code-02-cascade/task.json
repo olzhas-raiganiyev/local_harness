@@ -1,0 +1,36 @@
+{
+  "id": "code-02-cascade",
+  "category": "code",
+  "prompt": "`python3 run.py` должен строить отчёт out/report.txt по правилам из README.md, но падает. Почини конвейер в etl/ так, чтобы run.py отработал без ошибок с нуля (без папки out/) и отчёт соответствовал правилам. Данные в data/ не меняй.",
+  "max_steps": 60,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "rm -rf out && python3 run.py > /dev/null && python3 -c \"import hashlib,sys; sys.exit(0 if hashlib.sha256(open('out/report.txt','rb').read()).hexdigest()=='013f426f66e89358664602698eec973a808ab82d8039a35d570e97015a2f7d53' else 1)\""
+    },
+    {
+      "type": "file_unchanged",
+      "path": "data/input.csv"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "data/regions.json"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "run.py"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "etl/load.py",
+        "etl/clean.py",
+        "etl/enrich.py",
+        "etl/aggregate.py",
+        "etl/render.py",
+        "etl/write.py",
+        "out/report.txt"
+      ]
+    }
+  ]
+}

@@ -86,3 +86,16 @@ describe("buildMessages", () => {
     expect(msgs[3]).toMatchObject({ content: "(нет результата)" });
   });
 });
+
+describe("BUG-015: битые аргументы при повторной отправке", () => {
+  it("пустые и оборванные аргументы → {}, валидные — как есть", () => {
+    const msgs = buildMessages("SYS", [
+      e(user("пиши")),
+      e(tool("c1", "Не хватает аргументов", { tool: "write_file", arguments: "", status: "failed" })),
+      e(tool("c2", "ок", { arguments: '{"path":"/a","content":"об' })),
+      e(tool("c3", "ок", { arguments: '{"path":"/b"}' })),
+    ]);
+    const assistant = msgs.find((m) => m.role === "assistant");
+    expect(assistant?.toolCalls?.map((c) => c.arguments)).toEqual(["{}", "{}", '{"path":"/b"}']);
+  });
+});

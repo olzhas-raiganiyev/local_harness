@@ -50,7 +50,11 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
       return;
     }
     const repaired = calls.some((c) => c.repaired);
-    const toolCalls: ToolCall[] = calls.map((c) => ({ id: c.callId, name: c.tool, arguments: c.arguments }));
+    const toolCalls: ToolCall[] = calls.map((c) => ({
+      id: c.callId,
+      name: c.tool,
+      arguments: replayArguments(c.arguments),
+    }));
     // Текст с разметкой «вызова текстом» модели не возвращаем: она увидит уже настоящий вызов.
     messages.push({ role: "assistant", content: repaired || !text ? null : text, toolCalls });
     for (const c of calls) {
@@ -91,4 +95,20 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
   }
   flush();
   return messages;
+}
+
+/**
+ * Аргументы вызова для повторной отправки модели. Битый JSON (пустая строка, обрыв по
+ * max_tokens) шаблон чата на сервере не разбирает — LM Studio отвечает HTTP 500 (BUG-015).
+ * Модель уже получила ошибку в результате инструмента, поэтому отправляем `{}`.
+ * В журнале остаются сырые аргументы.
+ */
+export function replayArguments(raw: string): string {
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (v !== null && typeof v === "object" && !Array.isArray(v)) return raw;
+  } catch {
+    // битый JSON
+  }
+  return "{}";
 }

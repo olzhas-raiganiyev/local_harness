@@ -41,6 +41,27 @@ export const MSG_CANCELLED = "Пользователь отменил ход.";
 
 export type DeltaListener = (delta: ItemDelta) => void;
 
+/**
+ * Промпт не помещается в окно контекста (P2-02). Как у настоящего сервера с меньшим окном:
+ * ход падает. `harness eval --context N` эмулирует малое окно на сервере с большим.
+ */
+export class ContextOverflowError extends Error {
+  override name = "ContextOverflowError";
+  readonly tokens: number;
+  readonly window: number;
+  constructor(tokens: number, window: number) {
+    super(`context_overflow: промпт ${tokens} токенов > окно ${window}`);
+    this.tokens = tokens;
+    this.window = window;
+  }
+}
+
+/** Грубая оценка токенов запроса, когда сервер не вернул usage: ~3 символа на токен. */
+export function estimatePromptTokens(req: Pick<ChatRequest, "messages" | "tools">): number {
+  const chars = JSON.stringify(req.messages).length + (req.tools ? JSON.stringify(req.tools).length : 0);
+  return Math.ceil(chars / 3);
+}
+
 export interface RunnerOptions {
   store: SessionStore;
   model: ModelClient;
@@ -66,6 +87,11 @@ export interface RunnerOptions {
    * первый раз — снимок в префикс, дальше — только изменения отдельным сообщением.
    */
   instructions?: (thread: Thread) => InstructionSource | Promise<InstructionSource>;
+  /**
+   * Окно контекста в токенах. Если промпт шага больше (по usage сервера, иначе по оценке),
+   * ход завершается ошибкой ContextOverflowError. Без значения — не проверяется.
+   */
+  contextWindow?: number;
 }
 
 export interface StepInfo {
@@ -294,6 +320,12 @@ export class Runner {
     };
 
     const result = await this.streamStep(run, step, req);
+    const window = this.opts.contextWindow;
+    const promptTokens = result.usage?.promptTokens ?? null;
+    const overflow =
+      window !== undefined && (promptTokens ?? estimatePromptTokens(req)) > window
+        ? new ContextOverflowError(promptTokens ?? estimatePromptTokens(req), window)
+        : null;
     this.opts.onStep?.({
       threadId: thread.id,
       turnId,
@@ -305,6 +337,8 @@ export class Runner {
       toolCalls: result.toolCalls.length,
       finishReason: result.finishReason,
     });
+    // ответ модели на переполненный промпт не засчитываем: настоящий сервер его бы не дал
+    if (overflow) throw overflow;
     if (last) return "done";
 
     let calls: ToolCall[] = result.toolCalls;

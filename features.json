@@ -83,7 +83,7 @@
       "id": "P2-02",
       "phase": 2,
       "name": "Evals v3: задачи на 30+ шагов, harness eval --context",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-03",

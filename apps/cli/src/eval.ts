@@ -8,7 +8,9 @@ import { findRepoRoot, loadTasks } from "./eval/tasks.js";
 export const EVAL_HELP = `harness eval [маски задач…] [опции]
 
   --self-test          проверить грейдеры: эталон проходит, без решения — падает (модель не нужна)
-  --set <v1|v2>        набор: v1 — evals/tasks (24 простые), v2 — evals/tasks-v2 (12 длинных, 10–30 шагов)
+  --set <v1|v2|v3>     набор: v1 — evals/tasks (24 простые), v2 — evals/tasks-v2 (12 длинных, 10–30 шагов),
+                       v3 — evals/tasks-v3 (30+ шагов, проверка компакции)
+  --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow)
   --holdout            задачи из evals/holdout (отложенный набор)
   --model <ключ>       модель (по умолчанию — загруженная в LM Studio)
   --effort <уровень>   none | minimal | low | medium | high | xhigh
@@ -21,7 +23,7 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
 Результаты: evals/results/harness-*.json|md, трейсы: evals/runs/<время>/<задача>/ (вне git).`;
 
 /** Наборы задач: каталог в evals/. */
-export const SETS: Record<string, string> = { v1: "tasks", v2: "tasks-v2" };
+export const SETS: Record<string, string> = { v1: "tasks", v2: "tasks-v2", v3: "tasks-v3" };
 
 export interface EvalDeps {
   io: Io;
@@ -49,6 +51,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       model: { type: "string" },
       effort: { type: "string" },
       "max-steps": { type: "string" },
+      context: { type: "string" },
       parallel: { type: "string" },
       "tasks-dir": { type: "string" },
       "base-url": { type: "string" },
@@ -62,6 +65,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
   const effort = parseEffort(values.effort);
   const maxSteps = parsePositiveInt("max-steps", values["max-steps"]) ?? 15;
   const parallel = parsePositiveInt("parallel", values.parallel) ?? 1;
+  const contextWindow = parsePositiveInt("context", values.context);
 
   const set = values.set ?? "v1";
   if (!SETS[set]) throw new UsageError(`--set: одно из ${Object.keys(SETS).join(", ")}`);
@@ -96,13 +100,15 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     instructions: { global: null },
     ...(values.model ? { model: values.model } : {}),
     ...(effort ? { reasoningEffort: effort } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
     ...deps.harness,
   });
   try {
     h.runner.start();
     deps.io.out(
-      `${h.model} · reasoning=${h.reasoningEffort} · задач ${tasks.length} · параллельно ${parallel}\n\n`,
+      `${h.model} · reasoning=${h.reasoningEffort} · задач ${tasks.length} · параллельно ${parallel}` +
+        `${contextWindow ? ` · окно ${contextWindow}` : ""}\n\n`,
     );
     const { summary } = await runSuite(tasks, {
       harness: h,
@@ -115,6 +121,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       defaultMaxSteps: maxSteps,
       parallel,
       steps,
+      ...(contextWindow ? { contextWindow } : {}),
     });
     return summary.passed === summary.tasks ? 0 : 1;
   } finally {

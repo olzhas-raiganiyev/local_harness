@@ -8,6 +8,7 @@
       "!**/.turbo",
       "!evals/tasks",
       "!evals/tasks-v2",
+      "!evals/tasks-v3",
       "!evals/runs",
       "!evals/results",
       "!.local",

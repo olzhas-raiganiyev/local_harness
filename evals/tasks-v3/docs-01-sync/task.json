@@ -1,0 +1,72 @@
+{
+  "id": "docs-01-sync",
+  "category": "files",
+  "prompt": "Документация команд в docs/commands/ отстала от кода в cli/commands/. Приведи таблицы «Опции» во всех файлах документации в точное соответствие с кодом (правила — в docs/README.md). Код не меняй, остальные разделы документов сохрани.",
+  "max_steps": 60,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 - <<'PY'\nimport argparse, importlib, re, sys\nfrom pathlib import Path\nbad = []\nfor doc in sorted(Path(\"docs/commands\").glob(\"*.md\")):\n    name = doc.stem\n    sub = argparse.ArgumentParser().add_subparsers()\n    p = importlib.import_module(f\"cli.commands.{name}\").register(sub)\n    want = set()\n    for a in p._actions:\n        if a.option_strings and a.option_strings[0] != \"-h\":\n            default = \"—\" if isinstance(a, argparse._StoreTrueAction) else f\"`{a.default}`\"\n            want.add((a.option_strings[0], default, a.help))\n    text = doc.read_text(encoding=\"utf-8\")\n    got = set()\n    for m in re.finditer(r\"^\\|\\s*`(--[\\w-]+)`\\s*\\|\\s*(.+?)\\s*\\|\\s*(.+?)\\s*\\|\\s*$\", text, re.M):\n        got.add((m.group(1), m.group(2), m.group(3)))\n    if got != want or \"## Примеры\" not in text:\n        bad.append(name)\nprint(\"расходятся:\", bad)\nsys.exit(1 if bad else 0)\nPY"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/build.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/test.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/deploy.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/lint.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/release.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/clean.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/serve.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/logs.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/db.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/bench.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/docs.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "cli/commands/doctor.py"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "docs/commands/build.md",
+        "docs/commands/test.md",
+        "docs/commands/deploy.md",
+        "docs/commands/release.md",
+        "docs/commands/serve.md",
+        "docs/commands/logs.md",
+        "docs/commands/bench.md"
+      ]
+    }
+  ]
+}

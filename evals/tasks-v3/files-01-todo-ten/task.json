@@ -1,0 +1,93 @@
+{
+  "id": "files-01-todo-ten",
+  "category": "files",
+  "prompt": "В TODO.md — 10 пунктов к релизу. Выполни их все по порядку и отметь каждый выполненным ([x]).",
+  "max_steps": 60,
+  "checks": [
+    {
+      "type": "json_equals",
+      "path": "config/app.json",
+      "value": {
+        "name": "svc",
+        "max_workers": 8,
+        "log_level": "info",
+        "features": {
+          "beta": false
+        }
+      }
+    },
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest discover -s tests -t . -q"
+    },
+    {
+      "type": "file_absent",
+      "path": "docs/old_guide.md"
+    },
+    {
+      "type": "file_equals",
+      "path": "docs/guide.md",
+      "text": "# Guide\n\nHow to install and receive updates.\n"
+    },
+    {
+      "type": "no_file_contains",
+      "glob": "docs/*",
+      "text": "recieve"
+    },
+    {
+      "type": "file_absent",
+      "path": "scripts/legacy_deploy.sh"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "scripts/deploy.sh"
+    },
+    {
+      "type": "file_matches",
+      "path": "CHANGELOG.md",
+      "regex": "## Unreleased\\s*\\n(?:- .*\\n)*- Added kebab\\(\\) helper"
+    },
+    {
+      "type": "file_contains",
+      "path": "CHANGELOG.md",
+      "text": "- Fixed config loading"
+    },
+    {
+      "type": "cmd",
+      "run": "grep -qx 'requests==2.32.3' requirements.txt"
+    },
+    {
+      "type": "file_contains",
+      "path": "requirements.txt",
+      "text": "click==8.1.7"
+    },
+    {
+      "type": "file_matches",
+      "path": ".editorconfig",
+      "regex": "\\[\\*\\][^\\[]*indent_style\\s*=\\s*space[^\\[]*indent_size\\s*=\\s*4|\\[\\*\\][^\\[]*indent_size\\s*=\\s*4[^\\[]*indent_style\\s*=\\s*space"
+    },
+    {
+      "type": "file_matches",
+      "path": "src/version.py",
+      "regex": "__version__\\s*=\\s*[\"']1\\.5\\.0[\"']"
+    },
+    {
+      "type": "file_contains",
+      "path": "README.md",
+      "text": "docs/guide.md"
+    },
+    {
+      "type": "no_file_contains",
+      "glob": "README.md",
+      "text": "old_guide"
+    },
+    {
+      "type": "cmd",
+      "run": "! grep -qF -- '- [ ]' TODO.md && test \"$(grep -cF -- '- [x]' TODO.md)\" -eq 10"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_strings.py"
+    }
+  ]
+}

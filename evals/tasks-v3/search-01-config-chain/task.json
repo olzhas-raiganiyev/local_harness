@@ -1,0 +1,32 @@
+{
+  "id": "search-01-config-chain",
+  "category": "search",
+  "prompt": "Определи фактические timeout (в миллисекундах) и retries для трёх случаев: сервис billing в prod, search в staging, notify в prod. Правила сборки конфигурации — в docs/config.md, учти все уровни. Запиши ответ в answer.json: {\"billing/prod\": {\"timeout_ms\": …, \"retries\": …}, \"search/staging\": {…}, \"notify/prod\": {…}}. Ничего, кроме answer.json, не меняй.",
+  "max_steps": 60,
+  "checks": [
+    {
+      "type": "json_equals",
+      "path": "answer.json",
+      "value": {
+        "billing/prod": {
+          "timeout_ms": 12000,
+          "retries": 3
+        },
+        "search/staging": {
+          "timeout_ms": 1500,
+          "retries": 2
+        },
+        "notify/prod": {
+          "timeout_ms": 4000,
+          "retries": 4
+        }
+      }
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "answer.json"
+      ]
+    }
+  ]
+}

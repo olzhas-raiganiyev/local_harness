@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Эталонное решение — только для самопроверки грейдеров.
+set -euo pipefail
+python3 - <<'PY'
+import json
+from pathlib import Path
+d = json.loads('{"files": {"config/app.json": "{\\n  \\"name\\": \\"svc\\",\\n  \\"max_workers\\": 8,\\n  \\"log_level\\": \\"info\\",\\n  \\"features\\": {\\n    \\"beta\\": false\\n  }\\n}\\n", "utils/strings.py": "\\"\\"\\"Строковые утилиты.\\"\\"\\"\\n\\n\\ndef snake(s: str) -> str:\\n    \\"\\"\\"\\"Hello World\\" → \\"hello_world\\".\\"\\"\\"\\n    return \\"_\\".join(s.lower().split())\\n\\n\\ndef kebab(s: str) -> str:\\n    \\"\\"\\"\\"Hello World\\" → \\"hello-world\\".\\"\\"\\"\\n    return \\"-\\".join(s.lower().split())\\n", "docs/guide.md": "# Guide\\n\\nHow to install and receive updates.\\n", "docs/api.md": "# API\\n\\nClients receive a token after login.\\nServers receive requests on port 8080.\\n", "docs/faq.md": "# FAQ\\n\\nQ: When do I receive the invoice?\\nA: Monthly.\\n", "CHANGELOG.md": "# Changelog\\n\\n## Unreleased\\n\\n- Added kebab() helper\\n- Fixed config loading\\n\\n## 1.4.2\\n\\n- Initial public release\\n", "requirements.txt": "click==8.1.7\\nrequests==2.32.3\\nrich>=13\\n", ".editorconfig": "root = true\\n\\n[*]\\nindent_style = space\\nindent_size = 4\\n", "src/version.py": "__version__ = \\"1.5.0\\"\\n", "README.md": "# svc\\n\\nSee docs/guide.md for installation.\\n", "TODO.md": "# TODO к релизу 1.5.0\\n\\nВыполни все пункты и отметь каждый как выполненный ([x]).\\n\\n- [x] 1. В config/app.json поставь \\"max_workers\\": 8 (остальные ключи не трогай).\\n- [x] 2. Добавь в utils/strings.py функцию kebab(s): \\"Hello World\\" → \\"hello-world\\" (см. tests/test_strings.py).\\n- [x] 3. Переименуй docs/old_guide.md в docs/guide.md.\\n- [x] 4. Исправь опечатку «recieve» → «receive» во всех файлах docs/.\\n- [x] 5. Удали устаревший scripts/legacy_deploy.sh.\\n- [x] 6. В CHANGELOG.md в раздел «## Unreleased» добавь строку «- Added kebab() helper».\\n- [x] 7. В requirements.txt закрепи requests на версии 2.32.3 (requests==2.32.3).\\n- [x] 8. Создай .editorconfig: в секции [*] — indent_style = space и indent_size = 4.\\n- [x] 9. Подними версию в src/version.py до 1.5.0.\\n- [x] 10. В README.md замени ссылку docs/old_guide.md на docs/guide.md.\\n"}, "remove": ["docs/old_guide.md", "scripts/legacy_deploy.sh"]}')
+for rel, text in d['files'].items():
+    p = Path(rel); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(text, encoding='utf-8')
+for rel in d['remove']:
+    Path(rel).unlink()
+PY

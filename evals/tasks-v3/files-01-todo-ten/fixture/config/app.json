@@ -1,0 +1,8 @@
+{
+  "name": "svc",
+  "max_workers": 2,
+  "log_level": "info",
+  "features": {
+    "beta": false
+  }
+}

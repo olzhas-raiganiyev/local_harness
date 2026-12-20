@@ -1,0 +1,50 @@
+{
+  "id": "code-03-api-migration",
+  "category": "code",
+  "prompt": "Библиотека lib/http.py перешла на версию 2.0 (см. lib/CHANGELOG.md). Перепиши все вызовы старого API (get/post) в пакете shop на request с тем же поведением, затем удали старые функции get и post из lib/http.py. Тесты не меняй, они должны проходить (python3 -m unittest discover -s tests -t . -q).",
+  "max_steps": 60,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest discover -s tests -t . -q"
+    },
+    {
+      "type": "cmd",
+      "run": "! grep -nE '^def (get|post)\\(' lib/http.py"
+    },
+    {
+      "type": "cmd",
+      "run": "! grep -nE '(http|client)\\.(get|post)\\(' shop/*.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_shop.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "lib/CHANGELOG.md"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "lib/http.py",
+        "shop/catalog.py",
+        "shop/cart.py",
+        "shop/orders.py",
+        "shop/payments.py",
+        "shop/shipping.py",
+        "shop/users.py",
+        "shop/reviews.py",
+        "shop/search.py",
+        "shop/stock.py",
+        "shop/coupons.py",
+        "shop/notify.py",
+        "shop/reports.py",
+        "shop/wishlist.py",
+        "shop/recommend.py",
+        "shop/returns.py",
+        "shop/analytics.py"
+      ]
+    }
+  ]
+}

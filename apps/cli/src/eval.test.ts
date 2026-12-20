@@ -93,6 +93,26 @@ describe("harness eval", () => {
     expect(io.stdout()).toMatch(/Итог: 1\/1/);
   });
 
+  it("--context: промпт больше окна → ход падает, overflows в отчёте и ctxN в имени", async () => {
+    const io = captureIo();
+    const model = fakeModel(() => ({ text: "42" }));
+    const code = await evalCommand(["disc-*", "--tasks-dir", "tasks", "--context", "50"], {
+      io,
+      env: {},
+      cwd: dir,
+      stamp: "T3",
+      harness: { client: model, model: "m" },
+    });
+    expect(code).toBe(1);
+    expect(io.stdout()).toMatch(/окно 50/);
+    expect(io.stdout()).toMatch(/context_overflow/);
+    const report = JSON.parse(
+      readFileSync(join(dir, "evals", "results", "harness-ctx50-m-none-T3.json"), "utf8"),
+    );
+    expect(report.summary).toMatchObject({ context_window: 50, overflows: 1, passed: 0 });
+    expect(report.rows[0]).toMatchObject({ overflow: true, pass: false });
+  });
+
   it("--set: неизвестный набор → UsageError", async () => {
     await expect(
       evalCommand(["--set", "v9", "--self-test"], { io: captureIo(), env: {}, cwd: dir }),

@@ -1,0 +1,77 @@
+{
+  "id": "code-01-twelve-bugs",
+  "category": "code",
+  "prompt": "Тесты пакета ledger падают (python3 -m unittest discover -s tests -t . -q). Найди и исправь все ошибки в коде пакета — их несколько, в разных модулях. Тесты не меняй. В конце убедись, что проходят все тесты.",
+  "max_steps": 60,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest discover -s tests -t . -q"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_money.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_dates.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_text.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_stats.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_paging.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_tax.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_stock.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_kvparse.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_retry.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_lru.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_csvrow.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_luhn.py"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "ledger/money.py",
+        "ledger/dates.py",
+        "ledger/text.py",
+        "ledger/stats.py",
+        "ledger/paging.py",
+        "ledger/tax.py",
+        "ledger/stock.py",
+        "ledger/kvparse.py",
+        "ledger/retry.py",
+        "ledger/lru.py",
+        "ledger/csvrow.py",
+        "ledger/luhn.py"
+      ]
+    }
+  ]
+}
