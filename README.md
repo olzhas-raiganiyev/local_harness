@@ -2,7 +2,7 @@
 
 Локальный агентный харнесс для macOS на Apple silicon: чат, кодовый агент, документы, браузер и самообучающаяся память. Работает на локальной LLM через LM Studio, без облака.
 
-> Статус: **фаза 1 — ядро и чат MVP**. Каркас монорепо готов.
+> Статус: **фаза 1 — ядро и чат MVP**. Работают ядро, 8 инструментов и CLI (`harness run`, `harness eval`); дальше — Electron-чат.
 
 ## Карта документации
 
@@ -36,4 +36,16 @@ pnpm check
 
 ```bash
 node apps/cli/dist/main.js --version
+```
+
+Запуск агента (LM Studio с загруженной моделью; свой порт — через `HARNESS_BASE_URL`):
+
+```bash
+HARNESS_BASE_URL=http://localhost:1234/v1 node apps/cli/dist/main.js run "Найди и исправь падающий тест"
+```
+
+Прогон набора evals:
+
+```bash
+node apps/cli/dist/main.js eval --effort none
 ```

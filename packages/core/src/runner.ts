@@ -58,6 +58,20 @@ export interface RunnerOptions {
   /** Мост к клиенту для approval/request. Без него запросы одобрения отклоняются. */
   requestApproval?: ApprovalHandler;
   onError?: (error: unknown) => void;
+  /** Итог каждого шага модели: токены, время, число вызовов (метрики evals и UI). */
+  onStep?: (info: StepInfo) => void;
+}
+
+export interface StepInfo {
+  threadId: string;
+  turnId: string;
+  step: number;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  ttftMs: number | null;
+  totalMs: number;
+  toolCalls: number;
+  finishReason: string | null;
 }
 
 interface TurnRun {
@@ -66,6 +80,7 @@ interface TurnRun {
   ac: AbortController;
   nudges: number;
   nudge: string | undefined;
+  maxSteps: number;
 }
 
 /**
@@ -85,6 +100,7 @@ export class Runner {
   private readonly active = new Map<string, TurnRun>();
   private readonly sessionAllowed = new Map<string, Set<string>>();
   private readonly deltaListeners = new Set<DeltaListener>();
+  private readonly turnLimits = new Map<string, number>();
   private stopping = false;
 
   constructor(opts: RunnerOptions) {
@@ -104,12 +120,17 @@ export class Runner {
   }
 
   /** turn/start: запись в inbox и немедленный ответ, ход идёт в фоне. */
-  submit(threadId: string, p: { text: string; mode?: TurnMode; attachments?: string[] }): { turnId: string } {
+  submit(
+    threadId: string,
+    p: { text: string; mode?: TurnMode; attachments?: string[]; maxSteps?: number },
+  ): { turnId: string } {
     const r = this.store.enqueue(threadId, {
       text: p.text,
       mode: p.mode ?? "queue",
       ...(p.attachments ? { attachments: p.attachments } : {}),
     });
+    // лимит шагов на ход (evals: max_steps задачи); живёт в памяти, после рестарта — общий
+    if (p.maxSteps && !r.joined) this.turnLimits.set(r.turnId, Math.max(1, p.maxSteps));
     if (!r.joined) this.schedule(threadId);
     return { turnId: r.turnId };
   }
@@ -176,7 +197,16 @@ export class Runner {
     const thread = this.store.getThread(turn.threadId);
     if (!thread) throw new Error(`Тред ${turn.threadId} не найден`);
     this.store.startTurn(turn.id);
-    const run: TurnRun = { thread, turnId: turn.id, ac: new AbortController(), nudges: 0, nudge: undefined };
+    const maxSteps = this.turnLimits.get(turn.id) ?? this.maxSteps;
+    this.turnLimits.delete(turn.id);
+    const run: TurnRun = {
+      thread,
+      turnId: turn.id,
+      ac: new AbortController(),
+      nudges: 0,
+      nudge: undefined,
+      maxSteps,
+    };
     this.active.set(thread.id, run);
     try {
       for (let step = 1; ; step++) {
@@ -201,7 +231,7 @@ export class Runner {
   /** Один шаг: модель → (вызовы инструментов). "done" — модель ответила без вызовов. */
   private async modelStep(run: TurnRun, step: number): Promise<"done" | "continue"> {
     const { thread, turnId } = run;
-    const last = step >= this.maxSteps;
+    const last = step >= run.maxSteps;
     const schemas = this.tools.schemas();
     const system =
       typeof this.opts.systemPrompt === "function" ? this.opts.systemPrompt(thread) : this.opts.systemPrompt;
@@ -223,6 +253,17 @@ export class Runner {
     };
 
     const result = await this.streamStep(run, step, req);
+    this.opts.onStep?.({
+      threadId: thread.id,
+      turnId,
+      step,
+      promptTokens: result.usage?.promptTokens ?? null,
+      completionTokens: result.usage?.completionTokens ?? null,
+      ttftMs: result.timings.ttftMs,
+      totalMs: result.timings.totalMs,
+      toolCalls: result.toolCalls.length,
+      finishReason: result.finishReason,
+    });
     if (last) return "done";
 
     let calls: ToolCall[] = result.toolCalls;
@@ -320,16 +361,22 @@ export class Runner {
     schemas: ToolSchema[],
   ): Promise<void> {
     const { thread, turnId, ac } = run;
-    const fail = (content: string) => this.store.completeItem({ ...item, status: "failed", content });
+    const fail = (content: string, invalidArgs = false) =>
+      this.store.completeItem({
+        ...item,
+        status: "failed",
+        content,
+        ...(invalidArgs ? { metadata: { invalidArgs: true } } : {}),
+      });
 
     const schema = schemas.find((s) => s.name === item.tool);
     if (!schema) {
-      fail(`Нет инструмента «${item.tool}». Доступны: ${schemas.map((s) => s.name).join(", ")}.`);
+      fail(`Нет инструмента «${item.tool}». Доступны: ${schemas.map((s) => s.name).join(", ")}.`, true);
       return;
     }
     const check = validateToolArgs({ id: item.callId, name: item.tool, arguments: item.arguments }, schema);
     if (!check.ok) {
-      fail(check.error);
+      fail(check.error, true);
       return;
     }
     const call: ToolInvocation = { callId: item.callId, name: item.tool, args: check.args };

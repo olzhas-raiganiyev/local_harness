@@ -7,3 +7,7 @@ export function versionInfo(): string {
   const { sqlite } = checkSqliteRuntime();
   return `harness ${CLI_VERSION} · protocol ${PROTOCOL_VERSION} · node ${process.versions.node} · sqlite ${sqlite}`;
 }
+
+export { commonConfig, DEFAULT_BASE_URL, type Io, UsageError } from "./config.js";
+export { EVAL_SYSTEM_PROMPT, evalCommand } from "./eval.js";
+export { runCommand } from "./run.js";

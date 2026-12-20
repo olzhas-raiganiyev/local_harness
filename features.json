@@ -65,7 +65,7 @@
       "id": "P1-06",
       "phase": 1,
       "name": "apps/cli: harness run / harness eval",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-07",

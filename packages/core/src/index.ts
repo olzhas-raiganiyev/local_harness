@@ -2,6 +2,16 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+export type {
+  ChatRequest,
+  ChatResult,
+  ModelClient,
+  ModelProfile,
+  ReasoningEffort,
+  StreamEvent,
+} from "@harness/model";
+export { CORE_TOOL_NAMES, defaultSandbox, noSandbox, runCommand, type Sandbox } from "@harness/tools";
+export * from "./harness.js";
 export * from "./history.js";
 export * from "./ids.js";
 export * from "./runner.js";

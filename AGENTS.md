@@ -13,7 +13,7 @@
 |---|---|
 | `pnpm build` | после правок в пакетах |
 | `pnpm check` | перед каждым коммитом |
-| `python3 -I evals/runner/run_suite.py --self-test` | после изменений в evals |
+| `node apps/cli/dist/main.js eval --self-test` | после изменений в evals или грейдерах |
 
 ## Обязательные правила
 

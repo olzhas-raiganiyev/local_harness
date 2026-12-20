@@ -68,10 +68,13 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostLike {
         return {
           content: `Нет инструмента «${call.name}». Доступны: ${[...byName.keys()].join(", ")}.`,
           isError: true,
+          metadata: { invalidArgs: true },
         };
       }
       const parsed = def.params.safeParse(call.args);
-      if (!parsed.success) return { content: describeIssues(def, parsed.error), isError: true };
+      if (!parsed.success) {
+        return { content: describeIssues(def, parsed.error), isError: true, metadata: { invalidArgs: true } };
+      }
       let outcome: ToolOutcome;
       try {
         const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
