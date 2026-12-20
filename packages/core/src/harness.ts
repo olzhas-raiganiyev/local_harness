@@ -10,11 +10,42 @@ import {
   profileFor,
   type ReasoningEffort,
 } from "@harness/model";
-import type { Thread } from "@harness/protocol";
+import type { ApprovalAction, Thread } from "@harness/protocol";
 import { createToolHost, type Sandbox } from "@harness/tools";
 import { Runner, type StepInfo } from "./runner.js";
 import { SessionStore } from "./store/store.js";
-import type { ApprovalHandler, ToolHost } from "./tool-host.js";
+import type { ApprovalHandler, ToolHost, ToolInvocation } from "./tool-host.js";
+
+/**
+ * Простая политика одобрений до правил allow/ask/deny (P2-01):
+ * auto — ничего не спрашивать (песочница всё равно держит запись и сеть);
+ * ask-bash — спрашивать перед каждой командой bash; «всегда в сессии» — по первому слову команды.
+ */
+export type ApprovalMode = "auto" | "ask-bash";
+
+/**
+ * Ключ для «всегда в этой сессии». Простая команда — по программе (`bash:python3`).
+ * Составная (`&&`, `;`, `|`, `$(…)`, обратные кавычки, перенаправления) — только эта команда целиком:
+ * одобрив `cd x && pytest`, пользователь не одобряет `cd x && rm -rf y`.
+ */
+export function bashRule(command: string): string {
+  const c = command.trim();
+  if (/[;&|`<>\n]|\$\(/.test(c)) return `bash=${c}`;
+  return `bash:${c.split(/\s+/)[0] ?? ""}`;
+}
+
+export function approvalPolicy(mode: ApprovalMode): (call: ToolInvocation) => ApprovalAction | null {
+  return (call) => {
+    if (mode !== "ask-bash" || call.name !== "bash") return null;
+    const command = String(call.args.command ?? "").trim();
+    return {
+      kind: "command",
+      summary: `bash: ${command.length > 120 ? `${command.slice(0, 120)}…` : command}`,
+      detail: command,
+      rule: bashRule(command),
+    };
+  };
+}
 
 /**
  * Замороженный префикс (ARCHITECTURE §1): зависит только от рабочей папки треда,
@@ -55,6 +86,8 @@ export interface HarnessOptions {
   spillDir?: string;
   sandbox?: Sandbox;
   requestApproval?: ApprovalHandler;
+  /** Какие вызовы требуют одобрения (по умолчанию — никакие; см. approvalPolicy). */
+  approval?: ApprovalMode;
   onStep?: (info: StepInfo) => void;
   /** Подмена клиента модели (тесты). */
   client?: ModelClient;
@@ -90,6 +123,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       ...(opts.tools ? { enabled: opts.tools } : {}),
       ...(spillDir ? { spillDir } : {}),
       ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
+      ...(opts.approval && opts.approval !== "auto" ? { approval: approvalPolicy(opts.approval) } : {}),
     });
   const store = new SessionStore({ path: opts.dbPath });
   const runner = new Runner({

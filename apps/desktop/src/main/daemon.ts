@@ -1,0 +1,77 @@
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+/**
+ * Desktop не импортирует core (правило слоёв): демон — отдельный процесс `harness daemon`,
+ * связь только по протоколу. Здесь — найти живой демон или запустить его системным node ≥ 26
+ * (внутри Electron Node 24, ядру нужен 26: node:sqlite, fs.glob).
+ */
+export interface DaemonConn {
+  url: string;
+  ticket: string;
+}
+
+interface DaemonFile extends DaemonConn {
+  pid: number;
+}
+
+export function harnessHome(): string {
+  return process.env.HARNESS_HOME ?? join(homedir(), ".harness");
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export function readDaemon(home = harnessHome()): DaemonConn | null {
+  try {
+    const d = JSON.parse(readFileSync(join(home, "daemon.json"), "utf8")) as DaemonFile;
+    return alive(d.pid) ? { url: d.url, ticket: d.ticket } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** CLI из монорепо: apps/desktop/dist/main → apps/cli/dist/main.js. Переопределяется HARNESS_CLI. */
+export function cliPath(): string {
+  return process.env.HARNESS_CLI ?? resolve(import.meta.dirname, "../../../cli/dist/main.js");
+}
+
+export async function ensureDaemon(timeoutMs = 15_000): Promise<DaemonConn> {
+  const home = harnessHome();
+  const running = readDaemon(home);
+  if (running) return running;
+  const cli = cliPath();
+  if (!existsSync(cli)) throw new Error(`Не найден CLI харнесса: ${cli}. Собери проект: pnpm build`);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const log = openSync(join(home, "daemon.log"), "a");
+  const node = process.env.HARNESS_NODE ?? "node";
+  const child = spawn(node, [cli, "daemon"], {
+    detached: true,
+    stdio: ["ignore", log, log],
+    env: { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? "/usr/bin:/bin"}` },
+  });
+  let exitCode: number | null = null;
+  child.on("exit", (c) => {
+    exitCode = c;
+  });
+  child.unref();
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const d = readDaemon(home);
+    if (d) return d;
+    if (exitCode !== null) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  const tail = existsSync(join(home, "daemon.log"))
+    ? readFileSync(join(home, "daemon.log"), "utf8").trim().split("\n").slice(-3).join("\n")
+    : "";
+  throw new Error(`Демон не запустился${exitCode !== null ? ` (код ${exitCode})` : ""}. ${tail}`);
+}

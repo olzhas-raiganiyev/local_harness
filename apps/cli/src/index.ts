@@ -9,5 +9,6 @@ export function versionInfo(): string {
 }
 
 export { commonConfig, DEFAULT_BASE_URL, type Io, UsageError } from "./config.js";
+export { daemonCommand } from "./daemon.js";
 export { EVAL_SYSTEM_PROMPT, evalCommand } from "./eval.js";
 export { runCommand } from "./run.js";

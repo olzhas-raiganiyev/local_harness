@@ -23,8 +23,12 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@harness/protocol": "workspace:*",
     "@harness/model": "workspace:*",
-    "@harness/tools": "workspace:*"
+    "@harness/protocol": "workspace:*",
+    "@harness/tools": "workspace:*",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
   }
 }

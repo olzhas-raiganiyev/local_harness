@@ -1,0 +1,29 @@
+{
+  "name": "@harness/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Electron-чат: стриминг, карточки инструментов, одобрения. Говорит с harnessd только по протоколу",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/main/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.main.json && vite build",
+    "dev": "vite",
+    "start": "electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@harness/protocol": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.8.2",
+    "vite": "8.4.4"
+  }
+}

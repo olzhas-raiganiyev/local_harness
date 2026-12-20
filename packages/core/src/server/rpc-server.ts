@@ -1,0 +1,272 @@
+import { stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import {
+  type ApprovalDecision,
+  type ClientMethod,
+  type DurableEvent,
+  ErrorCode,
+  type ItemDelta,
+  isClientMethod,
+  parseClientParams,
+  type ServerParams,
+  ServerRequests,
+} from "@harness/protocol";
+import type { Harness } from "../harness.js";
+import type { ApprovalRequest } from "../tool-host.js";
+
+/** Канал текстовых сообщений к одному клиенту (WebSocket, память в тестах). */
+export interface ServerTransport {
+  send(text: string): void;
+  onMessage(cb: (text: string) => void): void;
+  onClose(cb: () => void): void;
+  close(): void;
+}
+
+class RpcError extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+interface PendingApproval {
+  req: ApprovalRequest;
+  resolve: (d: ApprovalDecision) => void;
+}
+
+/**
+ * Посредник одобрений: runner ждёт решения, сервер рассылает approval/request всем клиентам треда.
+ * Первый ответ побеждает. Клиент, подключившийся позже, получает висящие запросы при подписке.
+ */
+export class ApprovalBroker {
+  private readonly pending = new Map<string, PendingApproval>();
+  private listener: ((req: ApprovalRequest) => void) | undefined;
+
+  readonly request = (req: ApprovalRequest, signal: AbortSignal): Promise<ApprovalDecision> =>
+    new Promise((resolve) => {
+      const done = (d: ApprovalDecision) => {
+        if (!this.pending.delete(req.requestId)) return;
+        resolve(d);
+      };
+      this.pending.set(req.requestId, { req, resolve: done });
+      signal.addEventListener("abort", () => done("cancel"), { once: true });
+      this.listener?.(req);
+    });
+
+  onRequest(listener: (req: ApprovalRequest) => void): void {
+    this.listener = listener;
+  }
+
+  resolve(requestId: string, decision: ApprovalDecision): boolean {
+    const p = this.pending.get(requestId);
+    if (!p) return false;
+    p.resolve(decision);
+    return true;
+  }
+
+  pendingFor(threadId: string): ApprovalRequest[] {
+    return [...this.pending.values()].filter((p) => p.req.threadId === threadId).map((p) => p.req);
+  }
+}
+
+class Connection {
+  readonly threads = new Set<string>();
+  readonly transport: ServerTransport;
+  private readonly server: RpcServer;
+  private nextId = 1;
+
+  constructor(transport: ServerTransport, server: RpcServer) {
+    this.transport = transport;
+    this.server = server;
+  }
+
+  send(msg: object): void {
+    try {
+      this.transport.send(JSON.stringify({ jsonrpc: "2.0", ...msg }));
+    } catch {
+      // клиент ушёл — его уберёт onClose
+    }
+  }
+
+  notify(method: string, params: unknown): void {
+    this.send({ method, params });
+  }
+
+  /** Запрос сервер → клиент; ответ придёт в handleResponse. */
+  askApproval(req: ApprovalRequest): void {
+    const params: ServerParams<"approval/request"> = {
+      threadId: req.threadId,
+      turnId: req.turnId,
+      itemId: req.itemId,
+      requestId: req.requestId,
+      action: req.action,
+    };
+    this.send({ id: `srv-${this.nextId++}:${req.requestId}`, method: "approval/request", params });
+  }
+
+  handleResponse(id: string, result: unknown): void {
+    const requestId = id.split(":").slice(1).join(":");
+    const parsed = ServerRequests["approval/request"].result.safeParse(result);
+    if (requestId && parsed.success) this.server.approvals.resolve(requestId, parsed.data.decision);
+  }
+}
+
+/**
+ * JSON-RPC сервер harnessd (ADR-0002): методы клиента → SessionStore/Runner,
+ * durable-события и дельты → подписанным на тред клиентам, одобрения — через ApprovalBroker.
+ */
+export class RpcServer {
+  readonly approvals: ApprovalBroker;
+  private readonly h: Harness;
+  private readonly connections = new Set<Connection>();
+  private readonly offs: Array<() => void> = [];
+
+  constructor(harness: Harness, approvals: ApprovalBroker) {
+    this.h = harness;
+    this.approvals = approvals;
+    this.offs.push(harness.store.subscribe((e) => this.broadcast(e.threadId, "thread/event", e)));
+    this.offs.push(harness.runner.onDelta((d: ItemDelta) => this.broadcast(d.threadId, "item/delta", d)));
+    approvals.onRequest((req) => {
+      for (const c of this.connections) if (c.threads.has(req.threadId)) c.askApproval(req);
+    });
+  }
+
+  get clientCount(): number {
+    return this.connections.size;
+  }
+
+  connect(transport: ServerTransport): void {
+    const conn = new Connection(transport, this);
+    this.connections.add(conn);
+    transport.onClose(() => this.connections.delete(conn));
+    transport.onMessage((text) => {
+      void this.receive(conn, text);
+    });
+  }
+
+  close(): void {
+    for (const off of this.offs) off();
+    for (const c of this.connections) c.transport.close();
+    this.connections.clear();
+  }
+
+  private broadcast(threadId: string, method: string, params: DurableEvent | ItemDelta): void {
+    for (const c of this.connections) if (c.threads.has(threadId)) c.notify(method, params);
+  }
+
+  private subscribe(conn: Connection, threadId: string): void {
+    const fresh = !conn.threads.has(threadId);
+    conn.threads.add(threadId);
+    // висящие одобрения доходят и до клиента, подключившегося после запроса (переподключение UI)
+    if (fresh) for (const req of this.approvals.pendingFor(threadId)) conn.askApproval(req);
+  }
+
+  private async receive(conn: Connection, text: string): Promise<void> {
+    let msg: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: unknown };
+    try {
+      msg = JSON.parse(text) as typeof msg;
+    } catch {
+      conn.send({ id: null, error: { code: ErrorCode.ParseError, message: "Невалидный JSON" } });
+      return;
+    }
+    const id = typeof msg.id === "string" || typeof msg.id === "number" ? msg.id : undefined;
+    // ответ клиента на наш approval/request
+    if (msg.method === undefined && typeof id === "string" && id.startsWith("srv-")) {
+      if (msg.result !== undefined) conn.handleResponse(id, msg.result);
+      return;
+    }
+    if (typeof msg.method !== "string") {
+      conn.send({ id: id ?? null, error: { code: ErrorCode.InvalidRequest, message: "Нет поля method" } });
+      return;
+    }
+    if (id === undefined) return; // уведомления от клиента не предусмотрены
+    if (!isClientMethod(msg.method)) {
+      conn.send({ id, error: { code: ErrorCode.MethodNotFound, message: `Нет метода ${msg.method}` } });
+      return;
+    }
+    try {
+      const result = await this.dispatch(conn, msg.method, msg.params);
+      conn.send({ id, result });
+    } catch (e) {
+      const code = e instanceof RpcError ? e.code : ErrorCode.Internal;
+      conn.send({ id, error: { code, message: (e as Error).message } });
+    }
+  }
+
+  private params<M extends ClientMethod>(method: M, raw: unknown) {
+    const r = parseClientParams(method, raw);
+    if (!r.ok) throw new RpcError(ErrorCode.InvalidParams, r.error);
+    return r.value;
+  }
+
+  private thread(threadId: string) {
+    const t = this.h.store.getThread(threadId);
+    if (!t) throw new RpcError(ErrorCode.ThreadNotFound, `Тред ${threadId} не найден`);
+    return t;
+  }
+
+  private async dispatch(conn: Connection, method: ClientMethod, raw: unknown): Promise<unknown> {
+    const { store, runner } = this.h;
+    switch (method) {
+      case "thread/start": {
+        const p = this.params(method, raw);
+        const st = isAbsolute(p.cwd) ? await stat(p.cwd).catch(() => null) : null;
+        if (!st?.isDirectory()) throw new RpcError(ErrorCode.InvalidParams, `Папка не найдена: ${p.cwd}`);
+        const thread = store.createThread({
+          cwd: p.cwd,
+          model: p.model ?? this.h.model,
+          ...(p.title ? { title: p.title } : {}),
+        });
+        this.subscribe(conn, thread.id);
+        return { thread };
+      }
+      case "thread/resume": {
+        const p = this.params(method, raw);
+        const thread = this.thread(p.threadId);
+        const lastSeq = store.lastSeq(thread.id);
+        this.subscribe(conn, thread.id);
+        return { thread, lastSeq };
+      }
+      case "thread/fork":
+        throw new RpcError(ErrorCode.MethodNotFound, "thread/fork появится в P2-02 (Rewind/fork)");
+      case "thread/archive": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        runner.interrupt(p.threadId);
+        store.archiveThread(p.threadId);
+        return {};
+      }
+      case "thread/list": {
+        const p = this.params(method, raw);
+        return { threads: store.listThreads(p.includeArchived ?? false) };
+      }
+      case "thread/events": {
+        // replay и подписка в одном синхронном шаге: ни одно событие не потеряется между ними
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        const events = store.eventsAfter(p.threadId, p.after);
+        const syncSeq = store.lastSeq(p.threadId);
+        this.subscribe(conn, p.threadId);
+        return { events, syncSeq };
+      }
+      case "turn/start": {
+        const p = this.params(method, raw);
+        const thread = this.thread(p.threadId);
+        if (thread.archived) throw new RpcError(ErrorCode.InvalidRequest, "Тред в архиве");
+        this.subscribe(conn, thread.id);
+        return runner.submit(thread.id, {
+          text: p.text,
+          mode: p.mode,
+          ...(p.attachments ? { attachments: p.attachments } : {}),
+        });
+      }
+      case "turn/interrupt": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        runner.interrupt(p.threadId, p.turnId);
+        return {};
+      }
+    }
+  }
+}

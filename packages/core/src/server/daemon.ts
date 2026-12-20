@@ -1,0 +1,116 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PROTOCOL_VERSION } from "@harness/protocol";
+import { type ApprovalMode, type Harness, type HarnessOptions, openHarness } from "../harness.js";
+import { ApprovalBroker, RpcServer } from "./rpc-server.js";
+import { listenWebSocket } from "./ws.js";
+
+/** Что демон публикует для клиентов: ~/.harness/daemon.json (права 600). */
+export interface DaemonInfo {
+  pid: number;
+  port: number;
+  url: string;
+  ticket: string;
+  protocol: string;
+  model: string;
+  startedAt: string;
+}
+
+export function daemonInfoPath(home: string): string {
+  return join(home, "daemon.json");
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Живой демон или null (устаревший файл после kill -9 не считается). */
+export function readDaemonInfo(home: string): DaemonInfo | null {
+  try {
+    const info = JSON.parse(readFileSync(daemonInfoPath(home), "utf8")) as DaemonInfo;
+    return alive(info.pid) ? info : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface DaemonOptions {
+  home: string;
+  baseUrl: string;
+  apiKey?: string;
+  model?: string;
+  approval?: ApprovalMode;
+  port?: number;
+  /** Подмена частей харнесса (тесты). */
+  harness?: Partial<HarnessOptions>;
+}
+
+export interface Daemon {
+  info: DaemonInfo;
+  harness: Harness;
+  server: RpcServer;
+  stop(): Promise<void>;
+}
+
+/**
+ * harnessd: один процесс на машину, к нему подключаются UI, CLI и будущие клиенты.
+ * После kill -9 следующий запуск восстанавливает осиротевшие ходы (runner.start → recover).
+ */
+export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
+  mkdirSync(opts.home, { recursive: true, mode: 0o700 });
+  const existing = readDaemonInfo(opts.home);
+  if (existing && existing.pid !== process.pid) {
+    throw new Error(`Демон уже запущен (pid ${existing.pid}, ${existing.url})`);
+  }
+  const approvals = new ApprovalBroker();
+  const harness = await openHarness({
+    baseUrl: opts.baseUrl,
+    ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
+    ...(opts.model ? { model: opts.model } : {}),
+    dbPath: join(opts.home, "state.db"),
+    approval: opts.approval ?? "ask-bash",
+    requestApproval: approvals.request,
+    ...opts.harness,
+  });
+  const server = new RpcServer(harness, approvals);
+  harness.runner.start();
+  const ticket = randomBytes(24).toString("base64url");
+  const ws = await listenWebSocket(server, {
+    ticket,
+    ...(opts.port !== undefined ? { port: opts.port } : {}),
+  });
+  const info: DaemonInfo = {
+    pid: process.pid,
+    port: ws.port,
+    url: ws.url,
+    ticket,
+    protocol: PROTOCOL_VERSION,
+    model: harness.model,
+    startedAt: new Date().toISOString(),
+  };
+  const file = daemonInfoPath(opts.home);
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(info, null, 2), { mode: 0o600 });
+  renameSync(tmp, file);
+  let stopped = false;
+  return {
+    info: { ...info },
+    harness,
+    server,
+    async stop() {
+      if (stopped) return;
+      stopped = true;
+      server.close();
+      await ws.close();
+      await harness.close();
+      const current = readDaemonInfo(opts.home);
+      if (!current || current.pid === process.pid) rmSync(file, { force: true });
+    },
+  };
+}

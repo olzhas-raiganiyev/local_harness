@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { FakeModel } from "./__tests__/fakes.js";
-import { defaultSystemPrompt, HarnessConfigError, openHarness } from "./harness.js";
+import { approvalPolicy, bashRule, defaultSystemPrompt, HarnessConfigError, openHarness } from "./harness.js";
 
 const dir = mkdtempSync(join(tmpdir(), "harness-open-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -70,5 +70,26 @@ describe("openHarness", () => {
     await expect(openHarness({ baseUrl: "http://127.0.0.1:9/v1", dbPath: ":memory:" })).rejects.toThrow(
       /HARNESS_BASE_URL/,
     );
+  });
+});
+
+describe("политика одобрений", () => {
+  it("ask-bash спрашивает только про bash; auto — ни о чём", () => {
+    const ask = approvalPolicy("ask-bash");
+    expect(ask({ callId: "c", name: "read_file", args: { path: "/a" } })).toBeNull();
+    expect(ask({ callId: "c", name: "bash", args: { command: "ls -la" } })).toMatchObject({
+      kind: "command",
+      summary: "bash: ls -la",
+      rule: "bash:ls",
+    });
+    expect(approvalPolicy("auto")({ callId: "c", name: "bash", args: { command: "ls" } })).toBeNull();
+  });
+
+  it("составная команда — правило на всю команду, а не на первое слово", () => {
+    expect(bashRule("python3 -m pytest -q")).toBe("bash:python3");
+    expect(bashRule("cd /w && python3 -m unittest")).toBe("bash=cd /w && python3 -m unittest");
+    expect(bashRule("cat a | sh")).toMatch(/^bash=/);
+    expect(bashRule("echo $(whoami)")).toMatch(/^bash=/);
+    expect(bashRule("ls > out.txt")).toMatch(/^bash=/);
   });
 });

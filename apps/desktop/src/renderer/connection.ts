@@ -1,0 +1,195 @@
+import {
+  type ApprovalDecision,
+  connectWebSocket,
+  type DurableEvent,
+  RpcClient,
+  type Thread,
+  type TurnMode,
+} from "@harness/protocol";
+import {
+  type ApprovalRequest,
+  addApproval,
+  applyDelta,
+  applyEvent,
+  emptyView,
+  removeApproval,
+  type ThreadView,
+} from "./state.js";
+
+export interface ConnInfo {
+  url: string;
+  ticket: string;
+}
+
+/** Мост из preload Electron. В браузере его нет — параметры берутся из URL (?ws=…&ticket=…). */
+export interface Bridge {
+  connection(): Promise<ConnInfo>;
+  pickFolder(): Promise<string | null>;
+}
+
+declare global {
+  interface Window {
+    harness?: Bridge;
+  }
+}
+
+export type Status = "connecting" | "online" | "reconnecting" | "error";
+
+export interface Snapshot {
+  status: Status;
+  error: string | null;
+  threads: Thread[];
+  currentId: string | null;
+  views: Record<string, ThreadView>;
+}
+
+function infoFromUrl(): ConnInfo | null {
+  const q = new URLSearchParams(window.location.search);
+  const url = q.get("ws");
+  const ticket = q.get("ticket");
+  return url && ticket ? { url, ticket } : null;
+}
+
+/**
+ * Состояние приложения вне React: соединение с harnessd, список тредов, модели чатов.
+ * Обрыв связи → переподключение с паузой → thread/resume + thread/events {after: lastSeq}.
+ */
+export class HarnessStore {
+  private snap: Snapshot = { status: "connecting", error: null, threads: [], currentId: null, views: {} };
+  private readonly listeners = new Set<() => void>();
+  private client: RpcClient | null = null;
+  private readonly resolvers = new Map<string, (d: ApprovalDecision) => void>();
+  private attempt = 0;
+  private stopped = false;
+
+  subscribe = (l: () => void): (() => void) => {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  };
+
+  getSnapshot = (): Snapshot => this.snap;
+
+  private set(patch: Partial<Snapshot>): void {
+    this.snap = { ...this.snap, ...patch };
+    for (const l of this.listeners) l();
+  }
+
+  private setView(id: string, fn: (v: ThreadView) => ThreadView): void {
+    const v = this.snap.views[id];
+    if (!v) return;
+    const next = fn(v);
+    if (next !== v) this.set({ views: { ...this.snap.views, [id]: next } });
+  }
+
+  async start(): Promise<void> {
+    while (!this.stopped) {
+      try {
+        await this.connectOnce();
+        this.attempt = 0;
+        return;
+      } catch (e) {
+        this.attempt++;
+        this.set({ status: this.attempt > 1 ? "reconnecting" : "connecting", error: (e as Error).message });
+        await new Promise((r) => setTimeout(r, Math.min(5000, 500 * 2 ** this.attempt)));
+      }
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.client?.close();
+  }
+
+  private async connectOnce(): Promise<void> {
+    const info = window.harness ? await window.harness.connection() : infoFromUrl();
+    if (!info) throw new Error("Нет адреса демона: запусти через Electron или открой с ?ws=…&ticket=…");
+    const sep = info.url.includes("?") ? "&" : "?";
+    const client = new RpcClient(
+      await connectWebSocket(`${info.url}${sep}ticket=${encodeURIComponent(info.ticket)}`),
+    );
+    client.onNotification("thread/event", (e) => this.onEvent(e));
+    client.onNotification("item/delta", (d) => this.setView(d.threadId, (v) => applyDelta(v, d)));
+    client.onServerRequest("approval/request", (req) => this.onApproval(req));
+    client.onClose(() => {
+      if (this.client !== client || this.stopped) return;
+      this.client = null;
+      this.resolvers.clear();
+      this.set({ status: "reconnecting", error: "Связь с демоном потеряна" });
+      void this.start();
+    });
+    this.client = client;
+    const { threads } = await client.request("thread/list", {});
+    this.set({ status: "online", error: null, threads });
+    // догоняем открытые треды по replay
+    for (const id of Object.keys(this.snap.views)) await this.sync(id);
+  }
+
+  private onEvent(e: DurableEvent): void {
+    this.setView(e.threadId, (v) => applyEvent(v, e));
+    if (e.type === "thread/started" || e.type === "thread/archived" || e.type === "turn/completed")
+      void this.refreshThreads();
+  }
+
+  private onApproval(req: ApprovalRequest): Promise<{ decision: ApprovalDecision }> {
+    this.setView(req.threadId, (v) => addApproval(v, req));
+    return new Promise((resolve) => {
+      this.resolvers.set(req.requestId, (decision) => resolve({ decision }));
+    });
+  }
+
+  answerApproval(threadId: string, requestId: string, decision: ApprovalDecision): void {
+    const r = this.resolvers.get(requestId);
+    this.resolvers.delete(requestId);
+    this.setView(threadId, (v) => removeApproval(v, requestId));
+    r?.(decision);
+  }
+
+  private async refreshThreads(): Promise<void> {
+    if (!this.client) return;
+    const { threads } = await this.client.request("thread/list", {});
+    this.set({ threads });
+  }
+
+  /** Подписка + replay пропущенного с последнего известного seq. */
+  private async sync(id: string): Promise<void> {
+    const c = this.client;
+    if (!c) return;
+    const { thread } = await c.request("thread/resume", { threadId: id });
+    if (!this.snap.views[id]) this.set({ views: { ...this.snap.views, [id]: emptyView(thread) } });
+    const after = this.snap.views[id]?.lastSeq ?? 0;
+    const { events } = await c.request("thread/events", { threadId: id, after });
+    this.setView(id, (v) => events.reduce(applyEvent, v));
+  }
+
+  async open(id: string): Promise<void> {
+    this.set({ currentId: id });
+    await this.sync(id);
+  }
+
+  async newThread(cwd: string): Promise<void> {
+    const c = this.need();
+    const { thread } = await c.request("thread/start", {
+      cwd,
+      title: cwd.split("/").filter(Boolean).pop() ?? cwd,
+    });
+    this.set({ views: { ...this.snap.views, [thread.id]: emptyView(thread) }, currentId: thread.id });
+    await this.sync(thread.id);
+    await this.refreshThreads();
+  }
+
+  async send(text: string, mode: TurnMode): Promise<void> {
+    const id = this.snap.currentId;
+    if (!id) return;
+    await this.need().request("turn/start", { threadId: id, text, mode });
+  }
+
+  async interrupt(): Promise<void> {
+    const id = this.snap.currentId;
+    if (id) await this.need().request("turn/interrupt", { threadId: id });
+  }
+
+  private need(): RpcClient {
+    if (!this.client) throw new Error("Нет связи с демоном");
+    return this.client;
+  }
+}

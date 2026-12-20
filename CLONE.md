@@ -26,6 +26,18 @@ cd local_harness && git config core.hooksPath .githooks
 git config core.hooksPath
 ```
 
+Зависимости и сборка (Node ≥ 26, corepack ≥ 0.31):
+
+```bash
+corepack enable pnpm && pnpm install && pnpm build
+```
+
+Бинарник Electron для `apps/desktop` (pnpm не запускает install-скрипты пакетов, BUG-011):
+
+```bash
+node "$(dirname "$(node -p "require.resolve('electron/package.json', {paths: ['apps/desktop']})")")/install.js"
+```
+
 ## 3. Что никогда не попадает в репозиторий
 
 | Что | Где хранить |

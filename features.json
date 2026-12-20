@@ -71,7 +71,7 @@
       "id": "P1-07",
       "phase": 1,
       "name": "apps/desktop: Electron-чат со стримингом и одобрениями",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-01",

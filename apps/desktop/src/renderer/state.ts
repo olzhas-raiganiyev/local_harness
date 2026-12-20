@@ -1,0 +1,133 @@
+import type {
+  ApprovalDecision,
+  DurableEvent,
+  Item,
+  ItemDelta,
+  ServerParams,
+  Thread,
+  Turn,
+} from "@harness/protocol";
+
+/** Модель чата одного треда, собранная из durable-событий и эфемерных дельт. Чистые функции — тестируются без DOM. */
+export interface ItemView {
+  item: Item;
+  done: boolean;
+  /** Живой текст агента/рассуждений до item/completed. */
+  stream: string;
+  /** Живой вывод инструмента (toolOutput). */
+  output: string;
+}
+
+export interface TurnView {
+  id: string;
+  status: Turn["status"];
+  error?: string;
+}
+
+export type ApprovalRequest = ServerParams<"approval/request">;
+
+export interface ThreadView {
+  thread: Thread;
+  /** Последний применённый seq: события с seq ≤ lastSeq игнорируются (replay + живой поток). */
+  lastSeq: number;
+  items: Record<string, ItemView>;
+  order: string[];
+  turns: Record<string, TurnView>;
+  /** Запросы одобрения, ждущие ответа (requestId → запрос). */
+  approvals: Record<string, ApprovalRequest>;
+}
+
+export function emptyView(thread: Thread): ThreadView {
+  return { thread, lastSeq: 0, items: {}, order: [], turns: {}, approvals: {} };
+}
+
+export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
+  if (e.seq <= v.lastSeq || e.threadId !== v.thread.id) return v;
+  const next: ThreadView = { ...v, lastSeq: e.seq };
+  switch (e.type) {
+    case "thread/started":
+      next.thread = e.thread;
+      break;
+    case "thread/archived":
+      next.thread = { ...v.thread, archived: true };
+      break;
+    case "turn/queued":
+      if (!v.turns[e.turnId]) next.turns = { ...v.turns, [e.turnId]: { id: e.turnId, status: "queued" } };
+      break;
+    case "turn/started":
+      next.turns = { ...v.turns, [e.turnId]: { id: e.turnId, status: "running" } };
+      break;
+    case "turn/completed": {
+      next.turns = {
+        ...v.turns,
+        [e.turnId]: { id: e.turnId, status: e.status, ...(e.error !== undefined ? { error: e.error } : {}) },
+      };
+      // ход закрыт — его висящие одобрения больше не актуальны
+      next.approvals = Object.fromEntries(
+        Object.entries(v.approvals).filter(([, a]) => a.turnId !== e.turnId),
+      );
+      break;
+    }
+    case "item/started": {
+      const prev = v.items[e.item.id];
+      next.items = {
+        ...v.items,
+        [e.item.id]: { item: e.item, done: false, stream: prev?.stream ?? "", output: prev?.output ?? "" },
+      };
+      if (!prev) next.order = [...v.order, e.item.id];
+      break;
+    }
+    case "item/completed": {
+      const prev = v.items[e.item.id];
+      next.items = {
+        ...v.items,
+        [e.item.id]: { item: e.item, done: true, stream: "", output: prev?.output ?? "" },
+      };
+      if (!prev) next.order = [...v.order, e.item.id];
+      break;
+    }
+    case "approval/resolved": {
+      const { [e.requestId]: _gone, ...rest } = v.approvals;
+      next.approvals = rest;
+      break;
+    }
+  }
+  return next;
+}
+
+export function applyDelta(v: ThreadView, d: ItemDelta): ThreadView {
+  const it = v.items[d.itemId];
+  if (!it || it.done || d.threadId !== v.thread.id) return v;
+  const upd: ItemView =
+    d.kind === "toolOutput" ? { ...it, output: it.output + d.text } : { ...it, stream: it.stream + d.text };
+  return { ...v, items: { ...v.items, [d.itemId]: upd } };
+}
+
+export function addApproval(v: ThreadView, req: ApprovalRequest): ThreadView {
+  if (req.threadId !== v.thread.id) return v;
+  return { ...v, approvals: { ...v.approvals, [req.requestId]: req } };
+}
+
+export function removeApproval(v: ThreadView, requestId: string): ThreadView {
+  const { [requestId]: _gone, ...rest } = v.approvals;
+  return { ...v, approvals: rest };
+}
+
+/** Идущий ход (для кнопок «Стоп» и «Вмешаться»). */
+export function activeTurn(v: ThreadView): TurnView | undefined {
+  return Object.values(v.turns).find((t) => t.status === "running" || t.status === "queued");
+}
+
+/** Текст элемента для показа: живой поток, пока элемент не завершён. */
+export function itemText(iv: ItemView): string {
+  const i = iv.item;
+  if (i.type === "agentMessage" || i.type === "reasoning") return iv.done ? i.text : iv.stream || i.text;
+  return "";
+}
+
+export const DECISION_LABEL: Record<ApprovalDecision, string> = {
+  accept: "Разрешено один раз",
+  acceptForSession: "Разрешено до конца сессии",
+  decline: "Отказано",
+  cancel: "Ход отменён",
+};

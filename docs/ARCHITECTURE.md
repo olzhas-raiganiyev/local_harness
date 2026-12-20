@@ -1,7 +1,7 @@
 # ARCHITECTURE — local_harness
 
 > Живой документ, главный в репозитории. Обновляется при **каждом** изменении архитектуры, стека, инструментов, навыков или протокола.
-> Последнее обновление: **2026-12-20**, фаза 1 (P1-06 CLI, BUG-010 песочница).
+> Последнее обновление: **2026-12-20**, фаза 1 завершена (P1-07: демон и Electron-чат).
 
 ## 1. Суть проекта
 
@@ -29,13 +29,13 @@
 | Замеры (фаза 0) | `evals/` (probe, мини-агент, 24 задачи), `docs/evals/phase0.md` | 🟨 в работе: прогоны 1–2 (qwen3.8-27b), нужен набор v2 |
 | Протокол UI↔ядро | `packages/protocol` | ✅ P1-03: zod-схемы, JSON Schema, 26 контрактных тестов (ADR-0002) |
 | Модельный слой | `packages/model` | ✅ P1-02: Chat Completions, стрим, повторы, discovery, ремонт вызовов, профили (§15) |
-| Ядро `harnessd` | `packages/core` | ✅ P1-04: SQLite-журнал, inbox, durable runner, recovery, одобрения; тест kill -9 (ADR-0003, §16). `openHarness` — сборка для CLI (P1-06). Сервер JSON-RPC — P1-07 |
+| Ядро `harnessd` | `packages/core` | ✅ P1-04: SQLite-журнал, inbox, durable runner, recovery, одобрения; тест kill -9 (ADR-0003, §16). `openHarness` (P1-06). P1-07: сервер JSON-RPC по WebSocket, демон, `ApprovalBroker` (ADR-0004, §18) |
 | Инструменты | `packages/tools` | ✅ P1-05: 8 ядровых инструментов, Seatbelt для bash, сброс длинного вывода в файл (§6) |
 | Песочница | `packages/sandbox` | ⬜ план |
 | Память и навыки | `packages/memory` | ⬜ план |
 | MCP-хост | `packages/mcp-host` | ⬜ план |
 | Браузер | `packages/browser` | ⬜ план |
-| Desktop UI | `apps/desktop` | ⬜ план |
+| Desktop UI | `apps/desktop` | ✅ P1-07: Electron 45 + React 19 + Vite 8; стриминг, карточки инструментов и правок, одобрения, переподключение с replay (§18) |
 | CLI | `apps/cli` | ✅ P1-06: `harness run`, `harness eval` (грейдеры на TS, самопроверка 24/24), §17 |
 | Python-сайдкар | `sidecars/py-capabilities` | ⬜ план |
 
@@ -146,7 +146,7 @@ LM Studio        Seatbelt /         py-sidecar (uv)     Playwright ⇄ CDP ⇄
 
 ## 8. Протокол (реализован, ADR-0002)
 
-JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет) или stdio. Версия протокола `0.1.0`.
+JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет из `~/.harness/daemon.json`). Версия протокола `0.1.0`. Сервер — `RpcServer` в core, клиент — `RpcClient` в protocol (без Node и DOM, транспорт любой).
 
 | Метод / событие | Направление | Тип |
 |---|---|---|
@@ -246,6 +246,10 @@ JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет) и�
 | D-034 | 2026-12-20 | Адрес модели по умолчанию — `localhost:1234` (стандарт LM Studio), свой — `--base-url` / `HARNESS_BASE_URL`; без `--model` берётся загруженная LLM | принято |
 | D-035 | 2026-12-20 | `harness run`: текст агента — stdout, вызовы и служебное — stderr; `--json` — события протокола JSONL; коды выхода 0/1/2/130 | принято |
 | D-036 | 2026-12-20 | Seatbelt — allow-list для чтения: `/Users` и `$HOME` закрыты, кроме рабочей папки и тулчейнов; секреты — последним запретом; запись — рабочая папка и temp пользователя (BUG-010) | принято (владелец: «сначала закрой дыру») |
+| D-037 | 2026-12-20 | Демон — отдельный процесс `harness daemon` (WebSocket 127.0.0.1 + тикет, `ws`), запускается системным node ≥ 26; Electron только подключается или запускает его | принято (ADR-0004) |
+| D-038 | 2026-12-20 | Рендерер подключается к демону напрямую по WebSocket и работает в обычном браузере (`?ws=…&ticket=…`) — UI проверяется вживую | принято (ADR-0004) |
+| D-039 | 2026-12-20 | Одобрения: `ask-bash` у демона по умолчанию, `auto` у CLI/evals; «всегда в сессии» — по программе, составная команда — только целиком (`bashRule`) | принято (ADR-0004), правила — P2-01 |
+| D-040 | 2026-12-20 | RPC-клиент живёт в `@harness/protocol` (не зависит от Node и DOM) — его используют UI, тесты и будущие клиенты | принято |
 
 Крупные решения дополнительно оформляются в `docs/adr/`.
 
@@ -381,3 +385,38 @@ flowchart LR
 | Промпт и инструменты `eval` | как у мини-агента фазы 0 (7 инструментов без `todo`) — результаты сравнимы |
 | Метрики `eval` | шаги (по `onStep`), вызовы, невалидные (`metadata.invalidArgs`), ремонты, ошибки инструментов, пик токенов промпта, время |
 | Коды выхода | 0 — готово, 1 — ход failed / не все задачи прошли, 2 — неверный вызов или нет модели, 130 — прервано |
+
+## 18. Демон и Electron-чат (P1-07, ADR-0004)
+
+```mermaid
+sequenceDiagram
+  participant M as main Electron
+  participant R as renderer (React)
+  participant D as harness daemon
+  M->>D: нет живого pid → запустить (detached)
+  D-->>M: ~/.harness/daemon.json {url, ticket}
+  R->>M: preload.connection()
+  R->>D: WebSocket ?ticket=… · thread/list
+  R->>D: turn/start
+  D-)R: thread/event · item/delta
+  D->>R: approval/request → карточка с 4 кнопками
+  Note over D: kill -9
+  R->>M: переподключение → connection()
+  M->>D: запустить заново (recover: running → failed)
+  R->>D: thread/resume + thread/events {after: lastSeq}
+```
+
+| Часть | Файл | Что делает |
+|---|---|---|
+| Сервер | `core/src/server/rpc-server.ts` | методы → SessionStore/Runner; подписки по тредам; `ApprovalBroker`; replay и подписка в одном синхронном шаге |
+| Транспорт | `core/src/server/ws.ts` | `ws` на 127.0.0.1, тикет (постоянное время), Origin |
+| Демон | `core/src/server/daemon.ts`, `cli/src/daemon.ts` | `startDaemon`: `openHarness` + сервер + `daemon.json` (600, атомарно); второй экземпляр не стартует; `harness daemon --status` |
+| Клиент | `protocol/src/client.ts` | `RpcClient`, `connectWebSocket`: валидация ответов и уведомлений zod, ответы на `approval/request` |
+| Окно | `desktop/src/main/*` | поиск/запуск демона, выбор папки, `contextIsolation` + `sandbox` + CSP |
+| UI | `desktop/src/renderer/*` | `HarnessStore` (соединение, переподключение, replay), `state.ts` (чистая модель чата), `App.tsx` (треды, таймлайн, карточки, композер: Enter, «Вмешаться», «В очередь», «Стоп») |
+
+| Проверка | Результат |
+|---|---|
+| Тест: настоящий процесс демона, `kill -9` посреди вызова, второй запуск, клиент догоняет по replay, ход продолжается в том же треде | ✅ (5/5 прогонов) |
+| Живьём в браузере: тред → чтение → правка (diff) → одобрение `bash` → тесты → ответ; перезагрузка страницы восстанавливает историю | ✅ |
+| Живьём в Electron: автозапуск демона, `kill -9`, новый демон, окно снова «онлайн» | ✅ |
