@@ -22,7 +22,16 @@ import type {
   TurnMode,
 } from "@harness/protocol";
 import { DEFAULT_OUTPUT_LIMIT, truncateToFit } from "@harness/tools";
-import { buildMessages } from "./history.js";
+import {
+  type CompactionPolicy,
+  chooseKeepFrom,
+  choosePrune,
+  DEFAULT_COMPACTION,
+  lastBoundary,
+  SUMMARY_INSTRUCTION,
+  thresholds,
+} from "./compaction.js";
+import { buildMessages, PLACEHOLDER_IN_ARGS } from "./history.js";
 import { newId } from "./ids.js";
 import { fileRefs, type InstructionSource, renderSnapshot, renderUpdate } from "./instructions.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
@@ -38,6 +47,8 @@ export const MSG_INTERRUPTED_DURING = "Прервано пользователе
 export const MSG_DECLINED =
   "Пользователь отказал в выполнении. Предложи другой путь или спроси пользователя.";
 export const MSG_CANCELLED = "Пользователь отменил ход.";
+export const MSG_PLACEHOLDER_ARGS =
+  "Не выполнено: в аргументах пометка сжатой истории («[сокращено из N симв.]» / «[сжато: …]») — это сокращённая запись старого вызова, а не команда. Пришли вызов с полными аргументами.";
 
 export type DeltaListener = (delta: ItemDelta) => void;
 
@@ -56,10 +67,14 @@ export class ContextOverflowError extends Error {
   }
 }
 
+/** Размер запроса в символах (сообщения + схемы инструментов). */
+export function promptChars(req: Pick<ChatRequest, "messages" | "tools">): number {
+  return JSON.stringify(req.messages).length + (req.tools ? JSON.stringify(req.tools).length : 0);
+}
+
 /** Грубая оценка токенов запроса, когда сервер не вернул usage: ~3 символа на токен. */
 export function estimatePromptTokens(req: Pick<ChatRequest, "messages" | "tools">): number {
-  const chars = JSON.stringify(req.messages).length + (req.tools ? JSON.stringify(req.tools).length : 0);
-  return Math.ceil(chars / 3);
+  return Math.ceil(promptChars(req) / 3);
 }
 
 export interface RunnerOptions {
@@ -92,6 +107,11 @@ export interface RunnerOptions {
    * ход завершается ошибкой ContextOverflowError. Без значения — не проверяется.
    */
   contextWindow?: number;
+  /**
+   * Двухфазная компакция (P2-03) при наличии contextWindow: true — политика по умолчанию
+   * (порог ~60% окна). По умолчанию выключена; openHarness включает её сам.
+   */
+  compaction?: boolean | Partial<CompactionPolicy>;
 }
 
 export interface StepInfo {
@@ -113,6 +133,8 @@ interface TurnRun {
   nudges: number;
   nudge: string | undefined;
   maxSteps: number;
+  /** Калибровка оценки токенов по последнему ответу сервера: символов и токенов промпта. */
+  calib?: { chars: number; tokens: number } | undefined;
 }
 
 /**
@@ -133,6 +155,8 @@ export class Runner {
   private readonly sessionAllowed = new Map<string, Set<string>>();
   private readonly deltaListeners = new Set<DeltaListener>();
   private readonly turnLimits = new Map<string, number>();
+  /** Калибровка оценки токенов по треду (переживает ходы). */
+  private readonly calib = new Map<string, { chars: number; tokens: number }>();
   private stopping = false;
 
   constructor(opts: RunnerOptions) {
@@ -238,6 +262,7 @@ export class Runner {
       nudges: 0,
       nudge: undefined,
       maxSteps,
+      calib: this.calib.get(thread.id),
     };
     this.active.set(thread.id, run);
     try {
@@ -295,6 +320,104 @@ export class Runner {
     }
   }
 
+  private estimate(run: TurnRun, messages: ChatMessage[], tools: ToolSchema[]): number {
+    const chars = promptChars({ messages, ...(tools.length ? { tools } : {}) });
+    return Math.ceil(run.calib ? (chars * run.calib.tokens) / run.calib.chars : chars / 3);
+  }
+
+  /**
+   * Двухфазная компакция перед шагом (D-046, D-047). Фаза 1 — заглушки вместо устаревших и
+   * крупных результатов (кроме последнего шага) до pruneTo; если промпт всё ещё велик —
+   * фаза 2: модель пишет резюме по шаблону
+   * (тот же префикс + инструкция, `toolChoice: none` — кэш prefill работает). Журнал не
+   * меняется: пишутся только элементы `compaction`. Ошибка резюме не валит ход.
+   */
+  private async compact(
+    run: TurnRun,
+    step: number,
+    system: string,
+    schemas: ToolSchema[],
+    messages: ChatMessage[],
+  ): Promise<ChatMessage[]> {
+    const window = this.opts.contextWindow;
+    const cfg = this.opts.compaction;
+    if (!window || !cfg) return messages;
+    const policy: CompactionPolicy = { ...DEFAULT_COMPACTION, ...(cfg === true ? {} : cfg) };
+    const t = thresholds(window, policy);
+    const before = this.estimate(run, messages, schemas);
+    if (before <= t.threshold) return messages;
+
+    const { thread, turnId } = run;
+    const history = this.store.history(thread.id);
+    if (history.at(-1)?.item.type === "compaction") return messages; // с прошлого сжатия ничего не добавилось
+    const charsPerToken = run.calib ? run.calib.chars / run.calib.tokens : 3;
+
+    const item = (
+      kind: "prune" | "summary",
+      extra: { summary?: string; keepFrom?: string; pruned?: string[]; prunedArgs?: string[] },
+    ): Extract<Item, { type: "compaction" }> => ({
+      id: newId("itm"),
+      threadId: thread.id,
+      turnId,
+      createdAt: new Date().toISOString(),
+      type: "compaction",
+      kind,
+      ...(extra.keepFrom !== undefined ? { keepFrom: extra.keepFrom } : {}),
+      ...(extra.pruned ? { pruned: extra.pruned } : {}),
+      ...(extra.prunedArgs?.length ? { prunedArgs: extra.prunedArgs } : {}),
+      summary: extra.summary ?? "",
+      tokensBefore: before,
+      tokensAfter: 0,
+    });
+    const measure = (c: Extract<Item, { type: "compaction" }>) =>
+      this.estimate(
+        run,
+        buildMessages(system, [...this.store.history(thread.id), { item: c, step, done: true }]),
+        schemas,
+      );
+
+    // фаза 1: свернуть устаревшее и крупное до pruneTo; мелкая экономия не стоит сброса кэша
+    let current = before;
+    const choice = choosePrune(history, (before - t.pruneTo) * charsPerToken);
+    if (choice.pruned.length || choice.prunedArgs.length) {
+      const prune = item("prune", choice);
+      const afterPrune = measure(prune);
+      if (before - afterPrune >= before * policy.minPruneGain) {
+        this.store.recordItem({ ...prune, tokensAfter: afterPrune }, step);
+        messages = buildMessages(system, this.store.history(thread.id));
+        current = afterPrune;
+      }
+    }
+    if (current <= t.summaryAbove) return messages;
+
+    // фаза 2: резюме всего до хвоста
+    const now = this.store.history(thread.id);
+    const keepFrom = chooseKeepFrom(now, t.tail * charsPerToken, lastBoundary(now));
+    if (!keepFrom) return messages;
+    let text = "";
+    try {
+      const res = await this.model.chat(
+        {
+          model: thread.model,
+          messages: [...messages, { role: "user", content: SUMMARY_INSTRUCTION }],
+          ...(schemas.length ? { tools: schemas, toolChoice: "none" as const } : {}),
+          ...(this.opts.reasoningEffort ? { reasoningEffort: this.opts.reasoningEffort } : {}),
+          maxTokens: policy.summaryMaxTokens,
+        },
+        { signal: run.ac.signal },
+      );
+      text = res.content.trim();
+    } catch (e) {
+      if (run.ac.signal.aborted || isAbort(e)) throw e;
+      this.opts.onError?.(e);
+      return messages;
+    }
+    if (!text) return messages;
+    const summary = item("summary", { summary: text, keepFrom });
+    this.store.recordItem({ ...summary, tokensAfter: measure(summary) }, step);
+    return buildMessages(system, this.store.history(thread.id));
+  }
+
   /** Один шаг: модель → (вызовы инструментов). "done" — модель ответила без вызовов. */
   private async modelStep(run: TurnRun, step: number): Promise<"done" | "continue"> {
     const { thread, turnId } = run;
@@ -303,7 +426,8 @@ export class Runner {
     const system =
       typeof this.opts.systemPrompt === "function" ? this.opts.systemPrompt(thread) : this.opts.systemPrompt;
 
-    const messages: ChatMessage[] = buildMessages(system, this.store.history(thread.id));
+    let messages: ChatMessage[] = buildMessages(system, this.store.history(thread.id));
+    messages = await this.compact(run, step, system, schemas, messages);
     if (run.nudge) messages.push({ role: "user", content: run.nudge });
     if (last) messages.push({ role: "user", content: FINAL_STEP_NOTE });
     run.nudge = undefined;
@@ -322,6 +446,10 @@ export class Runner {
     const result = await this.streamStep(run, step, req);
     const window = this.opts.contextWindow;
     const promptTokens = result.usage?.promptTokens ?? null;
+    if (promptTokens) {
+      run.calib = { chars: promptChars(req), tokens: promptTokens };
+      this.calib.set(thread.id, run.calib);
+    }
     const overflow =
       window !== undefined && (promptTokens ?? estimatePromptTokens(req)) > window
         ? new ContextOverflowError(promptTokens ?? estimatePromptTokens(req), window)
@@ -444,6 +572,11 @@ export class Runner {
         ...(invalidArgs ? { metadata: { invalidArgs: true } } : {}),
       });
 
+    // BUG-017: модель скопировала заглушку сжатой истории вместо настоящих аргументов
+    if (PLACEHOLDER_IN_ARGS.test(item.arguments)) {
+      fail(MSG_PLACEHOLDER_ARGS, true);
+      return;
+    }
     const schema = schemas.find((s) => s.name === item.tool);
     if (!schema) {
       fail(`Нет инструмента «${item.tool}». Доступны: ${schemas.map((s) => s.name).join(", ")}.`, true);

@@ -10,7 +10,9 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
   --self-test          проверить грейдеры: эталон проходит, без решения — падает (модель не нужна)
   --set <v1|v2|v3>     набор: v1 — evals/tasks (24 простые), v2 — evals/tasks-v2 (12 длинных, 10–30 шагов),
                        v3 — evals/tasks-v3 (30+ шагов, проверка компакции)
-  --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow)
+  --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow);
+                       по умолчанию окно — context_length загруженной модели
+  --no-compact         без компакции (базовая линия для сравнения)
   --holdout            задачи из evals/holdout (отложенный набор)
   --model <ключ>       модель (по умолчанию — загруженная в LM Studio)
   --effort <уровень>   none | minimal | low | medium | high | xhigh
@@ -52,6 +54,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       effort: { type: "string" },
       "max-steps": { type: "string" },
       context: { type: "string" },
+      "no-compact": { type: "boolean" },
       parallel: { type: "string" },
       "tasks-dir": { type: "string" },
       "base-url": { type: "string" },
@@ -101,6 +104,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     ...(values.model ? { model: values.model } : {}),
     ...(effort ? { reasoningEffort: effort } : {}),
     ...(contextWindow ? { contextWindow } : {}),
+    ...(values["no-compact"] ? { compaction: false } : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
     ...deps.harness,
   });
@@ -108,7 +112,8 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     h.runner.start();
     deps.io.out(
       `${h.model} · reasoning=${h.reasoningEffort} · задач ${tasks.length} · параллельно ${parallel}` +
-        `${contextWindow ? ` · окно ${contextWindow}` : ""}\n\n`,
+        ` · окно ${h.contextWindow ?? "?"}${contextWindow ? " (эмуляция)" : ""}` +
+        ` · компакция ${values["no-compact"] ? "выкл" : "вкл"}\n\n`,
     );
     const { summary } = await runSuite(tasks, {
       harness: h,
@@ -122,6 +127,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       parallel,
       steps,
       ...(contextWindow ? { contextWindow } : {}),
+      compaction: !values["no-compact"],
     });
     return summary.passed === summary.tasks ? 0 : 1;
   } finally {

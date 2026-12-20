@@ -15,6 +15,9 @@ export interface TaskMetrics {
   repairs: number;
   tool_errors: number;
   max_prompt_tokens: number;
+  /** Компакции фазы 1 (заглушки) и фазы 2 (резюме) за задачу. */
+  prunes: number;
+  summaries: number;
   wall_s: number;
 }
 
@@ -45,7 +48,10 @@ export interface SuiteSummary {
   max_prompt_tokens: number;
   /** Окно `--context`; null — без ограничения. */
   context_window: number | null;
+  compaction: boolean;
   overflows: number;
+  prunes: number;
+  summaries: number;
   wall_s: number;
 }
 
@@ -118,6 +124,8 @@ export interface SuiteOptions {
   steps: Map<string, StepInfo[]>;
   /** Окно `--context` (для отчёта; само ограничение — в runner). */
   contextWindow?: number;
+  /** Включена ли компакция (для отчёта). */
+  compaction?: boolean;
 }
 
 function waitTurn(h: Harness, turnId: string): Promise<void> {
@@ -180,6 +188,8 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
     repairs,
     tool_errors: calls.filter((c) => c.status === "failed" && c.metadata?.invalidArgs !== true).length,
     max_prompt_tokens: Math.max(0, ...steps.map((s) => s.promptTokens ?? 0)),
+    prunes: items.filter((i) => i.type === "compaction" && i.kind === "prune").length,
+    summaries: items.filter((i) => i.type === "compaction" && i.kind === "summary").length,
     wall_s: round1(wall),
   };
   const stop = `${turn?.status ?? "?"}${turn?.error ? `: ${turn.error}` : ""}`;
@@ -237,7 +247,7 @@ export async function runSuite(
       rows[i] = r;
       o.io.out(
         `${r.pass ? "✅" : "❌"} ${r.id.padEnd(28)} шагов=${String(r.steps).padEnd(2)} вызовов=${String(r.tool_calls).padEnd(2)} ` +
-          `пик=${r.max_prompt_tokens} невалидных=${r.invalid_calls} ремонтов=${r.repairs} ошибок=${r.tool_errors} ${r.wall_s}с  [${r.stop.slice(0, 40)}]` +
+          `пик=${r.max_prompt_tokens} сжатий=${r.prunes}/${r.summaries} невалидных=${r.invalid_calls} ремонтов=${r.repairs} ошибок=${r.tool_errors} ${r.wall_s}с  [${r.stop.slice(0, 40)}]` +
           `${r.pass ? "" : `  ${r.failed_checks.join("; ").slice(0, 160)}`}\n`,
       );
     }
@@ -263,7 +273,10 @@ export async function runSuite(
     avg_steps: n ? round1(tot("steps") / n) : 0,
     max_prompt_tokens: Math.max(0, ...rows.map((r) => r.max_prompt_tokens)),
     context_window: o.contextWindow ?? null,
+    compaction: o.compaction ?? true,
     overflows: rows.filter((r) => r.overflow).length,
+    prunes: tot("prunes"),
+    summaries: tot("summaries"),
     wall_s: round1(tot("wall_s")),
   };
   writeReports(summary, rows, o);
@@ -273,7 +286,7 @@ export async function runSuite(
 function writeReports(summary: SuiteSummary, rows: TaskRow[], o: SuiteOptions): void {
   mkdirSync(o.resultsDir, { recursive: true });
   // имя собирается вручную: точки в «qwen3.8» не должны съедаться (BUG-005)
-  const setPart = `${summary.set === "v1" ? "" : `${summary.set}-`}${summary.context_window ? `ctx${summary.context_window}-` : ""}`;
+  const setPart = `${summary.set === "v1" ? "" : `${summary.set}-`}${summary.context_window ? `ctx${summary.context_window}-` : ""}${summary.compaction ? "" : "nocompact-"}`;
   const base = join(
     o.resultsDir,
     `harness-${setPart}${summary.model.replace(/\//g, "_")}-${summary.effort}-${o.stamp}`,
@@ -292,11 +305,11 @@ function writeReports(summary: SuiteSummary, rows: TaskRow[], o: SuiteOptions): 
     "|---|---|",
     ...[...byCat.entries()].sort().map(([c, v]) => `| ${c} | ${v.filter(Boolean).length}/${v.length} |`),
     "",
-    "| Задача | ✓ | Шаги | Вызовы | Пик промпта | Невалидные | Ремонты | Ошибки | Время, с | Причина провала |",
-    "|---|---|---|---|---|---|---|---|---|---|",
+    "| Задача | ✓ | Шаги | Вызовы | Пик промпта | Сжатий (1/2) | Невалидные | Ремонты | Ошибки | Время, с | Причина провала |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
     ...rows.map(
       (r) =>
-        `| ${r.id} | ${r.pass ? "✅" : "❌"} | ${r.steps} | ${r.tool_calls} | ${r.max_prompt_tokens} | ${r.invalid_calls} | ${r.repairs} | ${r.tool_errors} | ${r.wall_s} | ${r.failed_checks.join("; ").slice(0, 160).replace(/\|/g, "/")} |`,
+        `| ${r.id} | ${r.pass ? "✅" : "❌"} | ${r.steps} | ${r.tool_calls} | ${r.max_prompt_tokens} | ${r.prunes}/${r.summaries} | ${r.invalid_calls} | ${r.repairs} | ${r.tool_errors} | ${r.wall_s} | ${r.failed_checks.join("; ").slice(0, 160).replace(/\|/g, "/")} |`,
     ),
   ];
   writeFileSync(`${base}.md`, `${md.join("\n")}\n`);

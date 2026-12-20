@@ -109,10 +109,23 @@ export const ApprovalRequestItem = z.object({
   decision: ApprovalDecision.optional(),
 });
 
+/**
+ * Сжатие контекста (P2-03, D-046). Журнал не меняется — элемент только задаёт, как собрать промпт.
+ * prune — фаза 1: результаты (и длинные аргументы) вызовов из `pruned` заменяются заглушкой
+ * (без `pruned` — все вызовы до keepFrom); summary — фаза 2: всё до keepFrom заменяется резюме.
+ * Без keepFrom (старый формат) — резюме заменяет всё до самого элемента.
+ */
 export const CompactionItem = z.object({
   ...itemBase,
   type: z.literal("compaction"),
-  /** Резюме по шаблону «Цель / Прогресс / Решения / Файлы / Следующие шаги / Критичный контекст». */
+  kind: z.enum(["prune", "summary"]).optional(),
+  /** Первый элемент защищённого хвоста: он и всё после идут в промпт дословно. */
+  keepFrom: ItemId.optional(),
+  /** prune: id вызовов (toolCall), чьи результаты свёрнуты (D-047). */
+  pruned: z.array(ItemId).optional(),
+  /** prune: id вызовов, чьи длинные аргументы сокращены до начала (BUG-017: не последние шаги). */
+  prunedArgs: z.array(ItemId).optional(),
+  /** Резюме по шаблону «Цель / Прогресс / Решения / Файлы / Следующие шаги / Критичный контекст»; у prune — пусто. */
   summary: z.string(),
   tokensBefore: z.number().int().nonnegative(),
   tokensAfter: z.number().int().nonnegative(),

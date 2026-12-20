@@ -178,9 +178,19 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
       return <ApprovalCard item={i} pending={pending} store={store} threadId={view.thread.id} />;
     }
     case "compaction":
+      if (i.kind === "summary" || i.kind === undefined) {
+        return (
+          <details className="divider">
+            <summary>
+              история сжата в резюме: {i.tokensBefore} → {i.tokensAfter} токенов
+            </summary>
+            <div className="pre">{i.summary}</div>
+          </details>
+        );
+      }
       return (
         <div className="divider">
-          история сжата: {i.tokensBefore} → {i.tokensAfter} токенов
+          старые результаты инструментов свёрнуты: {i.tokensBefore} → {i.tokensAfter} токенов
         </div>
       );
     case "instructions": {

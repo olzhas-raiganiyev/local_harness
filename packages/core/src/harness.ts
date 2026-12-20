@@ -12,6 +12,7 @@ import {
 } from "@harness/model";
 import type { ApprovalAction, Thread } from "@harness/protocol";
 import { createToolHost, type Sandbox } from "@harness/tools";
+import type { CompactionPolicy } from "./compaction.js";
 import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
 import { Runner, type StepInfo } from "./runner.js";
 import { SessionStore } from "./store/store.js";
@@ -95,8 +96,13 @@ export interface HarnessOptions {
    * По умолчанию включены, глобальный файл — ~/.harness/AGENTS.md; false — выключить.
    */
   instructions?: DiscoverOptions | false;
-  /** Окно контекста в токенах (эмуляция малого окна, evals `--context`). */
+  /**
+   * Окно контекста в токенах. По умолчанию — context_length загруженной модели из LM Studio
+   * (если сервер отвечает); явное значение — эмуляция малого окна (evals `--context`).
+   */
   contextWindow?: number;
+  /** Двухфазная компакция (P2-03): по умолчанию включена (порог ~60% окна); false — выключить. */
+  compaction?: boolean | Partial<CompactionPolicy>;
   /** Подмена клиента модели (тесты). */
   client?: ModelClient;
   /** Подмена набора инструментов (тесты). */
@@ -110,12 +116,16 @@ export interface Harness {
   model: string;
   profile: ModelProfile;
   reasoningEffort: ReasoningEffort;
+  /** Окно контекста, с которым работает runner (null — неизвестно, компакция не включится). */
+  contextWindow: number | null;
   close(): Promise<void>;
 }
 
 /** Сборка ядра: клиент модели + инструменты + хранилище + runner. Для CLI, демона и evals. */
 export async function openHarness(opts: HarnessOptions): Promise<Harness> {
   const model = opts.model ?? (await resolveLoadedModel(opts.baseUrl, opts.apiKey));
+  const contextWindow =
+    opts.contextWindow ?? (opts.client ? null : await loadedContextLength(opts.baseUrl, model, opts.apiKey));
   const profile = profileFor(model);
   const reasoningEffort = opts.reasoningEffort
     ? normalizeReasoningEffort(opts.reasoningEffort)
@@ -144,7 +154,8 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
     ...(opts.requestApproval ? { requestApproval: opts.requestApproval } : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
-    ...(opts.contextWindow ? { contextWindow: opts.contextWindow } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
+    ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),
     ...(opts.instructions !== false
       ? { instructions: (t: Thread) => readInstructionSource(t.cwd, opts.instructions || {}) }
       : {}),
@@ -155,11 +166,23 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     model,
     profile,
     reasoningEffort,
+    contextWindow,
     async close() {
       await runner.stop();
       store.close();
     },
   };
+}
+
+/** context_length загруженного экземпляра модели; null — сервер не ответил или модель не загружена. */
+async function loadedContextLength(baseUrl: string, model: string, apiKey?: string): Promise<number | null> {
+  try {
+    const d = await discoverModels(baseUrl, apiKey ? { apiKey } : {});
+    const m = d.models.find((x) => x.key === model || x.loaded.some((i) => i.id === model));
+    return m?.loaded.find((i) => i.contextLength)?.contextLength ?? null;
+  } catch {
+    return null;
+  }
 }
 
 async function resolveLoadedModel(baseUrl: string, apiKey?: string): Promise<string> {
