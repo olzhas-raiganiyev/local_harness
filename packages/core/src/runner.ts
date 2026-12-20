@@ -21,7 +21,7 @@ import type {
   Turn,
   TurnMode,
 } from "@harness/protocol";
-import { DEFAULT_OUTPUT_LIMIT, truncateHeadTail } from "@harness/tools";
+import { DEFAULT_OUTPUT_LIMIT, truncateToFit } from "@harness/tools";
 import { buildMessages } from "./history.js";
 import { newId } from "./ids.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
@@ -363,7 +363,7 @@ export class Runner {
       this.store.completeItem({
         ...running,
         status: outcome.isError ? "failed" : "completed",
-        content: truncateHeadTail(outcome.content, this.opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT),
+        content: truncateToFit(outcome.content, this.opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT),
         ...(outcome.metadata ? { metadata: outcome.metadata } : {}),
       });
       for (const fc of outcome.fileChanges ?? []) {

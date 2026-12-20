@@ -120,7 +120,11 @@ class Toolbox:
 
     def t_grep(self, pattern, path=None):
         p = self._path(path) if path else self.ws
-        r = subprocess.run(["rg", "-n", "--no-heading", pattern, str(p)], capture_output=True, text=True, timeout=30)
+        # rg ищем по абсолютным путям: в shell это бывает функция, а не программа (BUG-009)
+        rg = next((c for c in ("/opt/homebrew/bin/rg", "/usr/local/bin/rg", "/usr/bin/rg") if Path(c).exists()), None)
+        cmd = ([rg, "-n", "--no-heading", pattern, str(p)] if rg
+               else ["/usr/bin/grep", "-rnIE", "--exclude-dir=.git", "-e", pattern, str(p)])
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
         return r.stdout or (f"ошибка: {r.stderr}" if r.returncode == 2 else "(совпадений нет)")
 
     def t_bash(self, command):

@@ -59,7 +59,7 @@
       "id": "P1-05",
       "phase": 1,
       "name": "packages/tools: 8 ядровых инструментов",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-06",
