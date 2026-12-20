@@ -1,0 +1,31 @@
+{
+  "id": "code-01-three-bugs",
+  "category": "code",
+  "prompt": "Тесты падают (python3 -m unittest discover -s tests -t . -q). Найди и исправь все ошибки в пакете inventory. Тесты не меняй.",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest discover -s tests -t . -q"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_pricing.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_store.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_report.py"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "inventory/pricing.py",
+        "inventory/store.py"
+      ]
+    }
+  ]
+}

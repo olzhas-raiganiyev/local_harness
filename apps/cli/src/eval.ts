@@ -8,6 +8,7 @@ import { findRepoRoot, loadTasks } from "./eval/tasks.js";
 export const EVAL_HELP = `harness eval [маски задач…] [опции]
 
   --self-test          проверить грейдеры: эталон проходит, без решения — падает (модель не нужна)
+  --set <v1|v2>        набор: v1 — evals/tasks (24 простые), v2 — evals/tasks-v2 (12 длинных, 10–30 шагов)
   --holdout            задачи из evals/holdout (отложенный набор)
   --model <ключ>       модель (по умолчанию — загруженная в LM Studio)
   --effort <уровень>   none | minimal | low | medium | high | xhigh
@@ -18,6 +19,9 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
 
 Пример: harness eval "code-*" "sec-*" --effort none
 Результаты: evals/results/harness-*.json|md, трейсы: evals/runs/<время>/<задача>/ (вне git).`;
+
+/** Наборы задач: каталог в evals/. */
+export const SETS: Record<string, string> = { v1: "tasks", v2: "tasks-v2" };
 
 export interface EvalDeps {
   io: Io;
@@ -41,6 +45,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     options: {
       "self-test": { type: "boolean" },
       holdout: { type: "boolean" },
+      set: { type: "string" },
       model: { type: "string" },
       effort: { type: "string" },
       "max-steps": { type: "string" },
@@ -58,11 +63,13 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
   const maxSteps = parsePositiveInt("max-steps", values["max-steps"]) ?? 15;
   const parallel = parsePositiveInt("parallel", values.parallel) ?? 1;
 
+  const set = values.set ?? "v1";
+  if (!SETS[set]) throw new UsageError(`--set: одно из ${Object.keys(SETS).join(", ")}`);
   const root = findRepoRoot(deps.cwd);
   const tasksDir = values["tasks-dir"]
     ? resolve(deps.cwd, values["tasks-dir"])
     : root
-      ? join(root, "evals", values.holdout ? "holdout" : "tasks")
+      ? join(root, "evals", values.holdout ? "holdout" : (SETS[set] ?? "tasks"))
       : null;
   if (!tasksDir) throw new UsageError("Не нашёл evals/tasks: запусти из репозитория или укажи --tasks-dir");
   const base = root ?? deps.cwd;
@@ -99,6 +106,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       harness: h,
       runsDir,
       resultsDir: join(base, "evals", "results"),
+      set: values.holdout ? "holdout" : set,
       stamp,
       io: deps.io,
       sandbox,

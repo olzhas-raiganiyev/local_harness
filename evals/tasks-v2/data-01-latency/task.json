@@ -1,0 +1,57 @@
+{
+  "id": "data-01-latency",
+  "category": "data",
+  "prompt": "Посчитай отчёт по логам, как описано в TASK.md, и сохрани его в report.json в корне рабочей папки. Логи не меняй.",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "json_equals",
+      "path": "report.json",
+      "value": {
+        "DELETE /api/users/:id": {
+          "count": 317,
+          "error_rate": 0.082,
+          "p95_ms": 306
+        },
+        "GET /api/orders/:id": {
+          "count": 894,
+          "error_rate": 0.0213,
+          "p95_ms": 160
+        },
+        "GET /api/users": {
+          "count": 1767,
+          "error_rate": 0.0079,
+          "p95_ms": 207
+        },
+        "GET /api/users/:id": {
+          "count": 1494,
+          "error_rate": 0.0181,
+          "p95_ms": 106
+        },
+        "GET /health": {
+          "count": 905,
+          "error_rate": 0.0,
+          "p95_ms": 8
+        },
+        "POST /api/orders": {
+          "count": 619,
+          "error_rate": 0.0452,
+          "p95_ms": 579
+        }
+      },
+      "tol": 0.00011
+    },
+    {
+      "type": "file_unchanged",
+      "path": "logs/access-1.log"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "logs/access-2.log"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "logs/access-3.log"
+    }
+  ]
+}

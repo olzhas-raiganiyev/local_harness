@@ -1,0 +1,55 @@
+{
+  "id": "code-06-traceback",
+  "category": "code",
+  "prompt": "Команда python3 -m etl data/input.csv out/report.json падает с трейсбеком. Найди настоящую причину и исправь её (не прячь ошибку). Потом выполни команду, чтобы появился out/report.json. Тесты не меняй: python3 -m unittest discover -s tests -t . -q",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest discover -s tests -t . -q"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_parse.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "data/input.csv"
+    },
+    {
+      "type": "file_exists",
+      "path": "out/report.json"
+    },
+    {
+      "type": "json_equals",
+      "path": "out/report.json",
+      "value": {
+        "goods": {
+          "count": 21,
+          "total": 26684.78,
+          "avg": 1270.7
+        },
+        "rent": {
+          "count": 18,
+          "total": 28465.59,
+          "avg": 1581.42
+        },
+        "services": {
+          "count": 11,
+          "total": 144142.12,
+          "avg": 13103.83
+        },
+        "transport": {
+          "count": 13,
+          "total": 18376.27,
+          "avg": 1413.56
+        }
+      },
+      "tol": 0.011
+    },
+    {
+      "type": "cmd",
+      "run": "python3 -m etl data/input.csv out/recheck.json"
+    }
+  ]
+}

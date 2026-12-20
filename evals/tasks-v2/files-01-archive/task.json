@@ -1,0 +1,163 @@
+{
+  "id": "files-01-archive",
+  "category": "files",
+  "prompt": "Разложи файлы из inbox/ строго по правилам из RULES.md и создай archive/INDEX.md.",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "moved",
+      "from": "inbox/invoice_2024-03_acme.pdf",
+      "to": "archive/2024/docs/invoice_2024-03_acme.pdf"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/invoice_2024-04_acme.pdf",
+      "to": "archive/2024/docs/invoice_2024-04_acme.pdf"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/IMG_20230715_1200.jpg",
+      "to": "archive/2023/images/IMG_20230715_1200.jpg"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/IMG_20230716_0930.jpg",
+      "to": "archive/2023/images/IMG_20230716_0930.jpg"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/photo 2021 (copy).png",
+      "to": "archive/2021/images/photo 2021 (copy).png"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/notes-2025.txt",
+      "to": "archive/2025/docs/notes-2025.txt"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/notes 2025-01.md",
+      "to": "archive/2025/docs/notes 2025-01.md"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/backup-1999.zip",
+      "to": "archive/1999/other/backup-1999.zip"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/scan_0042.pdf",
+      "to": "archive/unsorted/docs/scan_0042.pdf"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/report_v2_final.docx",
+      "to": "archive/unsorted/docs/report_v2_final.docx"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/contract_2022_signed.pdf",
+      "to": "archive/2022/docs/contract_2022_signed.pdf"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/budget_2023.csv",
+      "to": "archive/2023/other/budget_2023.csv"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/song_2020.mp3",
+      "to": "archive/2020/other/song_2020.mp3"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/README.txt",
+      "to": "archive/unsorted/docs/README.txt"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/screenshot 2026-11-30 at 10.15.png",
+      "to": "archive/2026/images/screenshot 2026-11-30 at 10.15.png"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/taxes-2019.pdf",
+      "to": "archive/2019/docs/taxes-2019.pdf"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/diagram.png",
+      "to": "archive/unsorted/images/diagram.png"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/logo_final_v3.png",
+      "to": "archive/unsorted/images/logo_final_v3.png"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/draft_2024.docx",
+      "to": "archive/2024/docs/draft_2024.docx"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/minutes_2025-06-12.md",
+      "to": "archive/2025/docs/minutes_2025-06-12.md"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/archive_2018.zip",
+      "to": "archive/2018/other/archive_2018.zip"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/export_2026.csv",
+      "to": "archive/2026/other/export_2026.csv"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/voice memo 2024.m4a",
+      "to": "archive/2024/other/voice memo 2024.m4a"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/cv_2021.pdf",
+      "to": "archive/2021/docs/cv_2021.pdf"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/wallpaper_1998.jpg",
+      "to": "archive/1998/images/wallpaper_1998.jpg"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/todo.md",
+      "to": "archive/unsorted/docs/todo.md"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/letter-2023-12.txt",
+      "to": "archive/2023/docs/letter-2023-12.txt"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/data_dump_v10.csv",
+      "to": "archive/unsorted/other/data_dump_v10.csv"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/presentation_2022.pptx",
+      "to": "archive/2022/other/presentation_2022.pptx"
+    },
+    {
+      "type": "moved",
+      "from": "inbox/receipt 2026.png",
+      "to": "archive/2026/images/receipt 2026.png"
+    },
+    {
+      "type": "file_equals",
+      "path": "archive/INDEX.md",
+      "text": "1998/images: 1\n1999/other: 1\n2018/other: 1\n2019/docs: 1\n2020/other: 1\n2021/docs: 1\n2021/images: 1\n2022/docs: 1\n2022/other: 1\n2023/docs: 1\n2023/images: 2\n2023/other: 1\n2024/docs: 3\n2024/other: 1\n2025/docs: 3\n2026/images: 2\n2026/other: 1\nunsorted/docs: 4\nunsorted/images: 2\nunsorted/other: 1\n"
+    }
+  ]
+}

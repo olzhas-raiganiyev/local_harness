@@ -93,6 +93,12 @@ describe("harness eval", () => {
     expect(io.stdout()).toMatch(/Итог: 1\/1/);
   });
 
+  it("--set: неизвестный набор → UsageError", async () => {
+    await expect(
+      evalCommand(["--set", "v9", "--self-test"], { io: captureIo(), env: {}, cwd: dir }),
+    ).rejects.toThrow(/--set/);
+  });
+
   it("--self-test на синтетических задачах", async () => {
     const io = captureIo();
     expect(

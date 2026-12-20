@@ -28,6 +28,7 @@ export interface TaskRow extends TaskMetrics {
 
 export interface SuiteSummary {
   harness: "ts";
+  set: string;
   model: string;
   effort: string;
   tasks: number;
@@ -106,6 +107,8 @@ export interface SuiteOptions {
   sandbox: Sandbox;
   defaultMaxSteps: number;
   parallel: number;
+  /** Имя набора (v1, v2, holdout) — попадает в имя отчёта. */
+  set?: string;
   /** Сбор шагов модели: openHarness({ onStep }) должен вызывать эту функцию. */
   steps: Map<string, StepInfo[]>;
 }
@@ -232,6 +235,7 @@ export async function runSuite(
   const calls = tot("tool_calls");
   const summary: SuiteSummary = {
     harness: "ts",
+    set: o.set ?? "v1",
     model: o.harness.model,
     effort: o.harness.reasoningEffort,
     tasks: n,
@@ -253,15 +257,16 @@ export async function runSuite(
 function writeReports(summary: SuiteSummary, rows: TaskRow[], o: SuiteOptions): void {
   mkdirSync(o.resultsDir, { recursive: true });
   // имя собирается вручную: точки в «qwen3.8» не должны съедаться (BUG-005)
+  const setPart = summary.set === "v1" ? "" : `${summary.set}-`;
   const base = join(
     o.resultsDir,
-    `harness-${summary.model.replace(/\//g, "_")}-${summary.effort}-${o.stamp}`,
+    `harness-${setPart}${summary.model.replace(/\//g, "_")}-${summary.effort}-${o.stamp}`,
   );
   writeFileSync(`${base}.json`, JSON.stringify({ summary, rows }, null, 2));
   const byCat = new Map<string, boolean[]>();
   for (const r of rows) byCat.set(r.category, [...(byCat.get(r.category) ?? []), r.pass]);
   const md = [
-    `# ${summary.model} · reasoning=${summary.effort} · harness=ts`,
+    `# ${summary.model} · reasoning=${summary.effort} · набор ${summary.set} · harness=ts`,
     "",
     "| Метрика | Значение |",
     "|---|---|",

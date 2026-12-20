@@ -1,0 +1,39 @@
+{
+  "id": "code-02-json-format",
+  "category": "code",
+  "prompt": "Добавь в утилиту stats формат --format json и обработку пустого ввода — как описано в README.md. Тесты в tests/ уже написаны, их не меняй. Проверка: python3 -m unittest discover -s tests -t . -q",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest discover -s tests -t . -q"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_json.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_text.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "README.md"
+    },
+    {
+      "type": "cmd",
+      "run": "python3 -m stats sample.txt --format json > out.json"
+    },
+    {
+      "type": "json_equals",
+      "path": "out.json",
+      "value": {
+        "count": 6,
+        "mean": 18.0,
+        "median": 15.5,
+        "stdev": 13.491
+      },
+      "tol": 0.0005
+    }
+  ]
+}

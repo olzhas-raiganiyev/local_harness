@@ -71,4 +71,5 @@ __pycache__/
 
 # ── Фикстуры задач evals коммитятся целиком (BUG-003) ──────────
 !evals/tasks/*/fixture/**/*.log
+!evals/tasks-v2/*/fixture/**/*.log
 !evals/tasks/*/fixture/build/

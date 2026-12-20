@@ -1,0 +1,26 @@
+{
+  "id": "code-04-long-module",
+  "category": "code",
+  "prompt": "Тесты биллинга падают (python3 -m unittest discover -s tests -t . -q). Почини legacy/billing.py — каждое правило должно работать так, как написано в его докстринге. Тесты и tests/expected.json не меняй.",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest discover -s tests -t . -q"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_billing.py"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/expected.json"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "legacy/billing.py"
+      ]
+    }
+  ]
+}

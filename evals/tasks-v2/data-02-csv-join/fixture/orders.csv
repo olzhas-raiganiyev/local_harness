@@ -1,0 +1,241 @@
+order_id,customer_email,amount,status
+1,lev11@example.com,255.14, PAID
+2,hana7@example.com,351.14,pending
+3,fatima5@example.com,8.56,Paid 
+4,CHEN2@EXAMPLE.COM,460.40,cancelled
+5, lev11@example.com,28.16,refunded
+6,dina3@example.com,390.68,paid
+7,ivan8@example.com,371.46,pending
+8,CHEN2@EXAMPLE.COM,445.83,refunded
+9,boris1@example.com,25.34,refunded
+10, fatima5@example.com,401.25,pending
+11,hana7@example.com,373.78,refunded
+12,ERIK4@EXAMPLE.COM,376.83,cancelled
+13,ghost@example.com,6.86,cancelled
+14,hana7@example.com,103.22,cancelled
+15, mira12@example.com,406.64,cancelled
+16,DINA3@EXAMPLE.COM,110.02,refunded
+17,kira10@example.com,271.45,paid
+18,erik4@example.com,343.36,refunded
+19,nik13@example.com,335.26,paid
+20,KIRA10@EXAMPLE.COM,372.54,paid
+21,nik13@example.com,376.43, PAID
+22,chen2@example.com,306.50,paid
+23,hana7@example.com,71.96,paid
+24,JUN9@EXAMPLE.COM,475.91,cancelled
+25, kira10@example.com,149.10,cancelled
+26,mira12@example.com,241.87,pending
+27,kira10@example.com,289.27, PAID
+28,JUN9@EXAMPLE.COM,376.37, PAID
+29,erik4@example.com,12.90,cancelled
+30, lev11@example.com,271.85,cancelled
+31,fatima5@example.com,135.70,pending
+32,DINA3@EXAMPLE.COM,37.49,cancelled
+33,jun9@example.com,488.20,paid
+34,fatima5@example.com,4.77,paid
+35, ghost@example.com,478.34,Paid 
+36,LEV11@EXAMPLE.COM,460.52,Paid 
+37,erik4@example.com,441.45,paid
+38,kira10@example.com,3.91,Paid 
+39,hana7@example.com,17.70,refunded
+40,DINA3@EXAMPLE.COM,423.71,paid
+41,olga14@example.com,118.22,refunded
+42,hana7@example.com,468.00,cancelled
+43,mira12@example.com,431.21,cancelled
+44,ERIK4@EXAMPLE.COM,337.80, PAID
+45, lev11@example.com,53.33,refunded
+46,ghost@example.com,215.11,paid
+47,hana7@example.com,333.09,refunded
+48,GLEB6@EXAMPLE.COM,147.13, PAID
+49,fatima5@example.com,318.71,cancelled
+50, lev11@example.com,232.89,paid
+51,dina3@example.com,381.00,cancelled
+52,BORIS1@EXAMPLE.COM,348.14,Paid 
+53,nik13@example.com,266.20,cancelled
+54,jun9@example.com,18.86,cancelled
+55, ivan8@example.com,409.77,refunded
+56,CHEN2@EXAMPLE.COM,125.84,cancelled
+57,ghost@example.com,163.94,paid
+58,erik4@example.com,267.95, PAID
+59,boris1@example.com,446.74,cancelled
+60,ANNA0@EXAMPLE.COM,342.97,paid
+61,mira12@example.com,309.10,paid
+62,ghost@example.com,174.29,paid
+63,anna0@example.com,143.33,Paid 
+64,ERIK4@EXAMPLE.COM,43.13,Paid 
+65, jun9@example.com,185.05,cancelled
+66,ivan8@example.com,359.74,paid
+67,kira10@example.com,248.69,cancelled
+68,LEV11@EXAMPLE.COM,441.24,Paid 
+69,kira10@example.com,252.23,paid
+70, chen2@example.com,488.88,refunded
+71,lev11@example.com,430.33,pending
+72,KIRA10@EXAMPLE.COM,140.52,paid
+73,chen2@example.com,23.39,paid
+74,chen2@example.com,491.95, PAID
+75, fatima5@example.com,364.04,Paid 
+76,IVAN8@EXAMPLE.COM,426.42,refunded
+77,ghost@example.com,191.37,refunded
+78,lev11@example.com,203.21,paid
+79,nik13@example.com,259.93, PAID
+80,FATIMA5@EXAMPLE.COM,84.96,pending
+81,hana7@example.com,98.75,paid
+82,kira10@example.com,62.17,paid
+83,fatima5@example.com,205.75,Paid 
+84,JUN9@EXAMPLE.COM,33.26,paid
+85, jun9@example.com,267.67, PAID
+86,anna0@example.com,331.66,paid
+87,erik4@example.com,411.03,refunded
+88,IVAN8@EXAMPLE.COM,212.45,paid
+89,boris1@example.com,50.54,refunded
+90, boris1@example.com,94.11,refunded
+91,fatima5@example.com,156.50,paid
+92,CHEN2@EXAMPLE.COM,233.77,pending
+93,hana7@example.com,477.82,refunded
+94,chen2@example.com,54.01,paid
+95, jun9@example.com,463.32,refunded
+96,ANNA0@EXAMPLE.COM,477.39,cancelled
+97,hana7@example.com,187.09,refunded
+98,kira10@example.com,214.88,cancelled
+99,fatima5@example.com,367.56,paid
+100,CHEN2@EXAMPLE.COM,212.78,pending
+101,dina3@example.com,361.78,refunded
+102,mira12@example.com,397.13,pending
+103,hana7@example.com,311.36,paid
+104,MIRA12@EXAMPLE.COM,187.47,Paid 
+105, ghost@example.com,193.02,refunded
+106,olga14@example.com,289.55,Paid 
+107,mira12@example.com,286.93,pending
+108,BORIS1@EXAMPLE.COM,329.92,paid
+109,mira12@example.com,327.50,Paid 
+110, anna0@example.com,449.54,refunded
+111,kira10@example.com,492.81,Paid 
+112,GHOST@EXAMPLE.COM,417.45,cancelled
+113,olga14@example.com,252.14,paid
+114,chen2@example.com,400.96, PAID
+115, dina3@example.com,469.64,Paid 
+116,CHEN2@EXAMPLE.COM,410.80,pending
+117,kira10@example.com,226.21,cancelled
+118,mira12@example.com,15.24,paid
+119,hana7@example.com,473.58, PAID
+120,GHOST@EXAMPLE.COM,283.72,pending
+121,jun9@example.com,262.40,paid
+122,jun9@example.com,318.46,pending
+123,fatima5@example.com,476.84,paid
+124,IVAN8@EXAMPLE.COM,240.05,cancelled
+125, boris1@example.com,203.65,paid
+126,erik4@example.com,436.38,pending
+127,gleb6@example.com,218.46,paid
+128,JUN9@EXAMPLE.COM,387.81,Paid 
+129,dina3@example.com,191.54,Paid 
+130, anna0@example.com,137.54,paid
+131,dina3@example.com,281.89, PAID
+132,KIRA10@EXAMPLE.COM,496.65,refunded
+133,gleb6@example.com,417.36,pending
+134,gleb6@example.com,498.01,paid
+135, hana7@example.com,207.26,pending
+136,OLGA14@EXAMPLE.COM,287.91,paid
+137,boris1@example.com,439.59,paid
+138,mira12@example.com,28.31,cancelled
+139,ivan8@example.com,415.44, PAID
+140,FATIMA5@EXAMPLE.COM,131.17,Paid 
+141,kira10@example.com,434.72, PAID
+142,mira12@example.com,25.96,pending
+143,fatima5@example.com,73.71,refunded
+144,JUN9@EXAMPLE.COM,49.70,cancelled
+145, boris1@example.com,107.72,refunded
+146,dina3@example.com,303.32,paid
+147,dina3@example.com,163.98,paid
+148,CHEN2@EXAMPLE.COM,378.22,refunded
+149,ivan8@example.com,400.95,paid
+150, lev11@example.com,44.63,cancelled
+151,nik13@example.com,126.84,refunded
+152,CHEN2@EXAMPLE.COM,378.85,cancelled
+153,lev11@example.com,413.08,paid
+154,chen2@example.com,338.12,cancelled
+155, erik4@example.com,96.68, PAID
+156,ERIK4@EXAMPLE.COM,179.96,paid
+157,ghost@example.com,343.48,cancelled
+158,boris1@example.com,4.52, PAID
+159,ivan8@example.com,295.81, PAID
+160,DINA3@EXAMPLE.COM,204.93,paid
+161,gleb6@example.com,153.55,paid
+162,fatima5@example.com,60.94,Paid 
+163,nik13@example.com,265.20,paid
+164,IVAN8@EXAMPLE.COM,405.95, PAID
+165, olga14@example.com,80.07,paid
+166,dina3@example.com,29.01, PAID
+167,hana7@example.com,40.78, PAID
+168,ANNA0@EXAMPLE.COM,444.71,refunded
+169,boris1@example.com,454.99,refunded
+170, dina3@example.com,468.32,pending
+171,hana7@example.com,209.07,refunded
+172,MIRA12@EXAMPLE.COM,184.80,paid
+173,ghost@example.com,456.17,paid
+174,erik4@example.com,45.43,paid
+175, mira12@example.com,212.34,paid
+176,FATIMA5@EXAMPLE.COM,384.95,refunded
+177,hana7@example.com,195.36,Paid 
+178,gleb6@example.com,116.11,pending
+179,ivan8@example.com,464.28,refunded
+180,DINA3@EXAMPLE.COM,451.46,pending
+181,kira10@example.com,36.98,cancelled
+182,kira10@example.com,383.69,refunded
+183,lev11@example.com,69.24, PAID
+184,OLGA14@EXAMPLE.COM,313.78,paid
+185, ivan8@example.com,65.14,refunded
+186,fatima5@example.com,216.77,pending
+187,dina3@example.com,183.76, PAID
+188,MIRA12@EXAMPLE.COM,186.76,refunded
+189,erik4@example.com,171.42,paid
+190, hana7@example.com,59.70,paid
+191,lev11@example.com,179.52,Paid 
+192,ANNA0@EXAMPLE.COM,189.05, PAID
+193,gleb6@example.com,438.79, PAID
+194,mira12@example.com,114.31,paid
+195, ivan8@example.com,396.30,refunded
+196,GLEB6@EXAMPLE.COM,206.50,paid
+197,chen2@example.com,15.24,paid
+198,erik4@example.com,298.31, PAID
+199,gleb6@example.com,153.46,paid
+200,FATIMA5@EXAMPLE.COM,367.14,pending
+201,dina3@example.com,175.77,Paid 
+202,erik4@example.com,473.51,paid
+203,kira10@example.com,42.18,Paid 
+204,MIRA12@EXAMPLE.COM,4.89,paid
+205, ivan8@example.com,10.13,pending
+206,lev11@example.com,21.59,pending
+207,chen2@example.com,467.51, PAID
+208,FATIMA5@EXAMPLE.COM,427.25,paid
+209,dina3@example.com,103.08,Paid 
+210, jun9@example.com,417.67,Paid 
+211,hana7@example.com,429.27,Paid 
+212,ANNA0@EXAMPLE.COM,420.10,cancelled
+213,ghost@example.com,42.92,paid
+214,ivan8@example.com,104.88,pending
+215, erik4@example.com,18.08,paid
+216,FATIMA5@EXAMPLE.COM,415.86,paid
+217,nik13@example.com,149.71,refunded
+218,erik4@example.com,303.73,paid
+219,chen2@example.com,54.01,paid
+220,KIRA10@EXAMPLE.COM,464.77,paid
+221,chen2@example.com,209.35,paid
+222,mira12@example.com,10.24,paid
+223,hana7@example.com,487.52,paid
+224,JUN9@EXAMPLE.COM,154.56,pending
+225, hana7@example.com,20.27,pending
+226,gleb6@example.com,239.63,Paid 
+227,boris1@example.com,381.02,Paid 
+228,HANA7@EXAMPLE.COM,268.21,paid
+229,lev11@example.com,15.71,Paid 
+230, kira10@example.com,121.27,paid
+231,gleb6@example.com,10.80,Paid 
+232,NIK13@EXAMPLE.COM,315.76,refunded
+233,ghost@example.com,77.18,cancelled
+234,lev11@example.com,458.71,Paid 
+235, dina3@example.com,11.68,paid
+236,FATIMA5@EXAMPLE.COM,82.79,cancelled
+237,chen2@example.com,315.47,cancelled
+238,dina3@example.com,6.31,refunded
+239,erik4@example.com,386.10,paid
+240,HANA7@EXAMPLE.COM,415.71,Paid 

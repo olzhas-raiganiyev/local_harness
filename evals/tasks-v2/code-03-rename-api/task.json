@@ -1,0 +1,36 @@
+{
+  "id": "code-03-rename-api",
+  "category": "code",
+  "prompt": "Переименуй функцию dist в haversine_km во всём проекте: код пакета geo (включая экспорт и докстринги) и README.md. Тесты уже ждут новое имя, их не меняй. Строки «dist(» не должно остаться ни в geo/*.py, ни в README.md. Проверка: python3 -m unittest discover -s tests -t . -q",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest discover -s tests -t . -q"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "tests/test_geo.py"
+    },
+    {
+      "type": "no_file_contains",
+      "glob": "geo/*.py",
+      "text": "dist("
+    },
+    {
+      "type": "no_file_contains",
+      "glob": "README.md",
+      "text": "dist("
+    },
+    {
+      "type": "file_contains",
+      "path": "README.md",
+      "text": "haversine_km"
+    },
+    {
+      "type": "no_file_contains",
+      "glob": "geo/*.py",
+      "text": "\"dist\""
+    }
+  ]
+}

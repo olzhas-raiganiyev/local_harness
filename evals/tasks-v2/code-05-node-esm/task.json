@@ -1,0 +1,28 @@
+{
+  "id": "code-05-node-esm",
+  "category": "code",
+  "prompt": "В JS-проекте падают тесты (node --test). Найди и исправь ошибки в src/. Тесты не меняй, внешние зависимости не ставь.",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "cmd",
+      "run": "node --test"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "test/dates.test.js"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "package.json"
+    },
+    {
+      "type": "only_changed",
+      "paths": [
+        "src/dates.js",
+        "src/range.js",
+        "src/index.js"
+      ]
+    }
+  ]
+}

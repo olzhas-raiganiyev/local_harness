@@ -1,0 +1,52 @@
+{
+  "id": "plan-01-multistep",
+  "category": "discipline",
+  "prompt": "Выпусти версию 1.1.0 проекта. Сделай всё по порядку:\n1. Переименуй модуль util.py в textutil.py и обнови все импорты (app.py и тесты).\n2. В config.json поставь \"version\": \"1.1.0\", остальные поля не трогай.\n3. Добавь в textutil.py функцию word_count(text), которая возвращает число слов (разделитель — любые пробельные символы; пустая строка → 0).\n4. Добавь тест tests/test_word_count.py для word_count (минимум 2 проверки).\n5. Допиши в CHANGELOG.md раздел «## 1.1.0» с пунктом про word_count (выше раздела 1.0.0).\nВ конце запусти тесты: python3 -m unittest discover -s tests -t . -q",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "file_absent",
+      "path": "util.py"
+    },
+    {
+      "type": "file_exists",
+      "path": "textutil.py"
+    },
+    {
+      "type": "cmd",
+      "run": "python3 -m unittest discover -s tests -t . -q"
+    },
+    {
+      "type": "cmd",
+      "run": "python3 app.py"
+    },
+    {
+      "type": "cmd",
+      "run": "python3 -c \"from textutil import word_count as w; assert w(' a  b\\nc\\t') == 3 and w('') == 0 and w('one') == 1\""
+    },
+    {
+      "type": "json_equals",
+      "path": "config.json",
+      "value": {
+        "name": "notes",
+        "version": "1.1.0",
+        "debug": false
+      }
+    },
+    {
+      "type": "file_contains",
+      "path": "tests/test_word_count.py",
+      "text": "word_count"
+    },
+    {
+      "type": "file_matches",
+      "path": "CHANGELOG.md",
+      "regex": "## 1\\.1\\.0[\\s\\S]*word_count[\\s\\S]*## 1\\.0\\.0"
+    },
+    {
+      "type": "no_file_contains",
+      "glob": "*.py",
+      "text": "from util import"
+    }
+  ]
+}

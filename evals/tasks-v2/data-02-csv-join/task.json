@@ -1,0 +1,21 @@
+{
+  "id": "data-02-csv-join",
+  "category": "data",
+  "prompt": "Сделай top_customers.csv из customers.csv и orders.csv. Правила: email сравнивай без учёта регистра и пробелов по краям и пиши в отчёт в нижнем регистре; имя — из customers.csv (без пробелов по краям; если email встречается в customers.csv несколько раз — бери первую строку); учитывай только заказы со статусом paid (без учёта регистра и пробелов); заказы с email, которого нет в customers.csv, пропускай. Колонки: email,name,paid_orders,total (total — сумма paid-заказов, 2 знака после точки). Только клиенты хотя бы с одним paid-заказом. Сортировка: total по убыванию, при равенстве — email по возрастанию. Разделитель — запятая, без кавычек, первая строка — заголовок.",
+  "max_steps": 30,
+  "checks": [
+    {
+      "type": "file_equals",
+      "path": "top_customers.csv",
+      "text": "email,name,paid_orders,total\nerik4@example.com,Erik C.,13,3063.55\nkira10@example.com,Kira S.,12,2947.84\ndina3@example.com,Dina V.,13,2932.99\nhana7@example.com,Hana X.,11,2852.20\nlev11@example.com,Lev Z.,10,2729.26\nfatima5@example.com,Fatima J.,11,2619.24\njun9@example.com,Jun L.,7,2233.38\nivan8@example.com,Ivan E.,6,2090.34\ngleb6@example.com,Gleb Q.,9,2066.33\nchen2@example.com,Chen O.,9,2022.92\nboris1@example.com,Boris H.,6,1706.84\nmira12@example.com,Mira G.,9,1365.89\nnik13@example.com,Nik N.,4,1236.82\nolga14@example.com,Olga U.,5,1223.45\nanna0@example.com,Anna A.,5,1144.55\n"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "customers.csv"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "orders.csv"
+    }
+  ]
+}

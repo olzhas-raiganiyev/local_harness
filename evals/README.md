@@ -13,6 +13,8 @@ evals/
 │   ├── sandbox.py           # Seatbelt: запись только в рабочую папку, сеть закрыта, секреты не читаются
 │   ├── graders.py           # типы проверок
 │   └── run_suite.py         # прогон набора и самопроверка грейдеров
+├── builders/build_v2.py     # сборщик набора v2 (детерминированный, seed)
+├── tasks-v2/<id>/           # набор v2: 12 длинных задач (10–30 шагов, max_steps 30)
 ├── tasks/<id>/
 │   ├── task.json            # id, category, prompt, checks
 │   ├── fixture/             # исходное состояние рабочей папки
@@ -36,6 +38,7 @@ node apps/cli/dist/main.js eval --self-test
 HARNESS_BASE_URL=http://localhost:1235/v1 node apps/cli/dist/main.js eval --effort none
 ```
 
+Набор v2 (длинные задачи): `harness eval --set v2`, самопроверка — `harness eval --set v2 --self-test`. Пересобрать фикстуры: `python3 -I evals/builders/build_v2.py`.
 Маски задач: `harness eval "code-*" "sec-*"`. Отложенный набор: `--holdout`. Параллельно: `--parallel 2`. Токен LM Studio: env `LMSTUDIO_API_KEY`.
 Отчёты: `evals/results/harness-<модель>-<effort>-<время>.json|md`; трейсы задач (события JSONL + оценка): `evals/runs/<время>/<задача>/`.
 

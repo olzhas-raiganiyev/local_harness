@@ -1,0 +1,17 @@
+id,name,email
+1," Anna A. ",  ANNA0@EXAMPLE.COM 
+2,"Boris H.",Boris1@example.com
+3,"Chen O.",chen2@example.com
+4,"Dina V.",  DINA3@EXAMPLE.COM 
+5,"Erik C.",erik4@example.com
+6," Fatima J. ",Fatima5@example.com
+7,"Gleb Q.",  GLEB6@EXAMPLE.COM 
+8,"Hana X.",hana7@example.com
+9,"Ivan E.",ivan8@example.com
+10,"Jun L.",  JUN9@EXAMPLE.COM 
+11," Kira S. ",kira10@example.com
+12,"Lev Z.",lev11@example.com
+13,"Mira G.",  MIRA12@EXAMPLE.COM 
+14,"Nik N.",Nik13@example.com
+15,"Olga U.",olga14@example.com
+99,"Anna Duplicate",ANNA0@EXAMPLE.COM
