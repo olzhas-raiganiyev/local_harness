@@ -2,9 +2,21 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+export * from "./history.js";
+export * from "./ids.js";
+export * from "./runner.js";
+export { SCHEMA_VERSION } from "./store/migrations.js";
+export * from "./store/store.js";
+export * from "./tool-host.js";
+
 /** Каталог состояния харнесса: $HARNESS_HOME или ~/.harness. */
 export function harnessHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.HARNESS_HOME ?? join(homedir(), ".harness");
+}
+
+/** Путь к базе сессий внутри каталога состояния. */
+export function statePath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(harnessHome(env), "state.db");
 }
 
 /** Проверка рантайма: node:sqlite доступен и собран с FTS5 (D-015). */

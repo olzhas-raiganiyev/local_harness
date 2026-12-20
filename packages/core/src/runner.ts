@@ -1,0 +1,476 @@
+import { isAbsolute, resolve } from "node:path";
+import {
+  type ChatMessage,
+  type ChatRequest,
+  type ChatResult,
+  extractTextToolCalls,
+  type ModelClient,
+  ModelError,
+  REPAIR_NUDGE,
+  type ReasoningEffort,
+  type ToolCall,
+  type ToolSchema,
+  validateToolArgs,
+} from "@harness/model";
+import type {
+  ApprovalAction,
+  ApprovalDecision,
+  Item,
+  ItemDelta,
+  Thread,
+  Turn,
+  TurnMode,
+} from "@harness/protocol";
+import { DEFAULT_OUTPUT_LIMIT, truncateHeadTail } from "@harness/tools";
+import { buildMessages } from "./history.js";
+import { newId } from "./ids.js";
+import type { RecoveryReport, SessionStore } from "./store/store.js";
+import type { ApprovalHandler, ToolContext, ToolHost, ToolInvocation } from "./tool-host.js";
+
+type ToolCallItem = Extract<Item, { type: "toolCall" }>;
+type TextItem = Extract<Item, { type: "agentMessage" | "reasoning" }>;
+
+export const FINAL_STEP_NOTE =
+  "Лимит шагов исчерпан. Инструменты больше недоступны. Кратко подведи итог: что сделано, что не успел, что делать дальше.";
+export const MSG_INTERRUPTED_BEFORE = "Не выполнялся: ход прерван пользователем.";
+export const MSG_INTERRUPTED_DURING = "Прервано пользователем во время выполнения.";
+export const MSG_DECLINED =
+  "Пользователь отказал в выполнении. Предложи другой путь или спроси пользователя.";
+export const MSG_CANCELLED = "Пользователь отменил ход.";
+
+export type DeltaListener = (delta: ItemDelta) => void;
+
+export interface RunnerOptions {
+  store: SessionStore;
+  model: ModelClient;
+  tools: ToolHost;
+  /** Замороженный префикс: одинаковый на всех шагах, чтобы работал кэш prefill. */
+  systemPrompt: string | ((thread: Thread) => string);
+  /** Лимит шагов модели на ход; на последнем инструменты выключаются (по умолчанию 25). */
+  maxSteps?: number;
+  reasoningEffort?: ReasoningEffort;
+  maxTokens?: number;
+  temperature?: number;
+  /** Лимит символов результата инструмента для модели. */
+  outputLimit?: number;
+  /** Восстанавливать вызовы, напечатанные текстом (по умолчанию да). */
+  repair?: boolean;
+  /** Мост к клиенту для approval/request. Без него запросы одобрения отклоняются. */
+  requestApproval?: ApprovalHandler;
+  onError?: (error: unknown) => void;
+}
+
+interface TurnRun {
+  thread: Thread;
+  turnId: string;
+  ac: AbortController;
+  nudges: number;
+  nudge: string | undefined;
+}
+
+/**
+ * Durable step runner (идея OpenCode V2, упрощённо).
+ * - промпт приходит через inbox и пересобирается из базы перед каждым шагом;
+ * - вызов инструмента пишется как running ДО выполнения;
+ * - после рестарта осиротевшие вызовы → failed без повтора (SessionStore.recover);
+ * - лимит шагов, прерывание, steer/queue; один активный ход на тред.
+ */
+export class Runner {
+  private readonly store: SessionStore;
+  private readonly model: ModelClient;
+  private readonly tools: ToolHost;
+  private readonly opts: RunnerOptions;
+  private readonly maxSteps: number;
+  private readonly workers = new Map<string, Promise<void>>();
+  private readonly active = new Map<string, TurnRun>();
+  private readonly sessionAllowed = new Map<string, Set<string>>();
+  private readonly deltaListeners = new Set<DeltaListener>();
+  private stopping = false;
+
+  constructor(opts: RunnerOptions) {
+    this.opts = opts;
+    this.store = opts.store;
+    this.model = opts.model;
+    this.tools = opts.tools;
+    this.maxSteps = Math.max(1, opts.maxSteps ?? 25);
+  }
+
+  /** Восстановление после падения и запуск ходов, оставшихся в очереди. */
+  start(): RecoveryReport {
+    this.stopping = false;
+    const report = this.store.recover();
+    for (const threadId of this.store.threadsWithQueuedTurns()) this.schedule(threadId);
+    return report;
+  }
+
+  /** turn/start: запись в inbox и немедленный ответ, ход идёт в фоне. */
+  submit(threadId: string, p: { text: string; mode?: TurnMode; attachments?: string[] }): { turnId: string } {
+    const r = this.store.enqueue(threadId, {
+      text: p.text,
+      mode: p.mode ?? "queue",
+      ...(p.attachments ? { attachments: p.attachments } : {}),
+    });
+    if (!r.joined) this.schedule(threadId);
+    return { turnId: r.turnId };
+  }
+
+  /** turn/interrupt: прерывает идущий ход или снимает ход из очереди. */
+  interrupt(threadId: string, turnId?: string): boolean {
+    const run = this.active.get(threadId);
+    if (run && (!turnId || run.turnId === turnId)) {
+      run.ac.abort();
+      return true;
+    }
+    return turnId ? this.store.cancelQueuedTurn(turnId) : false;
+  }
+
+  onDelta(listener: DeltaListener): () => void {
+    this.deltaListeners.add(listener);
+    return () => this.deltaListeners.delete(listener);
+  }
+
+  isBusy(threadId: string): boolean {
+    return this.workers.has(threadId);
+  }
+
+  /** Ждёт, пока не останется работы (для тестов и CLI). */
+  async idle(): Promise<void> {
+    while (this.workers.size > 0) await Promise.allSettled([...this.workers.values()]);
+  }
+
+  /** Прерывает всё и дожидается остановки. */
+  async stop(): Promise<void> {
+    this.stopping = true;
+    for (const run of this.active.values()) run.ac.abort();
+    await this.idle();
+  }
+
+  // ───────────────────────── планировщик ─────────────────────────
+
+  private schedule(threadId: string): void {
+    if (this.stopping || this.workers.has(threadId)) return;
+    const loop = async (): Promise<void> => {
+      for (;;) {
+        const turn = this.stopping ? undefined : this.store.nextQueuedTurn(threadId);
+        if (!turn) {
+          // удаление в том же тике, что и проверка: новый submit не потеряется
+          this.workers.delete(threadId);
+          return;
+        }
+        await this.runTurn(turn);
+      }
+    };
+    // проверка очереди — в микрозадаче, уже после регистрации воркера
+    const worker = Promise.resolve()
+      .then(loop)
+      .catch((e: unknown) => {
+        this.workers.delete(threadId);
+        this.opts.onError?.(e);
+      });
+    this.workers.set(threadId, worker);
+  }
+
+  // ───────────────────────── ход ─────────────────────────
+
+  private async runTurn(turn: Turn): Promise<void> {
+    const thread = this.store.getThread(turn.threadId);
+    if (!thread) throw new Error(`Тред ${turn.threadId} не найден`);
+    this.store.startTurn(turn.id);
+    const run: TurnRun = { thread, turnId: turn.id, ac: new AbortController(), nudges: 0, nudge: undefined };
+    this.active.set(thread.id, run);
+    try {
+      for (let step = 1; ; step++) {
+        this.store.consumeInbox(turn.id, step);
+        const outcome = await this.modelStep(run, step);
+        if (run.ac.signal.aborted) {
+          this.store.finishTurn(turn.id, "interrupted");
+          return;
+        }
+        if (outcome === "continue") continue;
+        // Если пока шёл шаг пришло steer-сообщение, ход не закрывается — нужен ещё шаг.
+        if (this.store.finishTurn(turn.id, "completed")) return;
+      }
+    } catch (e) {
+      if (run.ac.signal.aborted || isAbort(e)) this.store.finishTurn(turn.id, "interrupted");
+      else this.store.finishTurn(turn.id, "failed", describeError(e));
+    } finally {
+      this.active.delete(thread.id);
+    }
+  }
+
+  /** Один шаг: модель → (вызовы инструментов). "done" — модель ответила без вызовов. */
+  private async modelStep(run: TurnRun, step: number): Promise<"done" | "continue"> {
+    const { thread, turnId } = run;
+    const last = step >= this.maxSteps;
+    const schemas = this.tools.schemas();
+    const system =
+      typeof this.opts.systemPrompt === "function" ? this.opts.systemPrompt(thread) : this.opts.systemPrompt;
+
+    const messages: ChatMessage[] = buildMessages(system, this.store.history(thread.id));
+    if (run.nudge) messages.push({ role: "user", content: run.nudge });
+    if (last) messages.push({ role: "user", content: FINAL_STEP_NOTE });
+    run.nudge = undefined;
+
+    const req: ChatRequest = {
+      model: thread.model,
+      messages,
+      // Инструменты остаются в запросе и на последнем шаге: префикс промпта не меняется (кэш),
+      // а вызывать их запрещает toolChoice.
+      ...(schemas.length ? { tools: schemas, toolChoice: last ? "none" : "auto" } : {}),
+      ...(this.opts.reasoningEffort ? { reasoningEffort: this.opts.reasoningEffort } : {}),
+      ...(this.opts.maxTokens !== undefined ? { maxTokens: this.opts.maxTokens } : {}),
+      ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
+    };
+
+    const result = await this.streamStep(run, step, req);
+    if (last) return "done";
+
+    let calls: ToolCall[] = result.toolCalls;
+    let repaired = false;
+    if (calls.length === 0 && (this.opts.repair ?? true) && result.content) {
+      const found = extractTextToolCalls(
+        result.content,
+        schemas.map((s) => s.name),
+      );
+      if (found.calls.length > 0) {
+        calls = found.calls;
+        repaired = true;
+      } else if (found.looksLikeCall && run.nudges < 2) {
+        run.nudges++;
+        run.nudge = REPAIR_NUDGE;
+        return "continue";
+      }
+    }
+    if (calls.length === 0) return "done";
+
+    const at = new Date().toISOString();
+    const items: ToolCallItem[] = calls.map((c) => ({
+      id: newId("itm"),
+      threadId: thread.id,
+      turnId,
+      createdAt: at,
+      type: "toolCall",
+      callId: c.id || newId("call"),
+      tool: c.name,
+      arguments: c.arguments,
+      status: "pending",
+      ...(repaired ? { repaired: true } : {}),
+    }));
+    this.store.startItems(items, step);
+
+    for (const item of items) {
+      if (run.ac.signal.aborted) {
+        this.store.completeItem({ ...item, status: "failed", content: MSG_INTERRUPTED_BEFORE });
+        continue;
+      }
+      await this.executeCall(run, item, step, schemas);
+    }
+    return "continue";
+  }
+
+  /** Стрим ответа модели: дельты — эфемерно, элементы agentMessage/reasoning — в журнал. */
+  private async streamStep(run: TurnRun, step: number, req: ChatRequest): Promise<ChatResult> {
+    const { thread, turnId } = run;
+    const open: Partial<Record<TextItem["type"], TextItem>> = {};
+    const ensure = (type: TextItem["type"]): TextItem => {
+      const existing = open[type];
+      if (existing) return existing;
+      const item: TextItem = {
+        id: newId("itm"),
+        threadId: thread.id,
+        turnId,
+        createdAt: new Date().toISOString(),
+        type,
+        text: "",
+      };
+      this.store.startItem(item, step);
+      open[type] = item;
+      return item;
+    };
+    let result: ChatResult | undefined;
+    try {
+      for await (const ev of this.model.stream(req, { signal: run.ac.signal })) {
+        if (ev.type === "text" || ev.type === "reasoning") {
+          if (!ev.delta) continue;
+          const type = ev.type === "text" ? "agentMessage" : "reasoning";
+          const item = ensure(type);
+          item.text += ev.delta;
+          this.emit({ threadId: thread.id, turnId, itemId: item.id, kind: ev.type, text: ev.delta });
+        } else if (ev.type === "done") {
+          result = ev.result;
+        }
+      }
+      if (!result) throw new ModelError("protocol", "Стрим модели закончился без итогового события");
+      if (result.reasoning && !open.reasoning) ensure("reasoning");
+      if (result.content && !open.agentMessage) ensure("agentMessage");
+      if (open.reasoning) open.reasoning.text = result.reasoning || open.reasoning.text;
+      if (open.agentMessage) open.agentMessage.text = result.content || open.agentMessage.text;
+      return result;
+    } finally {
+      // и при успехе, и при обрыве: начатые элементы закрываются тем, что успело прийти
+      if (open.reasoning) this.store.completeItem(open.reasoning);
+      if (open.agentMessage) this.store.completeItem(open.agentMessage);
+    }
+  }
+
+  private async executeCall(
+    run: TurnRun,
+    item: ToolCallItem,
+    step: number,
+    schemas: ToolSchema[],
+  ): Promise<void> {
+    const { thread, turnId, ac } = run;
+    const fail = (content: string) => this.store.completeItem({ ...item, status: "failed", content });
+
+    const schema = schemas.find((s) => s.name === item.tool);
+    if (!schema) {
+      fail(`Нет инструмента «${item.tool}». Доступны: ${schemas.map((s) => s.name).join(", ")}.`);
+      return;
+    }
+    const check = validateToolArgs({ id: item.callId, name: item.tool, arguments: item.arguments }, schema);
+    if (!check.ok) {
+      fail(check.error);
+      return;
+    }
+    const call: ToolInvocation = { callId: item.callId, name: item.tool, args: check.args };
+    const base = { threadId: thread.id, turnId, cwd: thread.cwd, signal: ac.signal };
+
+    const action = this.tools.approval?.(call, base) ?? null;
+    if (action) {
+      const decision = await this.askApproval(run, step, action);
+      if (decision === "decline") {
+        fail(MSG_DECLINED);
+        return;
+      }
+      if (decision === "cancel") {
+        fail(MSG_CANCELLED);
+        ac.abort();
+        return;
+      }
+    }
+
+    // persist-before-execute: статус running на диске до любых побочных эффектов
+    const running: ToolCallItem = { ...item, status: "running" };
+    this.store.updateItem(running);
+
+    const ctx: ToolContext = {
+      ...base,
+      onOutput: (chunk) =>
+        this.emit({ threadId: thread.id, turnId, itemId: item.id, kind: "toolOutput", text: chunk }),
+    };
+    try {
+      const outcome = await raceAbort(this.tools.execute(call, ctx), ac.signal);
+      this.store.completeItem({
+        ...running,
+        status: outcome.isError ? "failed" : "completed",
+        content: truncateHeadTail(outcome.content, this.opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT),
+        ...(outcome.metadata ? { metadata: outcome.metadata } : {}),
+      });
+      for (const fc of outcome.fileChanges ?? []) {
+        this.store.recordItem(
+          {
+            id: newId("itm"),
+            threadId: thread.id,
+            turnId,
+            createdAt: new Date().toISOString(),
+            type: "fileChange",
+            path: isAbsolute(fc.path) ? fc.path : resolve(thread.cwd, fc.path),
+            kind: fc.kind,
+            ...(fc.diff !== undefined ? { diff: fc.diff } : {}),
+            ...(fc.movedTo !== undefined ? { movedTo: fc.movedTo } : {}),
+          },
+          step,
+        );
+      }
+    } catch (e) {
+      const content = ac.signal.aborted ? MSG_INTERRUPTED_DURING : `Ошибка инструмента: ${describeError(e)}`;
+      this.store.completeItem({ ...running, status: "failed", content });
+    }
+  }
+
+  private async askApproval(run: TurnRun, step: number, action: ApprovalAction): Promise<ApprovalDecision> {
+    const { thread, turnId, ac } = run;
+    const key = action.rule ?? `${action.kind}:${action.summary}`;
+    let allowed = this.sessionAllowed.get(thread.id);
+    if (allowed?.has(key)) return "accept";
+
+    const item: Extract<Item, { type: "approvalRequest" }> = {
+      id: newId("itm"),
+      threadId: thread.id,
+      turnId,
+      createdAt: new Date().toISOString(),
+      type: "approvalRequest",
+      requestId: newId("apr"),
+      action,
+    };
+    this.store.startItem(item, step);
+
+    let decision: ApprovalDecision = "decline";
+    if (this.opts.requestApproval) {
+      try {
+        decision = await raceAbort(
+          this.opts.requestApproval(
+            { threadId: thread.id, turnId, itemId: item.id, requestId: item.requestId, action },
+            ac.signal,
+          ),
+          ac.signal,
+        );
+      } catch {
+        decision = "cancel";
+      }
+    }
+    this.store.resolveApproval(item, decision);
+    if (decision === "acceptForSession") {
+      if (!allowed) {
+        allowed = new Set();
+        this.sessionAllowed.set(thread.id, allowed);
+      }
+      allowed.add(key);
+    }
+    return decision;
+  }
+
+  private emit(delta: ItemDelta): void {
+    for (const l of this.deltaListeners) {
+      try {
+        l(delta);
+      } catch {
+        // подписчик не должен ронять ход
+      }
+    }
+  }
+}
+
+function abortError(): Error {
+  const e = new Error("Прервано");
+  e.name = "AbortError";
+  return e;
+}
+
+function isAbort(e: unknown): boolean {
+  return (e instanceof ModelError && e.kind === "aborted") || (e instanceof Error && e.name === "AbortError");
+}
+
+function describeError(e: unknown): string {
+  if (e instanceof ModelError) return `${e.kind}: ${e.message}`;
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Не даёт зависшему инструменту держать ход после прерывания. */
+function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((res, rej) => {
+    const onAbort = () => rej(abortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        res(v);
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        rej(err);
+      },
+    );
+  });
+}

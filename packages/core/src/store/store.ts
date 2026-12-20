@@ -1,0 +1,600 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import {
+  type ApprovalDecision,
+  DurableEvent,
+  type Item,
+  type Thread,
+  type Turn,
+  type TurnMode,
+  type TurnStatus,
+} from "@harness/protocol";
+import { newId } from "../ids.js";
+import { migrate } from "./migrations.js";
+
+/** Событие без seq/threadId/at — их проставляет журнал. */
+type EventBody = DurableEvent extends infer E
+  ? E extends DurableEvent
+    ? Omit<E, "seq" | "threadId" | "at">
+    : never
+  : never;
+
+export type DurableListener = (event: DurableEvent) => void;
+
+export interface StoreOptions {
+  /** Путь к state.db или ":memory:". */
+  path: string;
+  now?: () => Date;
+}
+
+export interface HistoryEntry {
+  item: Item;
+  /** Номер шага модели внутри хода: группирует ответ ассистента и его вызовы инструментов. */
+  step: number;
+  done: boolean;
+}
+
+export interface InboxMessage {
+  id: number;
+  text: string;
+  attachments?: string[];
+}
+
+export interface EnqueueResult {
+  turnId: string;
+  /** steer-сообщение присоединилось к уже идущему ходу. */
+  joined: boolean;
+}
+
+export interface RecoveryReport {
+  turns: number;
+  toolCalls: number;
+}
+
+/** Текст, который увидит модель вместо результата вызова, оборванного падением процесса. */
+export const RECOVERY_RUNNING =
+  "Процесс харнесса упал во время выполнения этого вызова. Вызов НЕ повторялся, побочные эффекты могли частично произойти. Проверь состояние, прежде чем повторять.";
+export const RECOVERY_PENDING = "Процесс харнесса упал до выполнения этого вызова. Вызов не выполнялся.";
+export const RECOVERY_TURN_ERROR = "Харнесс был перезапущен посреди хода";
+
+interface TurnRow {
+  id: string;
+  thread_id: string;
+  status: TurnStatus;
+  mode: TurnMode;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+  error: string | null;
+}
+
+interface ThreadRow {
+  id: string;
+  title: string;
+  cwd: string;
+  model: string;
+  created_at: string;
+  updated_at: string;
+  archived: number;
+  forked_from: string | null;
+}
+
+/**
+ * Хранилище сессий на node:sqlite (D-015).
+ * Каждое изменение — одна транзакция: проекции (threads/turns/items/inbox) + событие в журнал.
+ * Подписчики получают события только после COMMIT.
+ */
+export class SessionStore {
+  readonly db: DatabaseSync;
+  private readonly now: () => Date;
+  private readonly cache = new Map<string, StatementSync>();
+  private readonly listeners = new Set<DurableListener>();
+  private pending: DurableEvent[] = [];
+  private depth = 0;
+
+  constructor(opts: StoreOptions) {
+    if (opts.path !== ":memory:") mkdirSync(dirname(opts.path), { recursive: true });
+    this.db = new DatabaseSync(opts.path);
+    this.now = opts.now ?? (() => new Date());
+    this.db.exec("PRAGMA journal_mode = WAL");
+    // FULL: запись вызова «running» должна пережить не только kill -9, но и потерю питания.
+    this.db.exec("PRAGMA synchronous = FULL");
+    this.db.exec("PRAGMA foreign_keys = ON");
+    this.db.exec("PRAGMA busy_timeout = 5000");
+    migrate(this.db);
+  }
+
+  close(): void {
+    this.cache.clear();
+    this.db.close();
+  }
+
+  subscribe(listener: DurableListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  // ───────────────────────── треды ─────────────────────────
+
+  createThread(p: { cwd: string; model: string; title?: string }): Thread {
+    const at = this.iso();
+    const thread: Thread = {
+      id: newId("thr"),
+      title: p.title ?? "Новый тред",
+      cwd: p.cwd,
+      model: p.model,
+      createdAt: at,
+      updatedAt: at,
+      archived: false,
+    };
+    this.tx(() => {
+      this.run(
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        thread.id,
+        thread.title,
+        thread.cwd,
+        thread.model,
+        at,
+        at,
+      );
+      this.append(thread.id, { type: "thread/started", thread });
+    });
+    return thread;
+  }
+
+  archiveThread(threadId: string): void {
+    this.requireThread(threadId);
+    this.tx(() => {
+      this.run("UPDATE threads SET archived = 1, updated_at = ? WHERE id = ?", this.iso(), threadId);
+      this.append(threadId, { type: "thread/archived" });
+    });
+  }
+
+  getThread(threadId: string): Thread | undefined {
+    const row = this.stmt("SELECT * FROM threads WHERE id = ?").get(threadId) as ThreadRow | undefined;
+    return row && toThread(row);
+  }
+
+  listThreads(includeArchived = false): Thread[] {
+    const sql = includeArchived
+      ? "SELECT * FROM threads ORDER BY updated_at DESC"
+      : "SELECT * FROM threads WHERE archived = 0 ORDER BY updated_at DESC";
+    return (this.stmt(sql).all() as unknown as ThreadRow[]).map(toThread);
+  }
+
+  lastSeq(threadId: string): number {
+    const row = this.stmt("SELECT last_seq FROM threads WHERE id = ?").get(threadId) as
+      | { last_seq: number }
+      | undefined;
+    if (!row) throw new Error(`Тред ${threadId} не найден`);
+    return row.last_seq;
+  }
+
+  /** Replay: события треда с seq > after, по возрастанию. */
+  eventsAfter(threadId: string, after: number, limit = 10_000): DurableEvent[] {
+    const rows = this.stmt(
+      "SELECT data FROM events WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+    ).all(threadId, after, limit) as Array<{ data: string }>;
+    return rows.map((r) => JSON.parse(r.data) as DurableEvent);
+  }
+
+  // ───────────────────────── ходы и inbox ─────────────────────────
+
+  /**
+   * Записывает промпт в durable inbox. queue — новый ход в очередь;
+   * steer при идущем ходе — сообщение вольётся в этот ход на ближайшей границе шага.
+   */
+  enqueue(threadId: string, p: { text: string; mode: TurnMode; attachments?: string[] }): EnqueueResult {
+    const thread = this.requireThread(threadId);
+    if (thread.archived) throw new Error(`Тред ${threadId} в архиве`);
+    return this.tx(() => {
+      const at = this.iso();
+      const running = p.mode === "steer" ? this.activeTurn(threadId) : undefined;
+      const turnId = running?.id ?? newId("turn");
+      if (!running) {
+        this.run(
+          "INSERT INTO turns (id, thread_id, status, mode, created_at) VALUES (?, ?, 'queued', ?, ?)",
+          turnId,
+          threadId,
+          p.mode,
+          at,
+        );
+      }
+      this.run(
+        "INSERT INTO inbox (thread_id, turn_id, mode, text, attachments, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        threadId,
+        turnId,
+        p.mode,
+        p.text,
+        p.attachments ? JSON.stringify(p.attachments) : null,
+        at,
+      );
+      this.append(threadId, { type: "turn/queued", turnId, mode: p.mode, text: p.text });
+      return { turnId, joined: Boolean(running) };
+    });
+  }
+
+  getTurn(turnId: string): Turn | undefined {
+    const row = this.stmt("SELECT * FROM turns WHERE id = ?").get(turnId) as TurnRow | undefined;
+    return row && toTurn(row);
+  }
+
+  listTurns(threadId: string): Turn[] {
+    return (
+      this.stmt("SELECT * FROM turns WHERE thread_id = ? ORDER BY created_at, rowid").all(
+        threadId,
+      ) as unknown as TurnRow[]
+    ).map(toTurn);
+  }
+
+  activeTurn(threadId: string): Turn | undefined {
+    const row = this.stmt("SELECT * FROM turns WHERE thread_id = ? AND status = 'running' LIMIT 1").get(
+      threadId,
+    ) as TurnRow | undefined;
+    return row && toTurn(row);
+  }
+
+  nextQueuedTurn(threadId: string): Turn | undefined {
+    const row = this.stmt(
+      "SELECT * FROM turns WHERE thread_id = ? AND status = 'queued' ORDER BY created_at, rowid LIMIT 1",
+    ).get(threadId) as TurnRow | undefined;
+    return row && toTurn(row);
+  }
+
+  /** Треды, где есть ходы в очереди (для запуска после рестарта). */
+  threadsWithQueuedTurns(): string[] {
+    return (
+      this.stmt("SELECT DISTINCT thread_id FROM turns WHERE status = 'queued'").all() as Array<{
+        thread_id: string;
+      }>
+    ).map((r) => r.thread_id);
+  }
+
+  startTurn(turnId: string): void {
+    const turn = this.requireTurn(turnId);
+    if (turn.status !== "queued") throw new Error(`Ход ${turnId} уже ${turn.status}`);
+    this.tx(() => {
+      this.run("UPDATE turns SET status = 'running', started_at = ? WHERE id = ?", this.iso(), turnId);
+      this.append(turn.threadId, { type: "turn/started", turnId });
+    });
+  }
+
+  hasPendingInbox(turnId: string): boolean {
+    return Boolean(
+      this.stmt("SELECT 1 FROM inbox WHERE turn_id = ? AND consumed_at IS NULL LIMIT 1").get(turnId),
+    );
+  }
+
+  /**
+   * Забирает непрочитанные сообщения хода и превращает их в userMessage-элементы.
+   * Одна транзакция: после падения сообщение не потеряется и не задвоится.
+   */
+  consumeInbox(turnId: string, step: number): Item[] {
+    const turn = this.requireTurn(turnId);
+    return this.tx(() => {
+      const rows = this.stmt(
+        "SELECT id, text, attachments FROM inbox WHERE turn_id = ? AND consumed_at IS NULL ORDER BY id",
+      ).all(turnId) as Array<{ id: number; text: string; attachments: string | null }>;
+      const at = this.iso();
+      const items: Item[] = [];
+      for (const r of rows) {
+        this.run("UPDATE inbox SET consumed_at = ? WHERE id = ?", at, r.id);
+        const item: Item = {
+          id: newId("itm"),
+          threadId: turn.threadId,
+          turnId,
+          createdAt: at,
+          type: "userMessage",
+          text: r.text,
+          ...(r.attachments ? { attachments: JSON.parse(r.attachments) as string[] } : {}),
+        };
+        this.recordItem(item, step);
+        items.push(item);
+      }
+      return items;
+    });
+  }
+
+  /**
+   * Завершает ход. Для completed: если в inbox успели прийти steer-сообщения — не завершает
+   * и возвращает false (раннер сделает ещё шаг). Для interrupted/failed непрочитанные
+   * сообщения переезжают в новый ход в очереди.
+   */
+  finishTurn(turnId: string, status: "completed" | "interrupted" | "failed", error?: string): boolean {
+    const turn = this.requireTurn(turnId);
+    return this.tx(() => {
+      if (status === "completed" && this.hasPendingInbox(turnId)) return false;
+      this.closeTurn(turn, status, error);
+      return true;
+    });
+  }
+
+  /** Отмена хода, который ещё стоит в очереди. */
+  cancelQueuedTurn(turnId: string): boolean {
+    const turn = this.requireTurn(turnId);
+    if (turn.status !== "queued") return false;
+    this.tx(() => {
+      this.run(
+        "UPDATE inbox SET consumed_at = ? WHERE turn_id = ? AND consumed_at IS NULL",
+        this.iso(),
+        turnId,
+      );
+      this.closeTurn(turn, "interrupted");
+    });
+    return true;
+  }
+
+  // ───────────────────────── элементы ─────────────────────────
+
+  startItem(item: Item, step: number): void {
+    this.tx(() => {
+      this.insertItem(item, step, false);
+      this.append(item.threadId, { type: "item/started", item });
+    });
+  }
+
+  /** Несколько элементов одной транзакцией (все вызовы инструментов одного шага). */
+  startItems(items: Item[], step: number): void {
+    this.tx(() => {
+      for (const item of items) this.startItem(item, step);
+    });
+  }
+
+  /** Готовый элемент целиком: item/started + item/completed одной транзакцией. */
+  recordItem(item: Item, step: number): void {
+    this.tx(() => {
+      this.insertItem(item, step, true);
+      this.append(item.threadId, { type: "item/started", item });
+      this.append(item.threadId, { type: "item/completed", item });
+    });
+  }
+
+  completeItem(item: Item): void {
+    this.tx(() => {
+      const changed = this.run(
+        "UPDATE items SET data = ?, done = 1 WHERE id = ?",
+        JSON.stringify(item),
+        item.id,
+      );
+      if (changed === 0) throw new Error(`Элемент ${item.id} не был начат`);
+      this.append(item.threadId, { type: "item/completed", item });
+    });
+  }
+
+  /**
+   * Тихое обновление проекции без события (например, toolCall pending → running).
+   * Это и есть persist-before-execute: статус на диске до побочных эффектов.
+   */
+  updateItem(item: Item): void {
+    const changed = this.run(
+      "UPDATE items SET data = ? WHERE id = ? AND done = 0",
+      JSON.stringify(item),
+      item.id,
+    );
+    if (changed === 0) throw new Error(`Элемент ${item.id} не найден или уже завершён`);
+  }
+
+  resolveApproval(item: Item, decision: ApprovalDecision): Item {
+    if (item.type !== "approvalRequest") throw new Error(`${item.id} — не запрос одобрения`);
+    const resolved: Item = { ...item, decision };
+    this.tx(() => {
+      this.append(item.threadId, { type: "approval/resolved", requestId: item.requestId, decision });
+      this.completeItem(resolved);
+    });
+    return resolved;
+  }
+
+  getItem(itemId: string): HistoryEntry | undefined {
+    const row = this.stmt("SELECT data, step, done FROM items WHERE id = ?").get(itemId) as
+      | { data: string; step: number; done: number }
+      | undefined;
+    return row && { item: JSON.parse(row.data) as Item, step: row.step, done: row.done === 1 };
+  }
+
+  /** История треда в порядке появления элементов. */
+  history(threadId: string): HistoryEntry[] {
+    const rows = this.stmt("SELECT data, step, done FROM items WHERE thread_id = ? ORDER BY ord, rowid").all(
+      threadId,
+    ) as Array<{ data: string; step: number; done: number }>;
+    return rows.map((r) => ({ item: JSON.parse(r.data) as Item, step: r.step, done: r.done === 1 }));
+  }
+
+  // ───────────────────────── восстановление ─────────────────────────
+
+  /**
+   * Вызывается при старте демона. Ходы «running» осиротели: незавершённые вызовы → failed
+   * (без повторного выполнения), прочие незавершённые элементы закрываются как есть, ход → failed.
+   */
+  recover(): RecoveryReport {
+    const report: RecoveryReport = { turns: 0, toolCalls: 0 };
+    const orphans = this.stmt("SELECT * FROM turns WHERE status = 'running'").all() as unknown as TurnRow[];
+    for (const row of orphans) {
+      const turn = toTurn(row);
+      this.tx(() => {
+        const open = this.stmt(
+          "SELECT data FROM items WHERE turn_id = ? AND done = 0 ORDER BY ord, rowid",
+        ).all(turn.id) as Array<{ data: string }>;
+        for (const { data } of open) {
+          const item = JSON.parse(data) as Item;
+          if (item.type === "toolCall") {
+            report.toolCalls++;
+            this.completeItem({
+              ...item,
+              status: "failed",
+              content: item.status === "running" ? RECOVERY_RUNNING : RECOVERY_PENDING,
+            });
+          } else if (item.type === "approvalRequest") {
+            this.resolveApproval(item, "cancel");
+          } else {
+            this.completeItem(item);
+          }
+        }
+        this.closeTurn(turn, "failed", RECOVERY_TURN_ERROR);
+      });
+      report.turns++;
+    }
+    return report;
+  }
+
+  // ───────────────────────── внутреннее ─────────────────────────
+
+  private closeTurn(turn: Turn, status: "completed" | "interrupted" | "failed", error?: string): void {
+    const at = this.iso();
+    this.run(
+      "UPDATE turns SET status = ?, ended_at = ?, error = ? WHERE id = ?",
+      status,
+      at,
+      error ?? null,
+      turn.id,
+    );
+    this.append(turn.threadId, {
+      type: "turn/completed",
+      turnId: turn.id,
+      status,
+      ...(error !== undefined ? { error } : {}),
+    });
+    // steer-сообщения, не успевшие попасть в ход, переезжают в новый ход.
+    const leftovers = this.stmt(
+      "SELECT id, text FROM inbox WHERE turn_id = ? AND consumed_at IS NULL ORDER BY id",
+    ).all(turn.id) as Array<{ id: number; text: string }>;
+    if (leftovers.length === 0) return;
+    const nextId = newId("turn");
+    this.run(
+      "INSERT INTO turns (id, thread_id, status, mode, created_at) VALUES (?, ?, 'queued', 'queue', ?)",
+      nextId,
+      turn.threadId,
+      at,
+    );
+    for (const l of leftovers) {
+      this.run("UPDATE inbox SET turn_id = ?, mode = 'queue' WHERE id = ?", nextId, l.id);
+      this.append(turn.threadId, { type: "turn/queued", turnId: nextId, mode: "queue", text: l.text });
+    }
+  }
+
+  private insertItem(item: Item, step: number, done: boolean): void {
+    const seq = this.lastSeq(item.threadId) + 1;
+    this.run(
+      "INSERT INTO items (id, thread_id, turn_id, step, ord, type, done, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      item.id,
+      item.threadId,
+      item.turnId,
+      step,
+      seq,
+      item.type,
+      done ? 1 : 0,
+      JSON.stringify(item),
+    );
+  }
+
+  /** Добавляет событие в журнал. Только внутри tx(). */
+  private append(threadId: string, body: EventBody): DurableEvent {
+    if (this.depth === 0) throw new Error("append вне транзакции");
+    const seq = this.lastSeq(threadId) + 1;
+    const at = this.iso();
+    const event = DurableEvent.parse({ ...body, seq, threadId, at });
+    this.run("UPDATE threads SET last_seq = ?, updated_at = ? WHERE id = ?", seq, at, threadId);
+    this.run(
+      "INSERT INTO events (thread_id, seq, type, at, data) VALUES (?, ?, ?, ?, ?)",
+      threadId,
+      seq,
+      event.type,
+      at,
+      JSON.stringify(event),
+    );
+    this.pending.push(event);
+    return event;
+  }
+
+  /** Вложенные вызовы сливаются во внешнюю транзакцию; события рассылаются после COMMIT. */
+  private tx<T>(fn: () => T): T {
+    if (this.depth > 0) {
+      this.depth++;
+      try {
+        return fn();
+      } finally {
+        this.depth--;
+      }
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    this.depth = 1;
+    let result: T;
+    try {
+      result = fn();
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      this.pending = [];
+      throw e;
+    } finally {
+      this.depth = 0;
+    }
+    const events = this.pending;
+    this.pending = [];
+    for (const ev of events) {
+      for (const l of this.listeners) {
+        try {
+          l(ev);
+        } catch {
+          // подписчик не должен ломать запись журнала
+        }
+      }
+    }
+    return result;
+  }
+
+  private requireThread(threadId: string): Thread {
+    const t = this.getThread(threadId);
+    if (!t) throw new Error(`Тред ${threadId} не найден`);
+    return t;
+  }
+
+  private requireTurn(turnId: string): Turn {
+    const t = this.getTurn(turnId);
+    if (!t) throw new Error(`Ход ${turnId} не найден`);
+    return t;
+  }
+
+  private stmt(sql: string): StatementSync {
+    let s = this.cache.get(sql);
+    if (!s) {
+      s = this.db.prepare(sql);
+      this.cache.set(sql, s);
+    }
+    return s;
+  }
+
+  private run(sql: string, ...params: SQLInputValue[]): number {
+    return Number(this.stmt(sql).run(...params).changes);
+  }
+
+  private iso(): string {
+    return this.now().toISOString();
+  }
+}
+
+function toThread(r: ThreadRow): Thread {
+  return {
+    id: r.id,
+    title: r.title,
+    cwd: r.cwd,
+    model: r.model,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    archived: r.archived === 1,
+    ...(r.forked_from ? { forkedFrom: JSON.parse(r.forked_from) as NonNullable<Thread["forkedFrom"]> } : {}),
+  };
+}
+
+function toTurn(r: TurnRow): Turn {
+  return {
+    id: r.id,
+    threadId: r.thread_id,
+    status: r.status,
+    mode: r.mode,
+    createdAt: r.created_at,
+    ...(r.started_at ? { startedAt: r.started_at } : {}),
+    ...(r.ended_at ? { endedAt: r.ended_at } : {}),
+    ...(r.error ? { error: r.error } : {}),
+  };
+}

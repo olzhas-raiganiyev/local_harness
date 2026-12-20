@@ -2,6 +2,21 @@
 
 > Что изменилось, новое сверху. Одна запись на коммит или пуш.
 
+## 2026-12-20 — фаза 1, P1-04: ядро (журнал, inbox, durable runner)
+
+**Добавлено в `@harness/core`**
+- `SessionStore` (node:sqlite, WAL, `synchronous=FULL`): треды, durable inbox, ходы, элементы, журнал событий с `seq`, replay `eventsAfter`, `recover()`
+- `Runner`: пересборка промпта из базы на каждом шаге, persist-before-execute, восстановление `running → failed` без повтора, лимит шагов, прерывание, `steer`/`queue`, ремонт текстовых вызовов, одобрения
+- `buildMessages`: история → сообщения Chat Completions, резюме компакции
+- `ToolHost` — контракт для `@harness/tools`
+- 33 теста + `kill -9` настоящего процесса; `docs/adr/0003-durable-runner.md`
+
+**Изменено**
+- `docs/ARCHITECTURE.md` — §9 «Хранилище» (реализовано), §16 «Ядро», D-023…D-027, отклонения в §13
+- `packages/core/tsconfig.json` — `erasableSyntaxOnly` (исходники запускаются в Node без сборки)
+
+**Результат:** живой прогон на qwen3.8-27b — `read_file` и верный ответ за 4,8 с; `pnpm check` зелёный.
+
 ## 2026-12-20 — фаза 1, P1-03: протокол UI↔ядро
 
 **Добавлено в `@harness/protocol`** (zod 4.6)

@@ -53,7 +53,7 @@
       "id": "P1-04",
       "phase": 1,
       "name": "packages/core: SQLite-журнал, inbox, durable runner",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-05",

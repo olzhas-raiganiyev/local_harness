@@ -1,7 +1,7 @@
 # ARCHITECTURE — local_harness
 
 > Живой документ, главный в репозитории. Обновляется при **каждом** изменении архитектуры, стека, инструментов, навыков или протокола.
-> Последнее обновление: **2026-12-20**, фаза 1 (P1-03 протокол).
+> Последнее обновление: **2026-12-20**, фаза 1 (P1-04 ядро).
 
 ## 1. Суть проекта
 
@@ -29,7 +29,7 @@
 | Замеры (фаза 0) | `evals/` (probe, мини-агент, 24 задачи), `docs/evals/phase0.md` | 🟨 в работе: прогоны 1–2 (qwen3.8-27b), нужен набор v2 |
 | Протокол UI↔ядро | `packages/protocol` | ✅ P1-03: zod-схемы, JSON Schema, 26 контрактных тестов (ADR-0002) |
 | Модельный слой | `packages/model` | ✅ P1-02: Chat Completions, стрим, повторы, discovery, ремонт вызовов, профили (§15) |
-| Ядро `harnessd` | `packages/core` | 🟨 заглушка (`harnessHome`, проверка node:sqlite + FTS5) |
+| Ядро `harnessd` | `packages/core` | ✅ P1-04: SQLite-журнал, inbox, durable runner, recovery, одобрения; тест kill -9 (ADR-0003, §16). Сервер JSON-RPC — P1-06/07 |
 | Инструменты | `packages/tools` | 🟨 заглушка (`truncateHeadTail`) |
 | Песочница | `packages/sandbox` | ⬜ план |
 | Память и навыки | `packages/memory` | ⬜ план |
@@ -153,9 +153,19 @@ JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет) и�
 Типы Item: `userMessage`, `agentMessage`, `reasoning`, `toolCall` (каналы `content`/`metadata`, флаг `repaired`), `fileChange`, `approvalRequest`, `compaction`.
 Схемы — zod 4 (`packages/protocol/src`). JSON Schema: `packages/protocol/schema/protocol.schema.json`, тест следит за её актуальностью.
 
-## 9. Хранилище (план)
+## 9. Хранилище (реализовано, ADR-0003)
 
-`~/.harness/state.db`: `threads`, `events` (append-only, монотонный `seq`), `items`, `inbox`, `tool_calls`, `fts_messages` (FTS5), `memory_ledger`, `automations`.
+`~/.harness/state.db` (`$HARNESS_HOME`), node:sqlite, WAL, `synchronous=FULL`, версия схемы в `PRAGMA user_version`.
+
+| Таблица | Что хранит | Роль |
+|---|---|---|
+| `events` | durable-события, `(thread_id, seq)` | append-only журнал, источник replay |
+| `threads` | тред + `last_seq` | проекция |
+| `turns` | ход и статус `queued/running/completed/interrupted/failed` | проекция |
+| `inbox` | входящие промпты (`queue`/`steer`), `consumed_at` | durable inbox |
+| `items` | элементы хода + `step` (шаг модели) + `done` | проекция, из неё пересобирается промпт |
+
+План: `fts_messages` (FTS5, P3-01), `memory_ledger` (P3), `automations` (P6). Отдельной `tool_calls` нет: вызовы — элементы `toolCall` (D-023).
 
 ## 10. Безопасность
 
@@ -214,6 +224,11 @@ JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет) и�
 | D-020 | 2026-12-20 | Профили моделей пока в TS (`profiles.ts`, типизированы), а не YAML в `profiles/`, как в исследовании. Вынести в файлы, когда понадобятся пользовательские профили | принято |
 | D-021 | 2026-12-20 | Одобрения — один метод `approval/request` с `action.kind`, а не отдельный метод на каждый тип, как у Codex | принято (ADR-0002) |
 | D-022 | 2026-12-20 | JSON Schema протокола коммитится; тест падает, если она отстала от zod-схем | принято (ADR-0002) |
+| D-023 | 2026-12-20 | Вызовы инструментов хранятся в `items` (тип `toolCall`), отдельной таблицы `tool_calls` нет | принято (ADR-0003) |
+| D-024 | 2026-12-20 | `steer` при идущем ходе возвращает id этого хода и вливается на границе шага; непрочитанное после прерывания — в новый ход | принято (ADR-0003) |
+| D-025 | 2026-12-20 | После рестарта осиротевший ход → `failed`, сам не продолжается; вызовы `pending/running` → `failed` с пояснением, без повтора | принято (ADR-0003) |
+| D-026 | 2026-12-20 | На последнем шаге инструменты остаются в запросе с `toolChoice: none` (кэш префикса), а не убираются, как у OpenCode | принято (ADR-0003) |
+| D-027 | 2026-12-20 | `ToolHost` — интерфейс в core; `@harness/tools` реализует его без обратной зависимости | принято (ADR-0003) |
 
 Крупные решения дополнительно оформляются в `docs/adr/`.
 
@@ -226,6 +241,9 @@ JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет) и�
 | Монорепо `harness/` | репозиторий `local_harness` | только имя |
 | Лицензия не выбрана | репозиторий публичный | выбрана Apache-2.0 (D-008) |
 | Только macOS | проект для всех | платформенные интерфейсы (D-010, §14) |
+| Отдельная таблица `tool_calls` | вызовы в `items` | D-023 |
+| На последнем шаге инструменты убираются (OpenCode) | остаются с `toolChoice: none` | кэш префикса цел (D-026) |
+| Обрыв стрима продолжается синтетической инструкцией | пока ход `failed` | вернуться по данным evals |
 
 ## 15. Модельный слой (`@harness/model`)
 
@@ -256,7 +274,7 @@ flowchart LR
 |---|---|
 | Повторы | до 4, экспоненциальная задержка с jitter, только **до** начала ответа: сеть, таймаут, 408/429/5xx |
 | 4xx | без повтора, сообщение сервера передаётся как есть |
-| Обрыв стрима | `stream_interrupted`; продолжение синтетической инструкцией — задача runner (P1-04) |
+| Обрыв стрима | `stream_interrupted` → ход `failed`; продолжение синтетической инструкцией отложено (ADR-0003) |
 | Таймаут | 30 мин на запрос (долгий prefill на локальной модели) |
 | Токен | передаётся в конструктор; хранение (Keychain/env) — в core |
 
@@ -273,3 +291,46 @@ flowchart LR
 | `SecretStore` | Keychain | libsecret | Credential Manager |
 | `SpeechToText` | mlx-whisper | faster-whisper | faster-whisper |
 | `ModelBackend` | LM Studio | LM Studio / Ollama / llama.cpp | LM Studio / Ollama |
+
+## 16. Ядро (`@harness/core`)
+
+```mermaid
+flowchart TB
+  S[submit / turn/start] -->|enqueue: inbox + turns| DB[(state.db)]
+  S --> W[воркер треда<br/>один ход за раз]
+  W --> T[runTurn]
+  T --> C[consumeInbox → userMessage]
+  C --> H[buildMessages из items]
+  H --> M[ModelClient.stream]
+  M -->|дельты, эфемерно| UI[onDelta]
+  M -->|agentMessage, reasoning| DB
+  M --> Q{вызовы?}
+  Q -->|нет, inbox пуст| F[turn completed]
+  Q -->|текстом| R[ремонт / пинок]
+  Q -->|да| P[toolCall pending → running на диске]
+  P --> A{approval?}
+  A -->|accept| X[ToolHost.execute]
+  A -->|decline / cancel| D2[failed]
+  X --> DB
+  X --> C
+  DB -->|COMMIT → subscribe| UI2[thread/event]
+```
+
+| Модуль | Назначение |
+|---|---|
+| `store/store.ts` | `SessionStore`: треды, inbox, ходы, элементы, журнал, `eventsAfter`, `recover()` |
+| `store/migrations.ts` | схема v1, миграции по `user_version`, отказ открывать базу новее кода |
+| `runner.ts` | `Runner`: планировщик по тредам, шаги, ремонт, лимит шагов, прерывание, steer, одобрения |
+| `history.ts` | `buildMessages`: items → `ChatMessage[]`; шаг = assistant{toolCalls} + tool; резюме компакции |
+| `tool-host.ts` | контракт инструментов: `schemas`, `approval`, `execute`; каналы `content`/`metadata`/`fileChanges` |
+| `ids.ts` | сортируемые по времени id (`thr_`, `turn_`, `itm_`, `apr_`) |
+
+| Политика | Значение |
+|---|---|
+| Лимит шагов | 25 по умолчанию; на последнем `toolChoice: none` + «подведи итог» |
+| Ремонт | вызов текстом → выполняется с `repaired: true`; «похоже, но не разобрать» → до 2 пинков `REPAIR_NUDGE` (не пишутся в журнал) |
+| Результат инструмента | обрезка голова + хвост до `outputLimit` (4000 символов) |
+| Прерывание | `AbortSignal` в модель и инструмент; зависший инструмент не держит ход (`raceAbort`) |
+| Параллельность | треды независимы, внутри треда ходы строго по очереди |
+
+Тесты: 33 (журнал, inbox, steer, recovery, сборка истории, ремонт, лимит, прерывания, одобрения) + `kill -9` настоящего процесса. Мутационная проверка: без записи `running` до выполнения падают 2 теста. Живой прогон на `qwen3.8-27b`: `read_file` → верный ответ за 4,8 с.
