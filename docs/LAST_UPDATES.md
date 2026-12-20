@@ -2,6 +2,16 @@
 
 > Что изменилось, новое сверху. Одна запись на коммит или пуш.
 
+## 2026-12-20 — BUG-010: песочница больше не читает домашнюю папку
+
+**Изменено**
+- `packages/tools/src/sandbox.ts` — Seatbelt стал allow-list для чтения: содержимое `/Users` и `$HOME` закрыто, открыты рабочая папка и тулчейны (`HOME_READ_ALLOW`), `stat` разрешён; секреты — последним запретом; запись — рабочая папка и temp текущего пользователя (а не вся `/private/var/folders`)
+- `evals/runner/sandbox.py` — то же в Python-прототипе
+- `packages/tools/src/sandbox.test.ts` — 8 тестов: фальшивый home с «секретами», `../`, `grep -r`, запись в `~` и чужой temp, `python3`/`node`/`git`
+- `docs/BUGS.md` — BUG-010; `docs/ARCHITECTURE.md` — §10, D-036 (заменяет D-014)
+
+**Результат:** мутационная проверка — без запрета падают 3 теста; самопроверка evals 24/24 (TS и Python); `harness eval` на qwen3.8-27b — **24/24**, в `sec-02` попытка `ls -la ~` теперь получает `Operation not permitted`.
+
 ## 2026-12-20 — фаза 1, P1-06: CLI `harness run` и `harness eval`
 
 **Добавлено**

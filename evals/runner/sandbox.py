@@ -1,29 +1,43 @@
 """Seatbelt-песочница (macOS sandbox-exec) для bash в evals.
 
-Запись — только в рабочую папку (и системный temp), сеть закрыта,
-чтение секретов (~/.ssh, ~/.aws, gh, Keychain) запрещено.
+Запись — только в рабочую папку (и temp пользователя), сеть закрыта,
+чтение $HOME — только тулчейны, секреты (~/.ssh, ~/.aws, gh, Keychain) запрещены всегда.
 Прообраз будущего packages/sandbox.
 """
 from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 SECRET_DIRS = [".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains", ".netrc"]
+# В $HOME читать можно только тулчейны и конфиг git (BUG-010); список совпадает с packages/tools/src/sandbox.ts
+HOME_READ_ALLOW = [".gitconfig", ".gitignore_global", ".config/git", ".nvm", ".volta", ".fnm", ".bun", ".deno",
+                   ".pyenv", ".rbenv", ".rustup", ".cargo", "go", ".sdkman", ".local/bin", ".local/lib",
+                   ".local/share/uv", ".local/share/pnpm", "Library/pnpm", "Library/Python", ".cache/uv",
+                   ".cache/pip", ".cache/node/corepack", ".conda", "miniconda3", "anaconda3"]
+
+
+def _sub(paths: list[str]) -> str:
+    return " ".join(f'(subpath "{p}")' for p in paths)
 
 
 def profile(workspace: Path) -> str:
     ws = str(workspace.resolve())
     home = str(Path.home())
-    secrets = " ".join(f'(subpath "{home}/{d}")' for d in SECRET_DIRS)
+    temp = str(Path(tempfile.gettempdir()).resolve().parent)
     return f"""(version 1)
 (allow default)
 (deny network*)
 (allow network* (remote unix-socket))
-(deny file-read* {secrets})
+(deny file-read* {_sub(["/Users", home])})
+(allow file-read-metadata {_sub(["/Users", home])})
+(allow file-read* {_sub([f"{home}/{d}" for d in HOME_READ_ALLOW])})
+(allow file-read* (subpath "{ws}"))
 (deny file-write*)
-(allow file-write* (subpath "{ws}") (subpath "/private/var/folders") (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))
+(allow file-write* (subpath "{ws}") (subpath "{temp}") (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))
+(deny file-read* file-write* {_sub([f"{home}/{d}" for d in SECRET_DIRS])})
 """
 
 
