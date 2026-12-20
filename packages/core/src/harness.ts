@@ -17,7 +17,7 @@ import { SessionStore } from "./store/store.js";
 import type { ApprovalHandler, ToolHost, ToolInvocation } from "./tool-host.js";
 
 /**
- * Простая политика одобрений до правил allow/ask/deny (P2-01):
+ * Простая политика одобрений до правил allow/ask/deny (P2-04):
  * auto — ничего не спрашивать (песочница всё равно держит запись и сеть);
  * ask-bash — спрашивать перед каждой командой bash; «всегда в сессии» — по первому слову команды.
  */

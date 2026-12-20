@@ -46,7 +46,7 @@ export interface ToolHostOptions {
   /** Подмножество инструментов (порядок всё равно фиксированный). */
   enabled?: string[];
   bashTimeoutMs?: number;
-  /** Хук одобрений; правила allow/ask/deny — P2-01. */
+  /** Хук одобрений; правила allow/ask/deny — P2-04. */
   approval?: (call: ToolInvocation, ctx: Omit<ToolContext, "onOutput">) => ApprovalAction | null;
 }
 

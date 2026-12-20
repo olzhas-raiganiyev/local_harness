@@ -40,7 +40,7 @@ export interface ToolOutcome {
  */
 export interface ToolHost {
   schemas(): ToolSchema[];
-  /** Нужна ли этому вызову карточка одобрения. null — выполнять сразу. Правила allow/ask/deny — P2-01. */
+  /** Нужна ли этому вызову карточка одобрения. null — выполнять сразу. Правила allow/ask/deny — P2-04. */
   approval?(call: ToolInvocation, ctx: Omit<ToolContext, "onOutput">): ApprovalAction | null;
   execute(call: ToolInvocation, ctx: ToolContext): Promise<ToolOutcome>;
 }

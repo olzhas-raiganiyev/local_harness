@@ -76,19 +76,61 @@
     {
       "id": "P2-01",
       "phase": 2,
-      "name": "Seatbelt для bash, правила allow/ask/deny",
+      "name": "AGENTS.md/CLAUDE.md и замороженный префикс с дельтами",
       "passes": false
     },
     {
       "id": "P2-02",
       "phase": 2,
-      "name": "Review-панель, теневые снимки, Rewind/fork, worktrees",
+      "name": "Evals v3: задачи на 30+ шагов, harness eval --context",
       "passes": false
     },
     {
       "id": "P2-03",
       "phase": 2,
-      "name": "Двухфазная компакция, режимы build/plan, субагент explore",
+      "name": "Двухфазная компакция контекста",
+      "passes": false
+    },
+    {
+      "id": "P2-04",
+      "phase": 2,
+      "name": "Правила allow/ask/deny, файловые инструменты в воркере под Seatbelt",
+      "passes": false
+    },
+    {
+      "id": "P2-05",
+      "phase": 2,
+      "name": "Теневые снимки, Rewind и fork",
+      "passes": false
+    },
+    {
+      "id": "P2-06",
+      "phase": 2,
+      "name": "Review-панель diff в Electron",
+      "passes": false
+    },
+    {
+      "id": "P2-07",
+      "phase": 2,
+      "name": "Режимы build/plan и ask_user",
+      "passes": false
+    },
+    {
+      "id": "P2-08",
+      "phase": 2,
+      "name": "Инструмент task и субагент explore",
+      "passes": false
+    },
+    {
+      "id": "P2-09",
+      "phase": 2,
+      "name": "git worktree на тред",
+      "passes": false
+    },
+    {
+      "id": "P2-10",
+      "phase": 2,
+      "name": "Терминал: xterm.js + node-pty",
       "passes": false
     },
     {

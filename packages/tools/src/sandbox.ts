@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 
 /**
  * Платформенный интерфейс песочницы (ARCHITECTURE §14). macOS — Seatbelt.
- * Правила allow/ask/deny и пакет `packages/sandbox` — P2-01; профиль тот же, что проверен в evals (D-014).
+ * Правила allow/ask/deny и воркер под Seatbelt — P2-04; профиль тот же, что проверен в evals (D-014).
  */
 export interface Sandbox {
   readonly kind: "seatbelt" | "none";

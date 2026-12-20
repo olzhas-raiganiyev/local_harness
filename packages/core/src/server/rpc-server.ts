@@ -229,7 +229,7 @@ export class RpcServer {
         return { thread, lastSeq };
       }
       case "thread/fork":
-        throw new RpcError(ErrorCode.MethodNotFound, "thread/fork появится в P2-02 (Rewind/fork)");
+        throw new RpcError(ErrorCode.MethodNotFound, "thread/fork появится в P2-05 (Rewind/fork)");
       case "thread/archive": {
         const p = this.params(method, raw);
         this.thread(p.threadId);

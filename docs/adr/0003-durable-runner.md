@@ -42,9 +42,9 @@ stateDiagram-v2
 | Последний шаг | инструменты **остаются** в запросе, `toolChoice: none` + просьба подвести итог | у OpenCode инструменты убираются, но это ломает кэш префикса |
 | Статус `running` | тихое обновление проекции, без события | в протоколе только `item/started/completed`; UI видит вывод через дельты |
 | Обрыв стрима | ход `failed` | продолжение синтетической инструкцией — позже, по данным evals |
-| Одобрения | `ToolHost.approval()` → элемент `approvalRequest` → `ApprovalHandler`; `acceptForSession` — в памяти до рестарта | правила allow/ask/deny — P2-01 |
+| Одобрения | `ToolHost.approval()` → элемент `approvalRequest` → `ApprovalHandler`; `acceptForSession` — в памяти до рестарта | правила allow/ask/deny — P2-04 |
 
 ## Последствия
 - `ToolHost` — интерфейс в core; `@harness/tools` (P1-05) реализует его структурно, без обратной зависимости.
 - Тест `kill -9` запускает настоящий дочерний процесс прямо из `.ts` (удаление типов в Node + загрузчик `.js → .ts`), без сборки.
-- Форк треда и Rewind — P2-02.
+- Форк треда и Rewind — P2-05.
