@@ -211,6 +211,14 @@ describe("уведомления и approvals", () => {
   });
 });
 
+describe("решение «всегда» (P2-04, 0.4.0)", () => {
+  it("acceptAlways — допустимый ответ на approval/request", () => {
+    expect(ServerRequests["approval/request"].result.safeParse({ decision: "acceptAlways" }).success).toBe(
+      true,
+    );
+  });
+});
+
 describe("JSON-RPC конверт", () => {
   it("запрос, уведомление, ответ, ошибка", () => {
     expect(RpcMessage.safeParse({ jsonrpc: "2.0", id: 1, method: "thread/list", params: {} }).success).toBe(

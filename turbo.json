@@ -12,7 +12,7 @@
       "outputs": []
     },
     "test": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "build"],
       "inputs": ["src/**", "schema/**", "vitest.config.*"],
       "outputs": []
     },

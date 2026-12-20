@@ -101,6 +101,8 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     systemPrompt: (t) => EVAL_SYSTEM_PROMPT(t.cwd),
     // проектные AGENTS.md задачи читаются, глобальный файл пользователя — нет (воспроизводимость)
     instructions: { global: null },
+    // и личные правила allow/ask/deny тоже: только встроенная защита .git/.harness
+    permissionHome: null,
     ...(values.model ? { model: values.model } : {}),
     ...(effort ? { reasoningEffort: effort } : {}),
     ...(contextWindow ? { contextWindow } : {}),

@@ -40,10 +40,17 @@ export interface ToolOutcome {
  */
 export interface ToolHost {
   schemas(): ToolSchema[];
-  /** Нужна ли этому вызову карточка одобрения. null — выполнять сразу. Правила allow/ask/deny — P2-04. */
+  /** Старый хук: нужна ли карточка одобрения (null — выполнять). Если есть `permission` — не используется. */
   approval?(call: ToolInvocation, ctx: Omit<ToolContext, "onOutput">): ApprovalAction | null;
+  /** Правила allow/ask/deny (P2-04): выполнить, отказать с причиной или спросить. */
+  permission?(call: ToolInvocation, ctx: Omit<ToolContext, "onOutput">): PermissionCheck;
+  /** Сохранить «всегда» (`<разрешение>:<шаблон>` из `ApprovalAction.rule`) для папки треда. */
+  remember?(rule: string, ctx: Omit<ToolContext, "onOutput">): void;
   execute(call: ToolInvocation, ctx: ToolContext): Promise<ToolOutcome>;
 }
+
+export type PermissionCheck =
+  { action: "allow" } | { action: "deny"; reason: string } | { action: "ask"; request: ApprovalAction };
 
 export interface ApprovalRequest {
   threadId: string;

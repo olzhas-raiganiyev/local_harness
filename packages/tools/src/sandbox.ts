@@ -4,7 +4,8 @@ import { dirname } from "node:path";
 
 /**
  * Платформенный интерфейс песочницы (ARCHITECTURE §14). macOS — Seatbelt.
- * Правила allow/ask/deny и воркер под Seatbelt — P2-04; профиль тот же, что проверен в evals (D-014).
+ * bash — профиль на каждый вызов; файловые инструменты — долгоживущий воркер с профилем папки
+ * (`seatbeltWorkerProfile`, D-043). Правила allow/ask/deny — `permissions.ts` (P2-04).
  */
 export interface Sandbox {
   readonly kind: "seatbelt" | "none";
@@ -67,6 +68,22 @@ export interface SeatbeltOptions {
   readAllow?: string[];
 }
 
+/**
+ * Служебные папки внутри рабочей: только чтение для любого процесса агента (P2-04).
+ * `.harness` — всегда; `.git` — если он уже есть на момент вызова: история и хуки репозитория
+ * пользователя защищены, а новый `git init` в пустой папке работает (его репозиторий — агента).
+ */
+export function protectedWritePaths(workspace: string): string[] {
+  const root = workspace.replace(/\/+$/, "");
+  const out = [`${root}/.harness`];
+  if (existsSync(`${root}/.git`)) out.push(`${root}/.git`);
+  return out;
+}
+
+function protectedWrites(workspace: string): string {
+  return `(deny file-write* ${subpaths(protectedWritePaths(workspace))})`;
+}
+
 function sbString(s: string): string {
   return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
@@ -78,7 +95,7 @@ const subpaths = (paths: string[]) => paths.map((p) => `(subpath ${sbString(p)})
  * 1. сеть закрыта (кроме unix-сокетов);
  * 2. чтение содержимого в /Users и $HOME запрещено, метаданные (stat) — можно: иначе ломается разбор путей;
  * 3. чтение тулчейнов и рабочей папки разрешено;
- * 4. запись — только рабочая папка и временные папки пользователя;
+ * 4. запись — только рабочая папка и временные папки пользователя; `.git` и `.harness` в ней — нет;
  * 5. секреты запрещены последними — их не откроет ни одно разрешение выше.
  */
 export function seatbeltProfile(workspace: string, opts: SeatbeltOptions | string = {}): string {
@@ -98,6 +115,42 @@ export function seatbeltProfile(workspace: string, opts: SeatbeltOptions | strin
     `(allow file-read* (subpath ${sbString(workspace)}))`,
     "(deny file-write*)",
     `(allow file-write* (subpath ${sbString(workspace)}) (subpath ${sbString(o.tempRoot ?? userTempRoot())}) (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))`,
+    protectedWrites(workspace),
+    `(deny file-read* file-write* ${secrets})`,
+    "",
+  ].join("\n");
+}
+
+export interface WorkerProfileOptions extends SeatbeltOptions {
+  /** Откуда воркер читает свой код: node, пакеты харнесса (абсолютные пути). */
+  runtimeRead: string[];
+}
+
+/**
+ * Профиль воркера файловых инструментов (D-043): как у bash, но без сети вовсе и без записи
+ * во временные папки — только рабочая папка (кроме `.git`/`.harness`). Запись наружу отклоняет ОС,
+ * даже если проверка путей в `Workspace.resolve` пропустит ошибку.
+ */
+export function seatbeltWorkerProfile(workspace: string, opts: WorkerProfileOptions): string {
+  const home = opts.home ?? homedir();
+  const private_ = subpaths(["/Users", home]);
+  const allowRead = subpaths([
+    ...HOME_READ_ALLOW.map((d) => `${home}/${d}`),
+    ...(opts.readAllow ?? []),
+    ...opts.runtimeRead,
+  ]);
+  const secrets = subpaths(SECRET_DIRS.map((d) => `${home}/${d}`));
+  return [
+    "(version 1)",
+    "(allow default)",
+    "(deny network*)",
+    `(deny file-read* ${private_})`,
+    `(allow file-read-metadata ${private_})`,
+    `(allow file-read* ${allowRead})`,
+    `(allow file-read* (subpath ${sbString(workspace)}))`,
+    "(deny file-write*)",
+    `(allow file-write* (subpath ${sbString(workspace)}) (literal "/dev/null"))`,
+    protectedWrites(workspace),
     `(deny file-read* file-write* ${secrets})`,
     "",
   ].join("\n");

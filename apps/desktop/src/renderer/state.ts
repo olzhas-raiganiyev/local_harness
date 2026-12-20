@@ -128,6 +128,7 @@ export function itemText(iv: ItemView): string {
 export const DECISION_LABEL: Record<ApprovalDecision, string> = {
   accept: "Разрешено один раз",
   acceptForSession: "Разрешено до конца сессии",
+  acceptAlways: "Разрешено всегда для этой папки (сохранено)",
   decline: "Отказано",
   cancel: "Ход отменён",
 };

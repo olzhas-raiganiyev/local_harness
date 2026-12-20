@@ -1,8 +1,16 @@
 import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ApprovalAction } from "@harness/protocol";
 import { describeIssues, type ToolDef, toolSchema } from "./define.js";
+import {
+  checkPermission,
+  type PermissionCheck,
+  type PermissionRule,
+  parseRuleKey,
+  saveAlways,
+} from "./permissions.js";
 import { defaultSandbox, type Sandbox } from "./sandbox.js";
 import { bash } from "./tools/bash.js";
 import { editFile } from "./tools/edit-file.js";
@@ -20,6 +28,8 @@ import {
   type ToolInvocation,
   type ToolOutcome,
 } from "./types.js";
+import { FILE_TOOL_NAMES } from "./worker/file-tools.js";
+import { FileWorkerPool } from "./worker/pool.js";
 import { Workspace } from "./workspace.js";
 
 /** Фиксированный порядок: меняется порядок — ломается кэш префикса (ARCHITECTURE §6). */
@@ -46,12 +56,30 @@ export interface ToolHostOptions {
   /** Подмножество инструментов (порядок всё равно фиксированный). */
   enabled?: string[];
   bashTimeoutMs?: number;
-  /** Хук одобрений; правила allow/ask/deny — P2-04. */
+  /** Старый хук одобрений (без правил); при `permissions` не используется. */
   approval?: (call: ToolInvocation, ctx: Omit<ToolContext, "onOutput">) => ApprovalAction | null;
+  /** Правила allow/ask/deny для папки треда (P2-04); читаются на каждый вызов. */
+  permissions?: (cwd: string) => PermissionRule[];
+  /** Куда сохранять «всегда» (`config.json` в этой папке); null — только на сессию. */
+  permissionHome?: string | null;
+  /**
+   * Файловые инструменты в воркере под Seatbelt (D-043). По умолчанию — да, если песочница bash —
+   * Seatbelt; иначе в процессе хоста.
+   */
+  fileWorker?: boolean;
+}
+
+export interface ToolHostHandle extends ToolHostLike {
+  permission?(call: ToolInvocation, ctx: Omit<ToolContext, "onOutput">): PermissionCheck;
+  remember?(rule: string, ctx: Omit<ToolContext, "onOutput">): void;
+  /** Закрыть воркеры. */
+  dispose(): void;
+  /** Где выполняются файловые инструменты (для карточки и диагностики). */
+  readonly fileSandbox: "seatbelt-worker" | "in-process";
 }
 
 /** Набор ядровых инструментов в форме `ToolHost` для `@harness/core`. */
-export function createToolHost(opts: ToolHostOptions = {}): ToolHostLike {
+export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
   const enabled = opts.enabled ? new Set(opts.enabled) : null;
   const defs = CORE_TOOLS.filter((d) => !enabled || enabled.has(d.name));
   const byName = new Map(defs.map((d) => [d.name, d]));
@@ -59,8 +87,17 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostLike {
   const sandbox = opts.sandbox ?? defaultSandbox();
   const limit = opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT;
   const bashTimeoutMs = opts.bashTimeoutMs ?? 120_000;
+  const useWorker = opts.fileWorker ?? sandbox.kind === "seatbelt";
+  let pool: FileWorkerPool | null = null;
+  const workers = () =>
+    (pool ??= new FileWorkerPool({
+      seatbelt: sandbox.kind === "seatbelt",
+      ...(opts.spillDir ? { readAllow: [opts.spillDir] } : {}),
+    }));
 
-  const host: ToolHostLike = {
+  const host: ToolHostHandle = {
+    fileSandbox: useWorker ? "seatbelt-worker" : "in-process",
+    dispose: () => pool?.dispose(),
     schemas: () => schemas,
     async execute(call, ctx) {
       const def = byName.get(call.name);
@@ -77,8 +114,21 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostLike {
       }
       let outcome: ToolOutcome;
       try {
-        const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
-        outcome = await def.run(parsed.data, { ...ctx, ws, sandbox, bashTimeoutMs });
+        if (useWorker && FILE_TOOL_NAMES.has(def.name)) {
+          outcome = await workers().run(
+            rootOf(ctx.cwd),
+            {
+              name: def.name,
+              args: parsed.data,
+              cwd: ctx.cwd,
+              readRoots: opts.spillDir ? [opts.spillDir] : [],
+            },
+            ctx.signal,
+          );
+        } else {
+          const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
+          outcome = await def.run(parsed.data, { ...ctx, ws, sandbox, bashTimeoutMs });
+        }
       } catch (e) {
         if (ctx.signal.aborted) throw e;
         if (e instanceof ToolError) return { content: e.message, isError: true };
@@ -89,8 +139,25 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostLike {
       return { ...outcome, content: await fit(outcome.content, call, limit, opts.spillDir) };
     },
   };
-  if (opts.approval) host.approval = opts.approval;
+  if (opts.permissions) {
+    const rules = opts.permissions;
+    host.permission = (call, ctx) => checkPermission(call, ctx.cwd, rules(ctx.cwd));
+    host.remember = (rule, ctx) => {
+      const parsed = parseRuleKey(rule);
+      if (parsed && opts.permissionHome)
+        saveAlways(opts.permissionHome, ctx.cwd, parsed.permission, parsed.pattern);
+    };
+  } else if (opts.approval) host.approval = opts.approval;
   return host;
+}
+
+/** Ключ пула — realpath папки: /var и /private/var — один воркер. */
+function rootOf(cwd: string): string {
+  try {
+    return realpathSync(cwd);
+  } catch {
+    return cwd;
+  }
 }
 
 /** Обрезка голова + хвост; полный текст — в файл, путь — модели (OpenCode tools.md). */

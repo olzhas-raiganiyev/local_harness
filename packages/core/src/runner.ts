@@ -590,9 +590,25 @@ export class Runner {
     const call: ToolInvocation = { callId: item.callId, name: item.tool, args: check.args };
     const base = { threadId: thread.id, turnId, cwd: thread.cwd, signal: ac.signal };
 
-    const action = this.tools.approval?.(call, base) ?? null;
-    if (action) {
+    const verdict = this.tools.permission
+      ? this.tools.permission(call, base)
+      : ((a) => (a ? { action: "ask" as const, request: a } : { action: "allow" as const }))(
+          this.tools.approval?.(call, base) ?? null,
+        );
+    if (verdict.action === "deny") {
+      fail(verdict.reason);
+      return;
+    }
+    if (verdict.action === "ask") {
+      const action = verdict.request;
       const decision = await this.askApproval(run, step, action);
+      if (decision === "acceptAlways" && action.rule) {
+        try {
+          this.tools.remember?.(action.rule, base);
+        } catch (e) {
+          this.opts.onError?.(e); // не сохранилось — вызов всё равно выполняется (одобрен)
+        }
+      }
       if (decision === "decline") {
         fail(MSG_DECLINED);
         return;
@@ -675,7 +691,7 @@ export class Runner {
       }
     }
     this.store.resolveApproval(item, decision);
-    if (decision === "acceptForSession") {
+    if (decision === "acceptForSession" || decision === "acceptAlways") {
       if (!allowed) {
         allowed = new Set();
         this.sessionAllowed.set(thread.id, allowed);

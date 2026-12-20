@@ -40,7 +40,8 @@ export const Turn = z.object({
 });
 export type Turn = z.infer<typeof Turn>;
 
-export const ApprovalDecision = z.enum(["accept", "acceptForSession", "decline", "cancel"]);
+/** acceptAlways — разрешить и сохранить правило для этой папки на диск (P2-04). */
+export const ApprovalDecision = z.enum(["accept", "acceptForSession", "acceptAlways", "decline", "cancel"]);
 export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
 
 export const ApprovalAction = z.object({

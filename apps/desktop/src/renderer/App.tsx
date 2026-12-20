@@ -303,6 +303,15 @@ function ApprovalCard({
           <button type="button" onClick={() => answer("acceptForSession")}>
             Всегда в этой сессии
           </button>
+          {item.action.rule ? (
+            <button
+              type="button"
+              title={`Сохранить правило «${item.action.rule}» для этой папки в ~/.harness/config.json`}
+              onClick={() => answer("acceptAlways")}
+            >
+              Всегда для папки
+            </button>
+          ) : null}
           <button type="button" onClick={() => answer("decline")}>
             Отказать
           </button>

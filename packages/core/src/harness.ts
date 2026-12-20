@@ -11,7 +11,13 @@ import {
   type ReasoningEffort,
 } from "@harness/model";
 import type { ApprovalAction, Thread } from "@harness/protocol";
-import { createToolHost, type Sandbox } from "@harness/tools";
+import {
+  createToolHost,
+  defaultHarnessHome,
+  loadRules,
+  type PermissionRule,
+  type Sandbox,
+} from "@harness/tools";
 import type { CompactionPolicy } from "./compaction.js";
 import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
 import { Runner, type StepInfo } from "./runner.js";
@@ -36,6 +42,7 @@ export function bashRule(command: string): string {
   return `bash:${c.split(/\s+/)[0] ?? ""}`;
 }
 
+/** Старый хук одобрений без правил (до P2-04); `openHarness` теперь строит правила через `loadRules`. */
 export function approvalPolicy(mode: ApprovalMode): (call: ToolInvocation) => ApprovalAction | null {
   return (call) => {
     if (mode !== "ask-bash" || call.name !== "bash") return null;
@@ -88,8 +95,15 @@ export interface HarnessOptions {
   spillDir?: string;
   sandbox?: Sandbox;
   requestApproval?: ApprovalHandler;
-  /** Какие вызовы требуют одобрения (по умолчанию — никакие; см. approvalPolicy). */
+  /** Режим одобрений (база правил): auto — без вопросов, ask-bash — спрашивать перед bash. */
   approval?: ApprovalMode;
+  /**
+   * Папка конфигурации (`config.json`: глобальные правила и «всегда» по проектам, P2-04).
+   * По умолчанию `$HARNESS_HOME` или `~/.harness`; null — не читать и не сохранять (evals).
+   */
+  permissionHome?: string | null;
+  /** Дополнительные правила поверх всех (режим треда, P2-07). */
+  permissionRules?: PermissionRule[];
   onStep?: (info: StepInfo) => void;
   /**
    * Инструкции проекта (AGENTS.md → CLAUDE.md) и окружение в префиксе (D-044).
@@ -135,13 +149,20 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     new ChatCompletionsClient({ baseUrl: opts.baseUrl, ...(opts.apiKey ? { apiKey: opts.apiKey } : {}) });
   const spillDir =
     opts.spillDir ?? (opts.dbPath === ":memory:" ? undefined : join(opts.dbPath, "..", "tool-output"));
+  const permissionHome = opts.permissionHome === undefined ? defaultHarnessHome() : opts.permissionHome;
   const tools =
     opts.toolHost ??
     createToolHost({
       ...(opts.tools ? { enabled: opts.tools } : {}),
       ...(spillDir ? { spillDir } : {}),
       ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
-      ...(opts.approval && opts.approval !== "auto" ? { approval: approvalPolicy(opts.approval) } : {}),
+      permissions: (cwd: string) =>
+        loadRules(cwd, {
+          home: permissionHome,
+          mode: opts.approval ?? "auto",
+          ...(opts.permissionRules ? { extra: opts.permissionRules } : {}),
+        }),
+      permissionHome,
     });
   const store = new SessionStore({ path: opts.dbPath });
   const runner = new Runner({
@@ -170,6 +191,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     async close() {
       await runner.stop();
       store.close();
+      (tools as { dispose?: () => void }).dispose?.();
     },
   };
 }
