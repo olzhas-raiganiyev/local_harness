@@ -77,7 +77,7 @@
       "id": "P2-01",
       "phase": 2,
       "name": "AGENTS.md/CLAUDE.md и замороженный префикс с дельтами",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-02",

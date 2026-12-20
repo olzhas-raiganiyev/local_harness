@@ -24,6 +24,7 @@ import type {
 import { DEFAULT_OUTPUT_LIMIT, truncateToFit } from "@harness/tools";
 import { buildMessages } from "./history.js";
 import { newId } from "./ids.js";
+import { fileRefs, type InstructionSource, renderSnapshot, renderUpdate } from "./instructions.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
 import type { ApprovalHandler, ToolContext, ToolHost, ToolInvocation } from "./tool-host.js";
 
@@ -60,6 +61,11 @@ export interface RunnerOptions {
   onError?: (error: unknown) => void;
   /** Итог каждого шага модели: токены, время, число вызовов (метрики evals и UI). */
   onStep?: (info: StepInfo) => void;
+  /**
+   * Источник инструкций проекта и окружения (D-044). Читается в начале каждого хода:
+   * первый раз — снимок в префикс, дальше — только изменения отдельным сообщением.
+   */
+  instructions?: (thread: Thread) => InstructionSource | Promise<InstructionSource>;
 }
 
 export interface StepInfo {
@@ -209,6 +215,7 @@ export class Runner {
     };
     this.active.set(thread.id, run);
     try {
+      await this.syncInstructions(thread, turn.id);
       for (let step = 1; ; step++) {
         this.store.consumeInbox(turn.id, step);
         const outcome = await this.modelStep(run, step);
@@ -225,6 +232,40 @@ export class Runner {
       else this.store.finishTurn(turn.id, "failed", describeError(e));
     } finally {
       this.active.delete(thread.id);
+    }
+  }
+
+  /**
+   * Снимок инструкций — один раз на тред; потом сравнение по SHA-256 с последним записанным
+   * состоянием. Ошибка чтения не валит ход: агент работает с тем, что уже в истории.
+   */
+  private async syncInstructions(thread: Thread, turnId: string): Promise<void> {
+    const source = this.opts.instructions;
+    if (!source) return;
+    let src: InstructionSource;
+    try {
+      src = await source(thread);
+    } catch (e) {
+      this.opts.onError?.(e);
+      return;
+    }
+    let last: Extract<Item, { type: "instructions" }> | undefined;
+    for (const { item } of this.store.history(thread.id)) if (item.type === "instructions") last = item;
+    const base = { id: newId("itm"), threadId: thread.id, turnId, createdAt: new Date().toISOString() };
+    if (!last) {
+      const files = fileRefs(src.files);
+      this.store.recordItem(
+        { ...base, type: "instructions", kind: "snapshot", files, text: renderSnapshot(src) },
+        0,
+      );
+      return;
+    }
+    const text = renderUpdate(last.files, src.files);
+    if (text) {
+      this.store.recordItem(
+        { ...base, type: "instructions", kind: "update", files: fileRefs(src.files), text },
+        0,
+      );
     }
   }
 

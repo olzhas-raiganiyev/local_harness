@@ -57,11 +57,31 @@ describe("Item: все типы проходят roundtrip", () => {
       decision: "acceptForSession",
     },
     { ...base, id: "i7", type: "compaction", summary: "Цель: …", tokensBefore: 40000, tokensAfter: 9000 },
+    {
+      ...base,
+      id: "i8",
+      type: "instructions",
+      kind: "snapshot",
+      files: [{ path: "/Users/demo/AGENTS.md", sha256: "a".repeat(64) }],
+      text: "# Инструкции проекта",
+    },
   ];
   for (const item of items) it(item.type, () => roundtrip(Item, item));
 });
 
 describe("Item: невалидное отклоняется", () => {
+  it("instructions с неверным SHA-256", () => {
+    expect(
+      Item.safeParse({
+        ...base,
+        id: "x",
+        type: "instructions",
+        kind: "update",
+        files: [{ path: "/a", sha256: "xyz" }],
+        text: "",
+      }).success,
+    ).toBe(false);
+  });
   it("неизвестный тип", () => {
     expect(Item.safeParse({ ...base, id: "x", type: "videoCall" }).success).toBe(false);
   });

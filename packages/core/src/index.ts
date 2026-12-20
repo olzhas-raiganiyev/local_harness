@@ -14,6 +14,7 @@ export { CORE_TOOL_NAMES, defaultSandbox, noSandbox, runCommand, type Sandbox } 
 export * from "./harness.js";
 export * from "./history.js";
 export * from "./ids.js";
+export * from "./instructions.js";
 export * from "./runner.js";
 export * from "./server/daemon.js";
 export * from "./server/rpc-server.js";

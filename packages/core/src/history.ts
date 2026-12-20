@@ -9,9 +9,20 @@ const NO_RESULT = "(нет результата)";
  * Пересборка промпта из сохранённой истории перед каждым шагом (durable runner).
  * Шаг модели = ответ ассистента + его вызовы инструментов → assistant{toolCalls} + tool-сообщения.
  * Рассуждения назад не отправляются. Всё до последней компакции заменяется её резюме.
+ *
+ * Порядок префикса (D-044): системный промпт (шаблон Qwen дописывает в него инструменты) →
+ * снимок инструкций и окружения отдельным user-сообщением (первый `instructions`/snapshot,
+ * не меняется всю сессию) → история. Системное сообщение остаётся неизменным и единственным:
+ * шаблоны Qwen не принимают system не на первом месте.
+ * Изменения инструкций (`instructions`/update) — user-сообщения на своём месте в истории;
+ * те, что оказались до компакции, идут сразу после её резюме.
  */
 export function buildMessages(system: string, entries: HistoryEntry[]): ChatMessage[] {
+  const snapshot = entries.find((e) => e.item.type === "instructions" && e.item.kind === "snapshot")?.item as
+    | Extract<Item, { type: "instructions" }>
+    | undefined;
   const messages: ChatMessage[] = [{ role: "system", content: system }];
+  if (snapshot) messages.push({ role: "user", content: snapshot.text });
 
   let start = 0;
   for (let i = entries.length - 1; i >= 0; i--) {
@@ -20,6 +31,11 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
       messages.push({ role: "user", content: `${COMPACTION_PREFIX}\n${e.item.summary}` });
       start = i + 1;
       break;
+    }
+  }
+  for (const { item } of entries.slice(0, start)) {
+    if (item.type === "instructions" && item.kind === "update") {
+      messages.push({ role: "user", content: item.text });
     }
   }
 
@@ -48,6 +64,13 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
         flush();
         const files = item.attachments?.length ? `\n\nВложения:\n${item.attachments.join("\n")}` : "";
         messages.push({ role: "user", content: item.text + files });
+        break;
+      }
+      case "instructions": {
+        if (item.kind === "update") {
+          flush();
+          messages.push({ role: "user", content: item.text });
+        }
         break;
       }
       case "agentMessage":

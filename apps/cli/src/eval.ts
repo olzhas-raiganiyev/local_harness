@@ -92,6 +92,8 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     // как в фазе 0: 7 инструментов без todo, чтобы результаты были сравнимы
     tools: ["read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "bash"],
     systemPrompt: (t) => EVAL_SYSTEM_PROMPT(t.cwd),
+    // проектные AGENTS.md задачи читаются, глобальный файл пользователя — нет (воспроизводимость)
+    instructions: { global: null },
     ...(values.model ? { model: values.model } : {}),
     ...(effort ? { reasoningEffort: effort } : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),

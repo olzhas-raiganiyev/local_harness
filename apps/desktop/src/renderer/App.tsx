@@ -183,6 +183,19 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
           история сжата: {i.tokensBefore} → {i.tokensAfter} токенов
         </div>
       );
+    case "instructions": {
+      // снимок без файлов (только окружение) не показываем
+      if (i.kind === "snapshot" && i.files.length === 0) return null;
+      const names = i.files.map((f) => f.path.split("/").slice(-2).join("/")).join(", ");
+      return (
+        <details className="divider">
+          <summary>
+            {i.kind === "snapshot" ? `инструкции проекта: ${names}` : "инструкции проекта изменились"}
+          </summary>
+          <div className="pre">{i.text}</div>
+        </details>
+      );
+    }
   }
 }
 

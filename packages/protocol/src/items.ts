@@ -118,6 +118,21 @@ export const CompactionItem = z.object({
   tokensAfter: z.number().int().nonnegative(),
 });
 
+/**
+ * Инструкции проекта (AGENTS.md, fallback CLAUDE.md) и окружение (D-044).
+ * snapshot — замороженный префикс треда, пишется один раз в первом ходе и идёт в системный промпт.
+ * update — изменения файлов посреди сессии: отдельное сообщение в истории, префикс не меняется.
+ */
+export const InstructionsItem = z.object({
+  ...itemBase,
+  type: z.literal("instructions"),
+  kind: z.enum(["snapshot", "update"]),
+  /** Все действующие файлы инструкций на момент записи: путь и SHA-256 содержимого. */
+  files: z.array(z.object({ path: z.string().startsWith("/"), sha256: z.string().regex(/^[0-9a-f]{64}$/) })),
+  /** Текст для модели: snapshot — инструкции и окружение, update — только изменения. */
+  text: z.string(),
+});
+
 export const Item = z.discriminatedUnion("type", [
   UserMessageItem,
   AgentMessageItem,
@@ -126,6 +141,7 @@ export const Item = z.discriminatedUnion("type", [
   FileChangeItem,
   ApprovalRequestItem,
   CompactionItem,
+  InstructionsItem,
 ]);
 export type Item = z.infer<typeof Item>;
 export type ItemType = Item["type"];

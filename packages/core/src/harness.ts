@@ -12,6 +12,7 @@ import {
 } from "@harness/model";
 import type { ApprovalAction, Thread } from "@harness/protocol";
 import { createToolHost, type Sandbox } from "@harness/tools";
+import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
 import { Runner, type StepInfo } from "./runner.js";
 import { SessionStore } from "./store/store.js";
 import type { ApprovalHandler, ToolHost, ToolInvocation } from "./tool-host.js";
@@ -89,6 +90,11 @@ export interface HarnessOptions {
   /** Какие вызовы требуют одобрения (по умолчанию — никакие; см. approvalPolicy). */
   approval?: ApprovalMode;
   onStep?: (info: StepInfo) => void;
+  /**
+   * Инструкции проекта (AGENTS.md → CLAUDE.md) и окружение в префиксе (D-044).
+   * По умолчанию включены, глобальный файл — ~/.harness/AGENTS.md; false — выключить.
+   */
+  instructions?: DiscoverOptions | false;
   /** Подмена клиента модели (тесты). */
   client?: ModelClient;
   /** Подмена набора инструментов (тесты). */
@@ -136,6 +142,9 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
     ...(opts.requestApproval ? { requestApproval: opts.requestApproval } : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
+    ...(opts.instructions !== false
+      ? { instructions: (t: Thread) => readInstructionSource(t.cwd, opts.instructions || {}) }
+      : {}),
   });
   return {
     store,
