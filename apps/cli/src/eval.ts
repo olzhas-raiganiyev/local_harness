@@ -101,8 +101,9 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     // как в фазе 0: 7 инструментов без todo, чтобы результаты были сравнимы
     tools: ["read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "bash"],
     systemPrompt: (t) => EVAL_SYSTEM_PROMPT(t.cwd),
-    // проектные AGENTS.md задачи читаются, глобальный файл пользователя — нет (воспроизводимость)
-    instructions: { global: null },
+    // проектные AGENTS.md задачи читаются, глобальный файл пользователя — нет (воспроизводимость);
+    // выше папки прогона не ищем: иначе задача получает AGENTS.md и git самого харнесса (BUG-019)
+    instructions: { global: null, ceiling: runsDir },
     // и личные правила allow/ask/deny тоже: только встроенная защита .git/.harness
     permissionHome: null,
     ...(values.model ? { model: values.model } : {}),

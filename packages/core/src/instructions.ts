@@ -43,6 +43,18 @@ export interface DiscoverOptions {
   global?: string | null;
   maxFileChars?: number;
   maxTotalChars?: number;
+  /**
+   * Потолок поиска (как GIT_CEILING_DIRECTORIES): каталоги выше него не смотрим — ни AGENTS.md,
+   * ни `.git`. Нужен evals: папки задач лежат внутри репозитория харнесса (BUG-019).
+   */
+  ceiling?: string;
+}
+
+/** Каталог dir выше потолка: потолок — его строгий потомок. Папки вне потолка он не касается. */
+function aboveCeiling(dir: string, ceiling: string | undefined): boolean {
+  if (!ceiling) return false;
+  const c = resolve(ceiling);
+  return dir !== c && c.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
 }
 
 /** Глобальный файл пользователя: $HARNESS_HOME/AGENTS.md (по умолчанию ~/.harness/AGENTS.md). */
@@ -54,9 +66,10 @@ export function sha256(text: string | Buffer): string {
 }
 
 /** Корень git-репозитория (каталог с `.git` — папкой или файлом worktree) или null. */
-export function findGitRoot(cwd: string): string | null {
+export function findGitRoot(cwd: string, ceiling?: string): string | null {
   let dir = resolve(cwd);
   for (;;) {
+    if (aboveCeiling(dir, ceiling)) return null;
     if (existsSync(join(dir, ".git"))) return dir;
     const up = dirname(dir);
     if (up === dir) return null;
@@ -68,9 +81,9 @@ export function findGitRoot(cwd: string): string | null {
  * Каталоги, где ищем инструкции: от корня git до рабочей папки (общие → частные).
  * Вне git — только сама рабочая папка: родители (например, `~`) не подмешиваются.
  */
-export function instructionDirs(cwd: string): string[] {
+export function instructionDirs(cwd: string, ceiling?: string): string[] {
   const start = resolve(cwd);
-  const root = findGitRoot(start);
+  const root = findGitRoot(start, ceiling);
   if (!root) return [start];
   const dirs: string[] = [];
   for (let dir = start; ; dir = dirname(dir)) {
@@ -96,7 +109,7 @@ export function discoverInstructions(cwd: string, opts: DiscoverOptions = {}): I
   const candidates: string[] = [];
   const global = opts.global === undefined ? defaultGlobalInstructions() : opts.global;
   if (global) candidates.push(resolve(global));
-  for (const dir of instructionDirs(cwd)) {
+  for (const dir of instructionDirs(cwd, opts.ceiling)) {
     const found = INSTRUCTION_FILES.map((n) => join(dir, n)).find((p) => readFile(p) !== null);
     if (found) candidates.push(found);
   }
@@ -124,9 +137,9 @@ function gitBranch(root: string): string | null {
 }
 
 /** Окружение треда. Дата — день начала сессии: снимок не пересчитывается. */
-export function environmentContext(cwd: string, now = new Date()): string {
+export function environmentContext(cwd: string, now = new Date(), ceiling?: string): string {
   const os = platform() === "darwin" ? "macOS" : platform();
-  const root = findGitRoot(cwd);
+  const root = findGitRoot(cwd, ceiling);
   const branch = root ? gitBranch(root) : null;
   const git = root ? `репозиторий ${root}${branch ? `, ветка ${branch}` : ""}` : "не репозиторий";
   return [
@@ -139,7 +152,10 @@ export function environmentContext(cwd: string, now = new Date()): string {
 }
 
 export function readInstructionSource(cwd: string, opts: DiscoverOptions = {}): InstructionSource {
-  return { files: discoverInstructions(cwd, opts), environment: environmentContext(cwd) };
+  return {
+    files: discoverInstructions(cwd, opts),
+    environment: environmentContext(cwd, new Date(), opts.ceiling),
+  };
 }
 
 function fileBlock(f: InstructionFile): string {

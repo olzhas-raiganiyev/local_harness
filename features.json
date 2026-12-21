@@ -89,13 +89,13 @@
       "id": "P2-03",
       "phase": 2,
       "name": "Двухфазная компакция контекста",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-04",
       "phase": 2,
       "name": "Правила allow/ask/deny, файловые инструменты в воркере под Seatbelt",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-05",
