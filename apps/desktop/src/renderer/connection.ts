@@ -19,6 +19,7 @@ import {
   removeQuestion,
   type ThreadView,
 } from "./state.js";
+import type { TermBridge } from "./terminal.js";
 
 type Answer = { answer?: string; skipped?: boolean };
 
@@ -31,6 +32,8 @@ export interface ConnInfo {
 export interface Bridge {
   connection(): Promise<ConnInfo>;
   pickFolder(): Promise<string | null>;
+  /** Терминал (P2-10): shell в main-процессе Electron, не через демон. */
+  terminal?: TermBridge;
 }
 
 declare global {

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.main.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["src/main"],
+  "exclude": []
+}

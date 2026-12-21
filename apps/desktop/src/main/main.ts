@@ -1,6 +1,13 @@
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, webContents } from "electron";
 import { ensureDaemon } from "./daemon.js";
+import { type OpenRequest, TerminalHost } from "./terminal.js";
+
+// Терминал (P2-10): shell'ы живут здесь, рендереру уходят только байты по каналу harness:term
+const terminals = new TerminalHost((owner, ev) => {
+  const wc = webContents.fromId(owner);
+  if (wc && !wc.isDestroyed()) wc.send("harness:term", ev);
+});
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -22,6 +29,12 @@ function createWindow(): BrowserWindow {
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e) => e.preventDefault());
+  // окно закрыли или перезагрузили — его shell'ы больше никто не читает
+  const owner = win.webContents.id;
+  win.webContents.on("destroyed", () => terminals.closeOwner(owner));
+  win.webContents.on("did-start-navigation", (d) => {
+    if (d.isMainFrame && !d.isSameDocument) terminals.closeOwner(owner);
+  });
   const dev = process.env.VITE_DEV_SERVER_URL;
   if (dev) void win.loadURL(dev);
   else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
@@ -38,6 +51,14 @@ ipcMain.handle("harness:pickFolder", async (e) => {
   const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
   return r.canceled ? null : (r.filePaths[0] ?? null);
 });
+
+ipcMain.handle("harness:term:open", (e, req: OpenRequest) => terminals.open(e.sender.id, req));
+ipcMain.on("harness:term:write", (e, id: string, data: string) => terminals.write(e.sender.id, id, data));
+ipcMain.on("harness:term:resize", (e, id: string, cols: number, rows: number) =>
+  terminals.resize(e.sender.id, id, cols, rows),
+);
+ipcMain.on("harness:term:close", (e, id: string) => terminals.close(e.sender.id, id));
+app.on("before-quit", () => terminals.dispose());
 
 void app.whenReady().then(() => {
   createWindow();

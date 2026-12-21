@@ -2,6 +2,8 @@ import type { AgentMode, ApprovalDecision, Item, TurnMode } from "@harness/proto
 import {
   Fragment,
   type KeyboardEvent,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -23,6 +25,11 @@ import {
 } from "./state.js";
 import { taskView } from "./task.js";
 
+// xterm.js — сотни КБ: панель грузится отдельным чанком при первом открытии терминала
+const TerminalPanel = lazy(() => import("./TerminalPanel.js").then((m) => ({ default: m.TerminalPanel })));
+
+const TERMINAL_KEY = "harness.terminal.open";
+
 const STATUS_LABEL: Record<Snapshot["status"], string> = {
   connecting: "подключение…",
   online: "онлайн",
@@ -33,6 +40,27 @@ const STATUS_LABEL: Record<Snapshot["status"], string> = {
 export function App({ store }: { store: HarnessStore }) {
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const view = snap.currentId ? snap.views[snap.currentId] : undefined;
+  // терминал (P2-10): открыт/скрыт — общее для всех тредов, shell у каждого треда свой
+  const [terminal, setTerminal] = useState(() => localStorage.getItem(TERMINAL_KEY) === "1");
+  const toggleTerminal = useCallback((open?: boolean) => {
+    setTerminal((was) => {
+      const next = open ?? !was;
+      localStorage.setItem(TERMINAL_KEY, next ? "1" : "0");
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    // capture: xterm сам гасит клавиши, а Ctrl+` должен работать и из терминала
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Backquote") {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleTerminal();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [toggleTerminal]);
   return (
     <div className="app">
       <Sidebar snap={snap} store={store} />
@@ -48,9 +76,22 @@ export function App({ store }: { store: HarnessStore }) {
               <strong>local_harness</strong>
             )}
           </div>
-          <div className={`status status-${snap.status}`} title={snap.error ?? ""}>
-            ● {STATUS_LABEL[snap.status]}
-            {view ? <span className="muted"> · {view.thread.model}</span> : null}
+          <div className="header-right">
+            {view ? (
+              <button
+                type="button"
+                className="terminal-toggle"
+                aria-pressed={terminal}
+                title="Терминал в папке треда — Ctrl+`"
+                onClick={() => toggleTerminal()}
+              >
+                ⌨ Терминал
+              </button>
+            ) : null}
+            <div className={`status status-${snap.status}`} title={snap.error ?? ""}>
+              ● {STATUS_LABEL[snap.status]}
+              {view ? <span className="muted"> · {view.thread.model}</span> : null}
+            </div>
           </div>
         </header>
         {view?.thread.worktree ? <WorktreeBar view={view} store={store} /> : null}
@@ -62,6 +103,11 @@ export function App({ store }: { store: HarnessStore }) {
             {snap.error ? <p className="error">{snap.error}</p> : null}
           </div>
         )}
+        {view && terminal ? (
+          <Suspense fallback={<div className="terminal terminal-off">Загрузка терминала…</div>}>
+            <TerminalPanel thread={view.thread} onHide={() => toggleTerminal(false)} />
+          </Suspense>
+        ) : null}
       </main>
     </div>
   );

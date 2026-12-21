@@ -624,3 +624,81 @@ button.wide {
   font-family: var(--mono);
   font-size: 12px;
 }
+
+/* терминал (P2-10) */
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.terminal-toggle {
+  font-size: 12px;
+  padding: 2px 10px;
+}
+.terminal-toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.terminal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 120px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+.terminal-grip {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+  z-index: 1;
+}
+.terminal-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  min-width: 0;
+}
+.term-btn {
+  font-size: 12px;
+  padding: 1px 8px;
+}
+.terminal-head .spacer {
+  flex: 1;
+}
+.terminal-cwd {
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.terminal-status {
+  white-space: nowrap;
+}
+.terminal-exited {
+  color: var(--warn);
+}
+.terminal-error {
+  color: var(--bad);
+}
+.terminal-box {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0 0 8px;
+}
+.terminal-off {
+  padding: 16px;
+  color: var(--muted);
+}
+.term-host {
+  height: 100%;
+}
