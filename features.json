@@ -119,7 +119,7 @@
       "id": "P2-08",
       "phase": 2,
       "name": "Инструмент task и субагент explore",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-09",
