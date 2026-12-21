@@ -1,6 +1,6 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, resolve as resolvePath } from "node:path";
 
 /**
  * Платформенный интерфейс песочницы (ARCHITECTURE §14). macOS — Seatbelt.
@@ -77,7 +77,30 @@ export function protectedWritePaths(workspace: string): string[] {
   const root = workspace.replace(/\/+$/, "");
   const out = [`${root}/.harness`];
   if (existsSync(`${root}/.git`)) out.push(`${root}/.git`);
+  // worktree: основной .git — только чтение, даже если репозиторий лежит там, куда писать можно (temp)
+  out.push(...worktreeGitDirs(root));
   return out;
+}
+
+/**
+ * Папка — git worktree (P2-09): `.git` в ней — файл `gitdir: <репо>/.git/worktrees/<имя>`, сама
+ * история лежит в основном `.git` вне папки. Его разрешаем только читать — иначе `git status`
+ * в worktree не работает (основной репозиторий обычно в $HOME, а чтение $HOME закрыто).
+ */
+export function worktreeGitDirs(workspace: string): string[] {
+  const dotGit = `${workspace.replace(/\/+$/, "")}/.git`;
+  try {
+    if (!statSync(dotGit).isFile()) return [];
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
+    if (!m?.[1]) return [];
+    const gitdir = resolvePath(dirname(dotGit), m[1].trim());
+    const common = existsSync(`${gitdir}/commondir`)
+      ? resolvePath(gitdir, readFileSync(`${gitdir}/commondir`, "utf8").trim())
+      : gitdir;
+    return [...new Set([gitdir, common])];
+  } catch {
+    return [];
+  }
 }
 
 function protectedWrites(workspace: string): string {
@@ -102,7 +125,11 @@ export function seatbeltProfile(workspace: string, opts: SeatbeltOptions | strin
   const o = typeof opts === "string" ? { home: opts } : opts;
   const home = o.home ?? homedir();
   const private_ = subpaths(["/Users", home]);
-  const allowRead = subpaths([...HOME_READ_ALLOW.map((d) => `${home}/${d}`), ...(o.readAllow ?? [])]);
+  const allowRead = subpaths([
+    ...HOME_READ_ALLOW.map((d) => `${home}/${d}`),
+    ...(o.readAllow ?? []),
+    ...worktreeGitDirs(workspace),
+  ]);
   const secrets = subpaths(SECRET_DIRS.map((d) => `${home}/${d}`));
   return [
     "(version 1)",
@@ -138,6 +165,7 @@ export function seatbeltWorkerProfile(workspace: string, opts: WorkerProfileOpti
     ...HOME_READ_ALLOW.map((d) => `${home}/${d}`),
     ...(opts.readAllow ?? []),
     ...opts.runtimeRead,
+    ...worktreeGitDirs(workspace),
   ]);
   const secrets = subpaths(SECRET_DIRS.map((d) => `${home}/${d}`));
   return [

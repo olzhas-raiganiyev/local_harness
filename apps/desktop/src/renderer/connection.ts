@@ -170,6 +170,15 @@ export class HarnessStore {
     r?.(a);
   }
 
+  /** worktree треда (P2-09): status / merge / remove / keep. */
+  async worktree(action: "status" | "merge" | "remove" | "keep") {
+    const id = this.snap.currentId;
+    if (!id) throw new Error("Тред не выбран");
+    const r = await this.need().request("thread/worktree", { threadId: id, action });
+    await this.refreshThreads();
+    return r;
+  }
+
   /** Режим агента треда (P2-07): действует со следующего хода. */
   async setMode(mode: AgentMode): Promise<void> {
     const id = this.snap.currentId;
@@ -206,11 +215,12 @@ export class HarnessStore {
     await this.sync(id);
   }
 
-  async newThread(cwd: string): Promise<void> {
+  async newThread(cwd: string, opts: { worktree?: boolean } = {}): Promise<void> {
     const c = this.need();
     const { thread } = await c.request("thread/start", {
       cwd,
       title: cwd.split("/").filter(Boolean).pop() ?? cwd,
+      ...(opts.worktree ? { worktree: true } : {}),
     });
     this.set({ views: { ...this.snap.views, [thread.id]: emptyView(thread) }, currentId: thread.id });
     await this.sync(thread.id);

@@ -20,8 +20,23 @@ export const ClientRequests = {
       cwd: z.string().startsWith("/"),
       model: z.string().optional(),
       title: z.string().optional(),
+      /** Отдельный git worktree и ветка для треда (P2-09); папка должна быть в git-репозитории. */
+      worktree: z.boolean().optional(),
     }),
     result: z.object({ thread: Thread }),
+  },
+  /**
+   * worktree треда (P2-09): status — сколько изменений; merge — закоммитить и слить в текущую ветку
+   * основной папки, убрать worktree; remove — удалить worktree и ветку; keep — оставить ветку и
+   * папку как есть. merge/remove/keep архивируют тред.
+   */
+  "thread/worktree": {
+    params: z.object({ threadId: ThreadId, action: z.enum(["status", "merge", "remove", "keep"]) }),
+    result: z.object({
+      thread: Thread,
+      message: z.string(),
+      status: z.object({ changed: z.number().int(), ahead: z.number().int() }).optional(),
+    }),
   },
   "thread/resume": {
     params: z.object({ threadId: ThreadId }),

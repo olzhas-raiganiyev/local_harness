@@ -77,6 +77,9 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
     case "thread/modeChanged":
       next.thread = { ...v.thread, mode: e.mode };
       break;
+    case "thread/worktreeChanged":
+      next.thread = { ...v.thread, worktree: e.worktree };
+      break;
     case "item/started": {
       const prev = v.items[e.item.id];
       next.items = {

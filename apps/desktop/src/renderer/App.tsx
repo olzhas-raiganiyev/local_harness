@@ -53,6 +53,7 @@ export function App({ store }: { store: HarnessStore }) {
             {view ? <span className="muted"> · {view.thread.model}</span> : null}
           </div>
         </header>
+        {view?.thread.worktree ? <WorktreeBar view={view} store={store} /> : null}
         {view ? (
           <Chat view={view} store={store} />
         ) : (
@@ -66,15 +67,79 @@ export function App({ store }: { store: HarnessStore }) {
   );
 }
 
+/** worktree треда (P2-09): ветка, состояние, «Слить» / «Удалить» / «Оставить». */
+function WorktreeBar({ view, store }: { view: ThreadView; store: HarnessStore }) {
+  const wt = view.thread.worktree;
+  const [info, setInfo] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+  const running = Boolean(activeTurn(view));
+  if (!wt) return null;
+  if (wt.state !== "active") {
+    const done: Record<Exclude<typeof wt.state, "active">, string> = {
+      merged: `ветка ${wt.branch} слита в основную папку, worktree удалён`,
+      removed: `worktree и ветка ${wt.branch} удалены`,
+      kept: `ветка ${wt.branch} и папка ${wt.path} оставлены — слить или удалить можно через git`,
+    };
+    return (
+      <div className="worktree-bar done">
+        <span>⑂ {done[wt.state]}</span>
+        <span className="muted small">тред в архиве</span>
+      </div>
+    );
+  }
+  const act = async (action: "status" | "merge" | "remove" | "keep") => {
+    const ask: Record<typeof action, string> = {
+      status: "",
+      merge: `Слить ветку ${wt.branch} в текущую ветку основной папки?\n\nИзменения будут закоммичены от вашего имени, worktree и ветка удалены, тред уйдёт в архив.`,
+      remove: `Удалить worktree и ветку ${wt.branch}?\n\nНеслитые изменения пропадут, тред уйдёт в архив.`,
+      keep: `Оставить ветку ${wt.branch} и папку как есть, а тред убрать в архив?\n\nСлить или удалить можно будет вручную через git.`,
+    };
+    if (ask[action] && !window.confirm(ask[action])) return;
+    setBusy(true);
+    try {
+      const r = await store.worktree(action);
+      setInfo(r.message);
+    } catch (e) {
+      setInfo("");
+      window.alert((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="worktree-bar">
+      <span title={wt.path}>
+        ⑂ <code>{wt.branch}</code>
+        <span className="muted"> от {wt.baseBranch ?? wt.baseCommit.slice(0, 7)}</span>
+      </span>
+      {info ? <span className="muted small">{info}</span> : null}
+      <span className="spacer" />
+      <button type="button" disabled={busy} onClick={() => void act("status")}>
+        Изменения?
+      </button>
+      <button type="button" className="primary" disabled={busy || running} onClick={() => void act("merge")}>
+        Слить
+      </button>
+      <button type="button" disabled={busy || running} onClick={() => void act("keep")}>
+        Оставить
+      </button>
+      <button type="button" className="danger" disabled={busy || running} onClick={() => void act("remove")}>
+        Удалить
+      </button>
+    </div>
+  );
+}
+
 function Sidebar({ snap, store }: { snap: Snapshot; store: HarnessStore }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [path, setPath] = useState("");
+  const [worktree, setWorktree] = useState(false);
   const create = async (cwd: string | null) => {
     if (!cwd) return;
     setBusy(true);
     try {
-      await store.newThread(cwd);
+      await store.newThread(cwd, { worktree });
       setAsking(false);
       setPath("");
     } catch (e) {
@@ -114,6 +179,13 @@ function Sidebar({ snap, store }: { snap: Snapshot; store: HarnessStore }) {
           </button>
         </form>
       ) : null}
+      <label
+        className="small worktree-opt"
+        title="Тред работает в своём git worktree и ветке; основная папка не меняется, пока не нажмёшь «Слить»"
+      >
+        <input type="checkbox" checked={worktree} onChange={(e) => setWorktree(e.target.checked)} /> ⑂ в
+        отдельной ветке (worktree)
+      </label>
       <nav className="threads">
         {snap.threads.map((t) => (
           <button
@@ -123,7 +195,10 @@ function Sidebar({ snap, store }: { snap: Snapshot; store: HarnessStore }) {
             onClick={() => void store.open(t.id)}
             title={t.cwd}
           >
-            <span className="thread-title">{t.title}</span>
+            <span className="thread-title">
+              {t.worktree ? "⑂ " : ""}
+              {t.title}
+            </span>
             <span className="thread-cwd">{t.cwd}</span>
           </button>
         ))}

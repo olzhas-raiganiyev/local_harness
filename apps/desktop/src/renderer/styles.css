@@ -599,3 +599,28 @@ button.wide {
   border-top: 1px solid var(--line);
   white-space: pre-wrap;
 }
+
+/* git worktree треда (P2-09) */
+.worktree-opt {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--muted);
+  margin: 6px 2px 0;
+}
+.worktree-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 13px;
+}
+.worktree-bar .spacer {
+  flex: 1;
+}
+.worktree-bar code {
+  font-family: var(--mono);
+  font-size: 12px;
+}

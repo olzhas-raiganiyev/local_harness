@@ -211,6 +211,33 @@ describe("уведомления и approvals", () => {
   });
 });
 
+describe("worktree (P2-09, 0.9.0)", () => {
+  it("тред в worktree, событие смены состояния, метод thread/worktree", () => {
+    const wt = {
+      repo: "/r",
+      path: "/w/r-1/x",
+      branch: "harness/x-1",
+      baseBranch: "main",
+      baseCommit: "abc",
+      subdir: "",
+      state: "active",
+    };
+    expect(Thread.safeParse({ ...thread, worktree: wt }).success).toBe(true);
+    expect(Thread.safeParse({ ...thread, worktree: { ...wt, state: "gone" } }).success).toBe(false);
+    roundtrip(DurableEvent, {
+      seq: 5,
+      threadId: "t1",
+      at: AT,
+      type: "thread/worktreeChanged",
+      worktree: { ...wt, state: "merged" },
+    });
+    expect(ClientRequests["thread/start"].params.safeParse({ cwd: "/r", worktree: true }).success).toBe(true);
+    expect(
+      ClientRequests["thread/worktree"].params.safeParse({ threadId: "t1", action: "merge" }).success,
+    ).toBe(true);
+  });
+});
+
 describe("субагенты (P2-08, 0.8.0)", () => {
   it("тред субагента ссылается на родителя и вызов task", () => {
     expect(Thread.safeParse({ ...thread, parent: { threadId: "t0", itemId: "i9" } }).success).toBe(true);

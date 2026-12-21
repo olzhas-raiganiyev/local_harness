@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ChatCompletionsClient,
@@ -25,6 +26,7 @@ import { Runner, type StepInfo } from "./runner.js";
 import { type SnapshotOptions, Snapshots } from "./snapshots.js";
 import { SessionStore } from "./store/store.js";
 import type { ApprovalHandler, ToolHost, ToolInvocation } from "./tool-host.js";
+import { Worktrees } from "./worktrees.js";
 
 /**
  * Простая политика одобрений до правил allow/ask/deny (P2-04):
@@ -101,6 +103,8 @@ export interface HarnessOptions {
   askUser?: QuestionHandler;
   /** Инструмент task и субагент explore (P2-08); по умолчанию выключен (daemon включает). */
   subagents?: boolean;
+  /** Где создавать git worktree тредов (P2-09); по умолчанию `worktrees/` рядом с базой. */
+  worktreesDir?: string;
   /** Режим одобрений (база правил): auto — без вопросов, ask-bash — спрашивать перед bash. */
   approval?: ApprovalMode;
   /**
@@ -143,6 +147,8 @@ export interface Harness {
   reasoningEffort: ReasoningEffort;
   /** Окно контекста, с которым работает runner (null — неизвестно, компакция не включится). */
   contextWindow: number | null;
+  /** git worktree тредов (P2-09). */
+  worktrees: Worktrees;
   close(): Promise<void>;
 }
 
@@ -207,6 +213,13 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     profile,
     reasoningEffort,
     contextWindow,
+    worktrees: new Worktrees({
+      dir:
+        opts.worktreesDir ??
+        (opts.dbPath === ":memory:"
+          ? join(tmpdir(), "harness-worktrees")
+          : join(opts.dbPath, "..", "worktrees")),
+    }),
     async close() {
       await runner.stop();
       store.close();

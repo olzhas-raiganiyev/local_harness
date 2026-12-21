@@ -14,6 +14,8 @@ export const RUN_HELP = `harness run "<задача>" [опции]
   --mode <build|plan>  режим агента: plan — только изучить и спланировать (без записи файлов;
                        bash в CLI недоступен — его некому одобрить); build — обычная работа
   --plan               то же, что --mode plan
+  --worktree           новый тред в своём git worktree и ветке harness/… (основная папка не меняется);
+                       слить или удалить — из desktop (кнопки треда) или git вручную
   --base-url <url>     сервер модели (или HARNESS_BASE_URL)
   --db <путь>          база сессий (по умолчанию $HARNESS_HOME/state.db)
   --json               события JSONL в stdout вместо текста
@@ -45,6 +47,7 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
       json: { type: "boolean" },
       mode: { type: "string" },
       plan: { type: "boolean" },
+      worktree: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -91,12 +94,15 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
       if (!t) throw new UsageError(`Тред ${threadId} не найден в ${cfg.dbPath}`);
       if (mode && (t.mode ?? "build") !== mode) h.store.setThreadMode(threadId, mode);
     } else {
+      const worktree = values.worktree ? await h.worktrees.create(cwd, text.slice(0, 40)) : undefined;
       threadId = h.store.createThread({
-        cwd,
+        cwd: worktree ? h.worktrees.cwdOf(worktree) : cwd,
         model: h.model,
         title: text.slice(0, 80),
         ...(mode ? { mode } : {}),
+        ...(worktree ? { worktree } : {}),
       }).id;
+      if (worktree && !values.json) io.err(`worktree: ${worktree.path} · ветка ${worktree.branch}\n`);
     }
     const shownMode = h.store.getThread(threadId)?.mode ?? "build";
     if (!values.json) io.err(`${h.model} · reasoning=${h.reasoningEffort} · режим ${shownMode} · ${cwd}\n`);

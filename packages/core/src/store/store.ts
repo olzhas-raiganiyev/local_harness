@@ -10,6 +10,7 @@ import {
   type Turn,
   type TurnMode,
   type TurnStatus,
+  type Worktree,
 } from "@harness/protocol";
 import { newId } from "../ids.js";
 import { migrate } from "./migrations.js";
@@ -81,6 +82,7 @@ interface ThreadRow {
   forked_from: string | null;
   mode: string | null;
   parent: string | null;
+  worktree: string | null;
 }
 
 /**
@@ -126,6 +128,7 @@ export class SessionStore {
     title?: string;
     mode?: AgentMode;
     parent?: { threadId: string; itemId: string };
+    worktree?: Worktree;
   }): Thread {
     const at = this.iso();
     const thread: Thread = {
@@ -138,10 +141,11 @@ export class SessionStore {
       archived: false,
       ...(p.mode === "plan" ? { mode: "plan" as const } : {}),
       ...(p.parent ? { parent: p.parent } : {}),
+      ...(p.worktree ? { worktree: p.worktree } : {}),
     };
     this.tx(() => {
       this.run(
-        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode, parent, worktree) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         thread.id,
         thread.title,
         thread.cwd,
@@ -150,6 +154,7 @@ export class SessionStore {
         at,
         p.mode ?? "build",
         p.parent ? JSON.stringify(p.parent) : null,
+        p.worktree ? JSON.stringify(p.worktree) : null,
       );
       this.append(thread.id, { type: "thread/started", thread });
     });
@@ -162,6 +167,29 @@ export class SessionStore {
       this.run("UPDATE threads SET archived = 1, updated_at = ? WHERE id = ?", this.iso(), threadId);
       this.append(threadId, { type: "thread/archived" });
     });
+  }
+
+  /**
+   * Новое состояние worktree треда (P2-09). Не active (слит, удалён, оставлен) — тред уходит
+   * в архив: его папки больше нет или она больше не его.
+   */
+  setThreadWorktree(threadId: string, worktree: Worktree): Thread {
+    this.requireThread(threadId);
+    this.tx(() => {
+      const at = this.iso();
+      this.run(
+        "UPDATE threads SET worktree = ?, updated_at = ? WHERE id = ?",
+        JSON.stringify(worktree),
+        at,
+        threadId,
+      );
+      this.append(threadId, { type: "thread/worktreeChanged", worktree });
+      if (worktree.state !== "active") {
+        this.run("UPDATE threads SET archived = 1 WHERE id = ?", threadId);
+        this.append(threadId, { type: "thread/archived" });
+      }
+    });
+    return this.requireThread(threadId);
   }
 
   /** Режим агента треда (P2-07): действует со следующего хода. */
@@ -761,6 +789,7 @@ function toThread(r: ThreadRow): Thread {
     ...(r.forked_from ? { forkedFrom: JSON.parse(r.forked_from) as NonNullable<Thread["forkedFrom"]> } : {}),
     ...(r.mode === "plan" ? { mode: "plan" as const } : {}),
     ...(r.parent ? { parent: JSON.parse(r.parent) as NonNullable<Thread["parent"]> } : {}),
+    ...(r.worktree ? { worktree: JSON.parse(r.worktree) as Worktree } : {}),
   };
 }
 

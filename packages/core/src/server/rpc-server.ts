@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import {
   type ApprovalDecision,
   type ClientMethod,
@@ -10,6 +10,7 @@ import {
   parseClientParams,
   type ServerParams,
   ServerRequests,
+  type Worktree,
 } from "@harness/protocol";
 import type { Harness } from "../harness.js";
 import type { QuestionAnswer, QuestionRequest } from "../modes.js";
@@ -284,10 +285,19 @@ export class RpcServer {
         const p = this.params(method, raw);
         const st = isAbsolute(p.cwd) ? await stat(p.cwd).catch(() => null) : null;
         if (!st?.isDirectory()) throw new RpcError(ErrorCode.InvalidParams, `Папка не найдена: ${p.cwd}`);
+        let worktree: Worktree | undefined;
+        if (p.worktree) {
+          try {
+            worktree = await this.h.worktrees.create(p.cwd, p.title ?? basename(p.cwd));
+          } catch (e) {
+            throw new RpcError(ErrorCode.InvalidParams, (e as Error).message);
+          }
+        }
         const thread = store.createThread({
-          cwd: p.cwd,
+          cwd: worktree ? this.h.worktrees.cwdOf(worktree) : p.cwd,
           model: p.model ?? this.h.model,
           ...(p.title ? { title: p.title } : {}),
+          ...(worktree ? { worktree } : {}),
         });
         this.subscribe(conn, thread.id);
         return { thread };
@@ -336,6 +346,49 @@ export class RpcServer {
         } catch (e) {
           throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
         }
+      }
+      case "thread/worktree": {
+        const p = this.params(method, raw);
+        const thread = this.thread(p.threadId);
+        const wt = thread.worktree;
+        if (!wt) throw new RpcError(ErrorCode.InvalidRequest, "У треда нет своего worktree");
+        if (p.action !== "status" && (runner.isBusy(thread.id) || store.activeTurn(thread.id))) {
+          throw new RpcError(ErrorCode.InvalidRequest, "Сначала дождись конца хода или прерви его");
+        }
+        try {
+          const wts = this.h.worktrees;
+          switch (p.action) {
+            case "status": {
+              const status = await wts.status(wt);
+              return { thread, status, message: `изменений ${status.changed}, коммитов ${status.ahead}` };
+            }
+            case "merge": {
+              const r = await wts.merge(wt, `${thread.title} (local_harness)`);
+              const next = store.setThreadWorktree(thread.id, { ...wt, state: "merged" });
+              return {
+                thread: next,
+                message: r.commits
+                  ? `Слито в ${r.into}: коммитов ${r.commits}; worktree и ветка удалены`
+                  : "Изменений не было; worktree удалён",
+              };
+            }
+            case "remove": {
+              await wts.remove(wt);
+              return {
+                thread: store.setThreadWorktree(thread.id, { ...wt, state: "removed" }),
+                message: "Worktree и ветка удалены",
+              };
+            }
+            case "keep":
+              return {
+                thread: store.setThreadWorktree(thread.id, { ...wt, state: "kept" }),
+                message: `Оставлено: ветка ${wt.branch}, папка ${wt.path}`,
+              };
+          }
+        } catch (e) {
+          throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
+        }
+        break;
       }
       case "thread/setMode": {
         const p = this.params(method, raw);

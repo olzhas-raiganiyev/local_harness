@@ -10,6 +10,7 @@ import {
   TurnId,
   TurnMode,
   TurnStatus,
+  Worktree,
 } from "./items.js";
 
 /**
@@ -42,6 +43,8 @@ export const DurableEvent = z.discriminatedUnion("type", [
   }),
   z.object({ ...durableBase, type: z.literal("item/started"), item: Item }),
   z.object({ ...durableBase, type: z.literal("item/completed"), item: Item }),
+  /** Состояние worktree треда изменилось (P2-09): слит, удалён, оставлен. */
+  z.object({ ...durableBase, type: z.literal("thread/worktreeChanged"), worktree: Worktree }),
   /** Режим агента изменён (P2-07): действует со следующего хода. */
   z.object({ ...durableBase, type: z.literal("thread/modeChanged"), mode: AgentMode }),
   /** История обрезана: элемент `itemId` и всё после него убраны (P2-05, Rewind). */

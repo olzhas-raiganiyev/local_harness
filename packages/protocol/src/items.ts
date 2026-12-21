@@ -11,6 +11,18 @@ export const Timestamp = z.iso.datetime();
 export const AgentMode = z.enum(["build", "plan"]);
 export type AgentMode = z.infer<typeof AgentMode>;
 
+/** git worktree треда (P2-09): своя ветка и папка; основная папка не трогается до «слить». */
+export const Worktree = z.object({
+  repo: z.string().startsWith("/"),
+  path: z.string().startsWith("/"),
+  branch: z.string(),
+  baseBranch: z.string().nullable(),
+  baseCommit: z.string(),
+  subdir: z.string(),
+  state: z.enum(["active", "merged", "removed", "kept"]),
+});
+export type Worktree = z.infer<typeof Worktree>;
+
 export const Thread = z.object({
   id: ThreadId,
   title: z.string(),
@@ -29,6 +41,8 @@ export const Thread = z.object({
    * Такие треды не показываются в общем списке.
    */
   parent: z.object({ threadId: ThreadId, itemId: ItemId }).optional(),
+  /** Тред работает в своём git worktree (P2-09); cwd — внутри него. */
+  worktree: Worktree.optional(),
 });
 export type Thread = z.infer<typeof Thread>;
 

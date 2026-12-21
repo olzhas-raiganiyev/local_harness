@@ -125,7 +125,7 @@
       "id": "P2-09",
       "phase": 2,
       "name": "git worktree на тред",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-10",
