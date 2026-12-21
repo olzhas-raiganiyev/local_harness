@@ -228,8 +228,26 @@ export class RpcServer {
         this.subscribe(conn, thread.id);
         return { thread, lastSeq };
       }
-      case "thread/fork":
-        throw new RpcError(ErrorCode.MethodNotFound, "thread/fork появится в P2-05 (Rewind/fork)");
+      case "thread/fork": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        try {
+          const thread = runner.fork(p.threadId, p.fromItemId);
+          this.subscribe(conn, thread.id);
+          return { thread };
+        } catch (e) {
+          throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
+        }
+      }
+      case "thread/rewind": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        try {
+          return await runner.rewind(p.threadId, p.itemId, { files: p.files });
+        } catch (e) {
+          throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
+        }
+      }
       case "thread/archive": {
         const p = this.params(method, raw);
         this.thread(p.threadId);

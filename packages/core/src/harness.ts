@@ -21,6 +21,7 @@ import {
 import type { CompactionPolicy } from "./compaction.js";
 import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
 import { Runner, type StepInfo } from "./runner.js";
+import { type SnapshotOptions, Snapshots } from "./snapshots.js";
 import { SessionStore } from "./store/store.js";
 import type { ApprovalHandler, ToolHost, ToolInvocation } from "./tool-host.js";
 
@@ -104,6 +105,11 @@ export interface HarnessOptions {
   permissionHome?: string | null;
   /** Дополнительные правила поверх всех (режим треда, P2-07). */
   permissionRules?: PermissionRule[];
+  /**
+   * Теневые снимки для Rewind (P2-05): по умолчанию — `snapshots/` рядом с базой (при `:memory:` —
+   * выключены, если не заданы явно); false — выключить.
+   */
+  snapshots?: SnapshotOptions | false;
   onStep?: (info: StepInfo) => void;
   /**
    * Инструкции проекта (AGENTS.md → CLAUDE.md) и окружение в префиксе (D-044).
@@ -149,6 +155,11 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     new ChatCompletionsClient({ baseUrl: opts.baseUrl, ...(opts.apiKey ? { apiKey: opts.apiKey } : {}) });
   const spillDir =
     opts.spillDir ?? (opts.dbPath === ":memory:" ? undefined : join(opts.dbPath, "..", "tool-output"));
+  const snapshotOpts: SnapshotOptions | null =
+    opts.snapshots === false
+      ? null
+      : (opts.snapshots ??
+        (opts.dbPath === ":memory:" ? null : { dir: join(opts.dbPath, "..", "snapshots") }));
   const permissionHome = opts.permissionHome === undefined ? defaultHarnessHome() : opts.permissionHome;
   const tools =
     opts.toolHost ??
@@ -177,6 +188,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),
+    ...(snapshotOpts ? { snapshots: new Snapshots(snapshotOpts) } : {}),
     ...(opts.instructions !== false
       ? { instructions: (t: Thread) => readInstructionSource(t.cwd, opts.instructions || {}) }
       : {}),

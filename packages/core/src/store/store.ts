@@ -400,6 +400,138 @@ export class SessionStore {
     return rows.map((r) => ({ item: JSON.parse(r.data) as Item, step: r.step, done: r.done === 1 }));
   }
 
+  // ───────────────────────── Rewind и fork (P2-05) ─────────────────────────
+
+  /**
+   * Убрать из истории элемент и всё после него (проекции), записать `thread/rewound` в журнал.
+   * Журнал событий не переписывается: replay видит и старые элементы, и событие обрезки.
+   * Нельзя во время хода и при ходах в очереди — их сообщения относятся к обрезанной истории.
+   */
+  rewindThread(threadId: string, itemId: string, tree?: string): { removed: number; text?: string } {
+    this.requireThread(threadId);
+    const row = this.stmt("SELECT ord, data FROM items WHERE id = ? AND thread_id = ?").get(
+      itemId,
+      threadId,
+    ) as { ord: number; data: string } | undefined;
+    if (!row) throw new Error(`Элемент ${itemId} не найден в треде ${threadId}`);
+    const busy = this.stmt(
+      "SELECT 1 FROM turns WHERE thread_id = ? AND status IN ('running', 'queued') LIMIT 1",
+    ).get(threadId);
+    if (busy) throw new Error("Откат невозможен, пока идёт ход или есть ходы в очереди: прерви их");
+    const item = JSON.parse(row.data) as Item;
+    return this.tx(() => {
+      const turnIds = (
+        this.stmt("SELECT DISTINCT turn_id FROM items WHERE thread_id = ? AND ord >= ?").all(
+          threadId,
+          row.ord,
+        ) as Array<{
+          turn_id: string;
+        }>
+      ).map((r) => r.turn_id);
+      const removed = this.run("DELETE FROM items WHERE thread_id = ? AND ord >= ?", threadId, row.ord);
+      for (const t of turnIds) {
+        const left = this.stmt("SELECT 1 FROM items WHERE turn_id = ? LIMIT 1").get(t);
+        if (left) continue;
+        this.run("DELETE FROM inbox WHERE turn_id = ?", t);
+        this.run("DELETE FROM turns WHERE id = ?", t);
+      }
+      this.append(threadId, { type: "thread/rewound", itemId, ...(tree ? { tree } : {}) });
+      return { removed, ...(item.type === "userMessage" ? { text: item.text } : {}) };
+    });
+  }
+
+  /**
+   * Новый тред в той же папке с копией истории до `fromItemId` (не включая); без него — всей.
+   * Копии получают новые id; ссылки между элементами (компакция, снимки) пересчитываются.
+   * Исходный тред не меняется. Незавершённые ходы не копируются.
+   */
+  forkThread(threadId: string, fromItemId?: string): Thread {
+    const src = this.requireThread(threadId);
+    let entries = this.history(threadId);
+    if (fromItemId !== undefined) {
+      const i = entries.findIndex((e) => e.item.id === fromItemId);
+      if (i < 0) throw new Error(`Элемент ${fromItemId} не найден в треде ${threadId}`);
+      entries = entries.slice(0, i);
+    }
+    const turns = new Map(this.listTurns(threadId).map((t) => [t.id, t]));
+    entries = entries.filter((e) => {
+      const st = turns.get(e.item.turnId)?.status;
+      return st === "completed" || st === "interrupted" || st === "failed";
+    });
+    const at = this.iso();
+    const thread: Thread = {
+      id: newId("thr"),
+      title: `${src.title} · ветка`,
+      cwd: src.cwd,
+      model: src.model,
+      createdAt: at,
+      updatedAt: at,
+      archived: false,
+      forkedFrom: { threadId, ...(fromItemId !== undefined ? { itemId: fromItemId } : {}) },
+    };
+    const ids = new Map<string, string>();
+    for (const e of entries) ids.set(e.item.id, newId("itm"));
+    const turnIds = new Map<string, string>();
+    const mapId = (id: string) => ids.get(id) ?? id;
+    this.tx(() => {
+      this.run(
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, forked_from) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        thread.id,
+        thread.title,
+        thread.cwd,
+        thread.model,
+        at,
+        at,
+        JSON.stringify(thread.forkedFrom),
+      );
+      this.append(thread.id, { type: "thread/started", thread });
+      let openTurn: { old: string; status: Turn["status"] } | undefined;
+      const closeOpen = () => {
+        if (!openTurn) return;
+        const st = openTurn.status as "completed" | "interrupted" | "failed";
+        this.append(thread.id, {
+          type: "turn/completed",
+          turnId: turnIds.get(openTurn.old) as string,
+          status: st,
+        });
+        openTurn = undefined;
+      };
+      for (const e of entries) {
+        const old = e.item.turnId;
+        if (!turnIds.has(old)) {
+          closeOpen();
+          const src_ = turns.get(old) as Turn;
+          const nt = newId("turn");
+          turnIds.set(old, nt);
+          this.run(
+            "INSERT INTO turns (id, thread_id, status, mode, created_at, started_at, ended_at, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            nt,
+            thread.id,
+            src_.status,
+            src_.mode,
+            src_.createdAt,
+            src_.startedAt ?? null,
+            src_.endedAt ?? null,
+            src_.error ?? null,
+          );
+          this.append(thread.id, { type: "turn/started", turnId: nt });
+          openTurn = { old, status: src_.status };
+        }
+        const copy = remapItem(e.item, {
+          id: mapId(e.item.id),
+          threadId: thread.id,
+          turnId: turnIds.get(old) as string,
+          mapId,
+        });
+        this.insertItem(copy, e.step, e.done);
+        this.append(thread.id, { type: "item/started", item: copy });
+        if (e.done) this.append(thread.id, { type: "item/completed", item: copy });
+      }
+      closeOpen();
+    });
+    return thread;
+  }
+
   // ───────────────────────── восстановление ─────────────────────────
 
   /**
@@ -571,6 +703,24 @@ export class SessionStore {
   private iso(): string {
     return this.now().toISOString();
   }
+}
+
+/** Копия элемента для fork: новые id треда/хода/элемента, ссылки на другие элементы — через mapId. */
+function remapItem(
+  item: Item,
+  m: { id: string; threadId: string; turnId: string; mapId: (id: string) => string },
+): Item {
+  const base = { ...item, id: m.id, threadId: m.threadId, turnId: m.turnId } as Item;
+  if (base.type === "compaction") {
+    return {
+      ...base,
+      ...(base.keepFrom !== undefined ? { keepFrom: m.mapId(base.keepFrom) } : {}),
+      ...(base.pruned ? { pruned: base.pruned.map(m.mapId) } : {}),
+      ...(base.prunedArgs ? { prunedArgs: base.prunedArgs.map(m.mapId) } : {}),
+    };
+  }
+  if (base.type === "snapshot") return { ...base, beforeItemId: m.mapId(base.beforeItemId) };
+  return base;
 }
 
 function toThread(r: ThreadRow): Thread {

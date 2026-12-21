@@ -155,7 +155,9 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
   const i = iv.item;
   switch (i.type) {
     case "userMessage":
-      return <div className="msg user">{i.text}</div>;
+      return <UserMessage text={i.text} itemId={i.id} busy={Boolean(activeTurn(view))} store={store} />;
+    case "snapshot":
+      return null; // точка восстановления: видна через «Откатить сюда»
     case "agentMessage": {
       const text = itemText(iv);
       // пустой ответ рядом с вызовами инструментов (модель вернула только пробелы) не показываем
@@ -207,6 +209,61 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
       );
     }
   }
+}
+
+function UserMessage({
+  text,
+  itemId,
+  busy,
+  store,
+}: {
+  text: string;
+  itemId: string;
+  busy: boolean;
+  store: HarnessStore;
+}) {
+  const rewind = async () => {
+    const ok = window.confirm(
+      "Откатить сюда?\n\nФайлы папки вернутся к состоянию до этого сообщения, а оно и всё после него уйдёт из истории. Текст сообщения вернётся в поле ввода.",
+    );
+    if (!ok) return;
+    try {
+      const warning = await store.rewind(itemId);
+      if (warning) window.alert(warning);
+    } catch (e) {
+      window.alert((e as Error).message);
+    }
+  };
+  const fork = async () => {
+    try {
+      await store.fork(itemId);
+    } catch (e) {
+      window.alert((e as Error).message);
+    }
+  };
+  return (
+    <div className="msg user">
+      {text}
+      <div className="msg-actions">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void rewind()}
+          title="Файлы и история — как до этого сообщения"
+        >
+          ↩ Откатить сюда
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void fork()}
+          title="Новый тред с историей до этого сообщения"
+        >
+          ⑂ Ветка отсюда
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function shortArgs(args: string): string {
@@ -328,6 +385,12 @@ function ApprovalCard({
 
 function Composer({ busy, store, disabled }: { busy: boolean; store: HarnessStore; disabled: boolean }) {
   const [text, setText] = useState("");
+  const draft = useSyncExternalStore(store.subscribe, () => store.getSnapshot().draft);
+  useEffect(() => {
+    if (draft === null) return;
+    const d = store.takeDraft();
+    if (d !== null) setText(d);
+  }, [draft, store]);
   const send = async (mode: TurnMode) => {
     const t = text.trim();
     if (!t) return;

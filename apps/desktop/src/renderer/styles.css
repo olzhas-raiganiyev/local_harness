@@ -201,6 +201,31 @@ button.wide {
 .msg.agent {
   align-self: flex-start;
 }
+/* Rewind / fork (P2-05): действия появляются при наведении на сообщение */
+.msg.user .msg-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.12s,
+    max-height 0.12s;
+}
+.msg.user:hover .msg-actions,
+.msg.user:focus-within .msg-actions {
+  max-height: 40px;
+  margin-top: 6px;
+  opacity: 1;
+}
+.msg.user .msg-actions button {
+  font-size: 12px;
+  padding: 2px 8px;
+  background: rgb(255 255 255 / 15%);
+  color: #fff;
+  border-color: rgb(255 255 255 / 35%);
+}
 .working {
   color: var(--muted);
   font-size: 12px;

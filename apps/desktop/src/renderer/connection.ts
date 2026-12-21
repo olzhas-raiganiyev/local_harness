@@ -41,6 +41,8 @@ export interface Snapshot {
   threads: Thread[];
   currentId: string | null;
   views: Record<string, ThreadView>;
+  /** Текст для поля ввода (после отката к сообщению — его текст). */
+  draft: string | null;
 }
 
 function infoFromUrl(): ConnInfo | null {
@@ -55,7 +57,14 @@ function infoFromUrl(): ConnInfo | null {
  * Обрыв связи → переподключение с паузой → thread/resume + thread/events {after: lastSeq}.
  */
 export class HarnessStore {
-  private snap: Snapshot = { status: "connecting", error: null, threads: [], currentId: null, views: {} };
+  private snap: Snapshot = {
+    status: "connecting",
+    error: null,
+    threads: [],
+    currentId: null,
+    views: {},
+    draft: null,
+  };
   private readonly listeners = new Set<() => void>();
   private client: RpcClient | null = null;
   private readonly resolvers = new Map<string, (d: ApprovalDecision) => void>();
@@ -181,6 +190,34 @@ export class HarnessStore {
     const id = this.snap.currentId;
     if (!id) return;
     await this.need().request("turn/start", { threadId: id, text, mode });
+  }
+
+  /** Rewind (P2-05): файлы и история — к состоянию до элемента; текст сообщения — в поле ввода. */
+  async rewind(itemId: string): Promise<string | undefined> {
+    const id = this.snap.currentId;
+    if (!id) return;
+    const r = await this.need().request("thread/rewind", { threadId: id, itemId });
+    if (r.text !== undefined) this.set({ draft: r.text });
+    return r.warning;
+  }
+
+  /** Fork (P2-05): ветка с историей до элемента (без него) — открывается сразу. */
+  async fork(itemId?: string): Promise<void> {
+    const id = this.snap.currentId;
+    if (!id) return;
+    const { thread } = await this.need().request("thread/fork", {
+      threadId: id,
+      ...(itemId ? { fromItemId: itemId } : {}),
+    });
+    this.set({ views: { ...this.snap.views, [thread.id]: emptyView(thread) }, currentId: thread.id });
+    await this.sync(thread.id);
+    await this.refreshThreads();
+  }
+
+  takeDraft(): string | null {
+    const d = this.snap.draft;
+    if (d !== null) this.set({ draft: null });
+    return d;
   }
 
   async interrupt(): Promise<void> {

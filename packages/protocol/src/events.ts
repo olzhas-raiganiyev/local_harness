@@ -41,6 +41,14 @@ export const DurableEvent = z.discriminatedUnion("type", [
   }),
   z.object({ ...durableBase, type: z.literal("item/started"), item: Item }),
   z.object({ ...durableBase, type: z.literal("item/completed"), item: Item }),
+  /** История обрезана: элемент `itemId` и всё после него убраны (P2-05, Rewind). */
+  z.object({
+    ...durableBase,
+    type: z.literal("thread/rewound"),
+    itemId: ItemId,
+    /** Снимок, к которому вернулись файлы (если откатывались). */
+    tree: z.string().optional(),
+  }),
   z.object({
     ...durableBase,
     type: z.literal("approval/resolved"),

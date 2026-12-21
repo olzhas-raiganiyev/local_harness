@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "local_harness protocol",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -28,6 +28,15 @@
       },
       "result": {
         "$ref": "#/$defs/ThreadForkResult"
+      },
+      "kind": "request"
+    },
+    "thread/rewind": {
+      "params": {
+        "$ref": "#/$defs/ThreadRewindParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ThreadRewindResult"
       },
       "kind": "request"
     },
@@ -648,6 +657,59 @@
             "files",
             "text"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "threadId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turnId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "type": {
+              "type": "string",
+              "const": "snapshot"
+            },
+            "beforeItemId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "turn",
+                "tool"
+              ]
+            },
+            "tree": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40,64}$"
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "threadId",
+            "turnId",
+            "createdAt",
+            "type",
+            "beforeItemId",
+            "reason"
+          ]
         }
       ]
     },
@@ -959,6 +1021,43 @@
             },
             "type": {
               "type": "string",
+              "const": "thread/rewound"
+            },
+            "itemId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tree": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "seq",
+            "threadId",
+            "at",
+            "type",
+            "itemId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "threadId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "type": {
+              "type": "string",
               "const": "approval/resolved"
             },
             "requestId": {
@@ -1233,6 +1332,50 @@
       },
       "required": [
         "thread"
+      ]
+    },
+    "ThreadRewindParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "threadId",
+        "itemId"
+      ]
+    },
+    "ThreadRewindResult": {
+      "type": "object",
+      "properties": {
+        "filesRestored": {
+          "type": "boolean"
+        },
+        "tree": {
+          "type": "string"
+        },
+        "backup": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "warning": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "filesRestored"
       ]
     },
     "ThreadArchiveParams": {

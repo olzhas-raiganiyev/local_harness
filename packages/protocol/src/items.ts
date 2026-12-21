@@ -147,6 +147,23 @@ export const InstructionsItem = z.object({
   text: z.string(),
 });
 
+/**
+ * Точка восстановления (P2-05, D-051): снимок файлов папки в теневом git до элемента `beforeItemId`
+ * (сообщения пользователя — начало хода, или изменяющего вызова). `tree` — хэш дерева git;
+ * `error` — снимок не удался (откат через эту точку файлы не вернёт).
+ */
+export const SnapshotItem = z.object({
+  ...itemBase,
+  type: z.literal("snapshot"),
+  beforeItemId: ItemId,
+  reason: z.enum(["turn", "tool"]),
+  tree: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
+  error: z.string().optional(),
+});
+
 export const Item = z.discriminatedUnion("type", [
   UserMessageItem,
   AgentMessageItem,
@@ -156,6 +173,7 @@ export const Item = z.discriminatedUnion("type", [
   ApprovalRequestItem,
   CompactionItem,
   InstructionsItem,
+  SnapshotItem,
 ]);
 export type Item = z.infer<typeof Item>;
 export type ItemType = Item["type"];

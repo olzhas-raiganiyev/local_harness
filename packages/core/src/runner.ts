@@ -34,6 +34,7 @@ import {
 import { buildMessages, PLACEHOLDER_IN_ARGS } from "./history.js";
 import { newId } from "./ids.js";
 import { fileRefs, type InstructionSource, renderSnapshot, renderUpdate } from "./instructions.js";
+import { MUTATING_TOOLS, type Snapshots } from "./snapshots.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
 import type { ApprovalHandler, ToolContext, ToolHost, ToolInvocation } from "./tool-host.js";
 
@@ -112,6 +113,19 @@ export interface RunnerOptions {
    * (порог ~60% окна). По умолчанию выключена; openHarness включает её сам.
    */
   compaction?: boolean | Partial<CompactionPolicy>;
+  /**
+   * Теневые снимки папки (P2-05): до каждого хода и перед изменяющим вызовом. Без них Rewind
+   * обрезает только историю.
+   */
+  snapshots?: Snapshots;
+}
+
+export interface RewindResult {
+  filesRestored: boolean;
+  tree?: string;
+  backup?: string;
+  text?: string;
+  warning?: string;
 }
 
 export interface StepInfo {
@@ -268,7 +282,9 @@ export class Runner {
     try {
       await this.syncInstructions(thread, turn.id);
       for (let step = 1; ; step++) {
-        this.store.consumeInbox(turn.id, step);
+        const consumed = this.store.consumeInbox(turn.id, step);
+        const first = consumed.find((i) => i.type === "userMessage");
+        if (step === 1 && first) await this.snapshot(run, step, first.id, "turn");
         const outcome = await this.modelStep(run, step);
         if (run.ac.signal.aborted) {
           this.store.finishTurn(turn.id, "interrupted");
@@ -620,6 +636,9 @@ export class Runner {
       }
     }
 
+    // точка восстановления до побочных эффектов (P2-05)
+    if (MUTATING_TOOLS.has(item.tool)) await this.snapshot(run, step, item.id, "tool");
+
     // persist-before-execute: статус running на диске до любых побочных эффектов
     const running: ToolCallItem = { ...item, status: "running" };
     this.store.updateItem(running);
@@ -657,6 +676,85 @@ export class Runner {
       const content = ac.signal.aborted ? MSG_INTERRUPTED_DURING : `Ошибка инструмента: ${describeError(e)}`;
       this.store.completeItem({ ...running, status: "failed", content });
     }
+  }
+
+  /** Снимок папки треда в журнал. Ошибка не валит ход: пишется snapshot с error. */
+  private async snapshot(
+    run: TurnRun,
+    step: number,
+    beforeItemId: string,
+    reason: "turn" | "tool",
+  ): Promise<void> {
+    const snaps = this.opts.snapshots;
+    if (!snaps) return;
+    const { thread, turnId } = run;
+    let extra: { tree: string } | { error: string };
+    try {
+      extra = { tree: await snaps.take(thread.cwd) };
+    } catch (e) {
+      extra = { error: describeError(e) };
+      this.opts.onError?.(e);
+    }
+    this.store.recordItem(
+      {
+        id: newId("itm"),
+        threadId: thread.id,
+        turnId,
+        createdAt: new Date().toISOString(),
+        type: "snapshot",
+        beforeItemId,
+        reason,
+        ...extra,
+      },
+      step,
+    );
+  }
+
+  /**
+   * Rewind (P2-05): файлы — к снимку до `itemId` (ближайшая точка восстановления не раньше
+   * него), история — без `itemId` и всего после. Сначала файлы: не удалось — история не трогается.
+   */
+  async rewind(threadId: string, itemId: string, opts: { files?: boolean } = {}): Promise<RewindResult> {
+    const thread = this.store.getThread(threadId);
+    if (!thread) throw new Error(`Тред ${threadId} не найден`);
+    if (this.active.has(threadId) || this.store.activeTurn(threadId) || this.store.nextQueuedTurn(threadId)) {
+      throw new Error("Откат невозможен, пока идёт ход или есть ходы в очереди: прерви их");
+    }
+    const hist = this.store.history(threadId);
+    const at = hist.findIndex((e) => e.item.id === itemId);
+    if (at < 0) throw new Error(`Элемент ${itemId} не найден в треде ${threadId}`);
+    const index = new Map(hist.map((e, i) => [e.item.id, i]));
+    let point: Extract<Item, { type: "snapshot" }> | undefined;
+    let pointAt = Number.POSITIVE_INFINITY;
+    for (const { item } of hist) {
+      if (item.type !== "snapshot") continue;
+      const b = index.get(item.beforeItemId) ?? -1;
+      if (b >= at && b < pointAt) {
+        point = item;
+        pointAt = b;
+      }
+    }
+    const result: RewindResult = { filesRestored: false };
+    if (opts.files !== false && point) {
+      if (!point.tree) {
+        result.warning = `Файлы не возвращены: снимок не удался (${point.error ?? "нет снимка"})`;
+      } else if (!this.opts.snapshots) {
+        result.warning = "Файлы не возвращены: снимки выключены";
+      } else {
+        result.backup = await this.opts.snapshots.restore(thread.cwd, point.tree);
+        result.filesRestored = true;
+        result.tree = point.tree;
+      }
+    }
+    const r = this.store.rewindThread(threadId, itemId, result.filesRestored ? result.tree : undefined);
+    if (r.text !== undefined) result.text = r.text;
+    this.calib.delete(threadId);
+    return result;
+  }
+
+  /** Fork (P2-05): новый тред с копией истории до `fromItemId`; файлы не трогаются. */
+  fork(threadId: string, fromItemId?: string): Thread {
+    return this.store.forkThread(threadId, fromItemId);
   }
 
   private async askApproval(run: TurnRun, step: number, action: ApprovalAction): Promise<ApprovalDecision> {

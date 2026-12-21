@@ -18,9 +18,25 @@ export const ClientRequests = {
     params: z.object({ threadId: ThreadId }),
     result: z.object({ thread: Thread, lastSeq: z.number().int().nonnegative() }),
   },
+  /** Новый тред в той же папке с копией истории до `fromItemId` (не включая); без него — всей. */
   "thread/fork": {
     params: z.object({ threadId: ThreadId, fromItemId: ItemId.optional() }),
     result: z.object({ thread: Thread }),
+  },
+  /**
+   * Rewind (P2-05): убрать из истории `itemId` и всё после него; `files` (по умолчанию да) —
+   * вернуть файлы папки к состоянию до этого элемента. `text` — текст убранного сообщения
+   * пользователя (UI подставит его в поле ввода); `backup` — снимок до отката (отменить откат).
+   */
+  "thread/rewind": {
+    params: z.object({ threadId: ThreadId, itemId: ItemId, files: z.boolean().default(true) }),
+    result: z.object({
+      filesRestored: z.boolean(),
+      tree: z.string().optional(),
+      backup: z.string().optional(),
+      text: z.string().optional(),
+      warning: z.string().optional(),
+    }),
   },
   "thread/archive": {
     params: z.object({ threadId: ThreadId }),

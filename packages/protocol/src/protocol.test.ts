@@ -211,6 +211,51 @@ describe("уведомления и approvals", () => {
   });
 });
 
+describe("снимки и Rewind (P2-05, 0.5.0)", () => {
+  const b = { threadId: "t1", turnId: "u1", createdAt: AT };
+  it("элемент snapshot: с деревом и с ошибкой; плохой хэш — нет", () => {
+    roundtrip(Item, {
+      ...b,
+      id: "s1",
+      type: "snapshot",
+      beforeItemId: "i1",
+      reason: "turn",
+      tree: "a".repeat(40),
+    });
+    roundtrip(Item, {
+      ...b,
+      id: "s2",
+      type: "snapshot",
+      beforeItemId: "i4",
+      reason: "tool",
+      error: "git не найден",
+    });
+    expect(
+      Item.safeParse({ ...b, id: "s3", type: "snapshot", beforeItemId: "i1", reason: "turn", tree: "xyz" })
+        .success,
+    ).toBe(false);
+  });
+  it("событие thread/rewound и метод thread/rewind", () => {
+    roundtrip(DurableEvent, {
+      seq: 9,
+      threadId: "t1",
+      at: AT,
+      type: "thread/rewound",
+      itemId: "i3",
+      tree: "b".repeat(40),
+    });
+    const m = ClientRequests["thread/rewind"];
+    expect(m.params.parse({ threadId: "t1", itemId: "i3" })).toEqual({
+      threadId: "t1",
+      itemId: "i3",
+      files: true,
+    });
+    expect(m.result.safeParse({ filesRestored: true, tree: "b".repeat(40), text: "почини" }).success).toBe(
+      true,
+    );
+  });
+});
+
 describe("решение «всегда» (P2-04, 0.4.0)", () => {
   it("acceptAlways — допустимый ответ на approval/request", () => {
     expect(ServerRequests["approval/request"].result.safeParse({ decision: "acceptAlways" }).success).toBe(

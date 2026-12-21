@@ -91,6 +91,18 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
       next.approvals = rest;
       break;
     }
+    case "thread/rewound": {
+      // Rewind (P2-05): элемент и всё после него уходят; ходы без элементов — тоже
+      const at = v.order.indexOf(e.itemId);
+      if (at < 0) break;
+      const keep = v.order.slice(0, at);
+      next.order = keep;
+      next.items = Object.fromEntries(keep.map((id) => [id, v.items[id] as ItemView]));
+      const live = new Set(keep.map((id) => v.items[id]?.item.turnId));
+      next.turns = Object.fromEntries(Object.entries(v.turns).filter(([id]) => live.has(id)));
+      next.approvals = {};
+      break;
+    }
   }
   return next;
 }

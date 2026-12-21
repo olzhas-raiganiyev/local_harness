@@ -101,7 +101,7 @@
       "id": "P2-05",
       "phase": 2,
       "name": "Теневые снимки, Rewind и fork",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-06",

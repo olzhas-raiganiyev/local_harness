@@ -89,7 +89,7 @@ describe("RpcServer", () => {
       code: ErrorCode.ThreadNotFound,
     });
     await expect(client.request("thread/fork", { threadId: "thr_x" })).rejects.toMatchObject({
-      code: ErrorCode.MethodNotFound,
+      code: ErrorCode.ThreadNotFound,
     });
     await expect(client.request("bogus" as never, {} as never)).rejects.toMatchObject({
       code: ErrorCode.MethodNotFound,
