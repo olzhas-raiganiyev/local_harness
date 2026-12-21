@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import {
+  type AgentMode,
   type ApprovalDecision,
   DurableEvent,
   type Item,
@@ -78,6 +79,7 @@ interface ThreadRow {
   updated_at: string;
   archived: number;
   forked_from: string | null;
+  mode: string | null;
 }
 
 /**
@@ -117,7 +119,7 @@ export class SessionStore {
 
   // ───────────────────────── треды ─────────────────────────
 
-  createThread(p: { cwd: string; model: string; title?: string }): Thread {
+  createThread(p: { cwd: string; model: string; title?: string; mode?: AgentMode }): Thread {
     const at = this.iso();
     const thread: Thread = {
       id: newId("thr"),
@@ -127,16 +129,18 @@ export class SessionStore {
       createdAt: at,
       updatedAt: at,
       archived: false,
+      ...(p.mode === "plan" ? { mode: "plan" as const } : {}),
     };
     this.tx(() => {
       this.run(
-        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode) VALUES (?, ?, ?, ?, ?, ?, ?)",
         thread.id,
         thread.title,
         thread.cwd,
         thread.model,
         at,
         at,
+        p.mode ?? "build",
       );
       this.append(thread.id, { type: "thread/started", thread });
     });
@@ -149,6 +153,16 @@ export class SessionStore {
       this.run("UPDATE threads SET archived = 1, updated_at = ? WHERE id = ?", this.iso(), threadId);
       this.append(threadId, { type: "thread/archived" });
     });
+  }
+
+  /** Режим агента треда (P2-07): действует со следующего хода. */
+  setThreadMode(threadId: string, mode: AgentMode): Thread {
+    this.requireThread(threadId);
+    this.tx(() => {
+      this.run("UPDATE threads SET mode = ?, updated_at = ? WHERE id = ?", mode, this.iso(), threadId);
+      this.append(threadId, { type: "thread/modeChanged", mode });
+    });
+    return this.requireThread(threadId);
   }
 
   getThread(threadId: string): Thread | undefined {
@@ -468,6 +482,7 @@ export class SessionStore {
       updatedAt: at,
       archived: false,
       forkedFrom: { threadId, ...(fromItemId !== undefined ? { itemId: fromItemId } : {}) },
+      ...(src.mode === "plan" ? { mode: "plan" as const } : {}),
     };
     const ids = new Map<string, string>();
     for (const e of entries) ids.set(e.item.id, newId("itm"));
@@ -475,7 +490,7 @@ export class SessionStore {
     const mapId = (id: string) => ids.get(id) ?? id;
     this.tx(() => {
       this.run(
-        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, forked_from) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, forked_from, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         thread.id,
         thread.title,
         thread.cwd,
@@ -483,6 +498,7 @@ export class SessionStore {
         at,
         at,
         JSON.stringify(thread.forkedFrom),
+        thread.mode ?? "build",
       );
       this.append(thread.id, { type: "thread/started", thread });
       let openTurn: { old: string; status: Turn["status"] } | undefined;
@@ -733,6 +749,7 @@ function toThread(r: ThreadRow): Thread {
     updatedAt: r.updated_at,
     archived: r.archived === 1,
     ...(r.forked_from ? { forkedFrom: JSON.parse(r.forked_from) as NonNullable<Thread["forkedFrom"]> } : {}),
+    ...(r.mode === "plan" ? { mode: "plan" as const } : {}),
   };
 }
 

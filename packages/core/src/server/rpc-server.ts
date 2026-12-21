@@ -12,7 +12,15 @@ import {
   ServerRequests,
 } from "@harness/protocol";
 import type { Harness } from "../harness.js";
+import type { QuestionAnswer, QuestionRequest } from "../modes.js";
 import type { ApprovalRequest } from "../tool-host.js";
+
+function stripUndefined(a: { answer?: string | undefined; skipped?: boolean | undefined }): QuestionAnswer {
+  return {
+    ...(a.answer !== undefined ? { answer: a.answer } : {}),
+    ...(a.skipped !== undefined ? { skipped: a.skipped } : {}),
+  };
+}
 
 /** Канал текстовых сообщений к одному клиенту (WebSocket, память в тестах). */
 export interface ServerTransport {
@@ -70,6 +78,44 @@ export class ApprovalBroker {
   }
 }
 
+/**
+ * Посредник вопросов ask_user (P2-07): как одобрения — запрос всем клиентам треда, первый ответ
+ * побеждает, переподключившийся клиент получает висящий вопрос. Прерывание хода — skipped.
+ */
+export class QuestionBroker {
+  private readonly pending = new Map<
+    string,
+    { req: QuestionRequest; resolve: (a: QuestionAnswer) => void }
+  >();
+  private listener: ((req: QuestionRequest) => void) | undefined;
+
+  readonly request = (req: QuestionRequest, signal: AbortSignal): Promise<QuestionAnswer> =>
+    new Promise((resolve) => {
+      const done = (a: QuestionAnswer) => {
+        if (!this.pending.delete(req.requestId)) return;
+        resolve(a);
+      };
+      this.pending.set(req.requestId, { req, resolve: done });
+      signal.addEventListener("abort", () => done({ skipped: true }), { once: true });
+      this.listener?.(req);
+    });
+
+  onRequest(listener: (req: QuestionRequest) => void): void {
+    this.listener = listener;
+  }
+
+  resolve(requestId: string, answer: QuestionAnswer): boolean {
+    const p = this.pending.get(requestId);
+    if (!p) return false;
+    p.resolve(answer);
+    return true;
+  }
+
+  pendingFor(threadId: string): QuestionRequest[] {
+    return [...this.pending.values()].filter((p) => p.req.threadId === threadId).map((p) => p.req);
+  }
+}
+
 class Connection {
   readonly threads = new Set<string>();
   readonly transport: ServerTransport;
@@ -105,10 +151,29 @@ class Connection {
     this.send({ id: `srv-${this.nextId++}:${req.requestId}`, method: "approval/request", params });
   }
 
+  askQuestion(req: QuestionRequest): void {
+    const params: ServerParams<"question/ask"> = {
+      threadId: req.threadId,
+      turnId: req.turnId,
+      itemId: req.itemId,
+      requestId: req.requestId,
+      question: req.question,
+      ...(req.options ? { options: req.options } : {}),
+    };
+    this.send({ id: `srv-${this.nextId++}:${req.requestId}`, method: "question/ask", params });
+  }
+
   handleResponse(id: string, result: unknown): void {
     const requestId = id.split(":").slice(1).join(":");
+    if (!requestId) return;
+    // вопросы ask_user — requestId с префиксом qst_, одобрения — все остальные
+    if (requestId.startsWith("qst_")) {
+      const q = ServerRequests["question/ask"].result.safeParse(result);
+      if (q.success) this.server.questions.resolve(requestId, stripUndefined(q.data));
+      return;
+    }
     const parsed = ServerRequests["approval/request"].result.safeParse(result);
-    if (requestId && parsed.success) this.server.approvals.resolve(requestId, parsed.data.decision);
+    if (parsed.success) this.server.approvals.resolve(requestId, parsed.data.decision);
   }
 }
 
@@ -118,13 +183,18 @@ class Connection {
  */
 export class RpcServer {
   readonly approvals: ApprovalBroker;
+  readonly questions: QuestionBroker;
   private readonly h: Harness;
   private readonly connections = new Set<Connection>();
   private readonly offs: Array<() => void> = [];
 
-  constructor(harness: Harness, approvals: ApprovalBroker) {
+  constructor(harness: Harness, approvals: ApprovalBroker, questions: QuestionBroker = new QuestionBroker()) {
     this.h = harness;
     this.approvals = approvals;
+    this.questions = questions;
+    questions.onRequest((req) => {
+      for (const c of this.connections) if (c.threads.has(req.threadId)) c.askQuestion(req);
+    });
     this.offs.push(harness.store.subscribe((e) => this.broadcast(e.threadId, "thread/event", e)));
     this.offs.push(harness.runner.onDelta((d: ItemDelta) => this.broadcast(d.threadId, "item/delta", d)));
     approvals.onRequest((req) => {
@@ -160,6 +230,7 @@ export class RpcServer {
     conn.threads.add(threadId);
     // висящие одобрения доходят и до клиента, подключившегося после запроса (переподключение UI)
     if (fresh) for (const req of this.approvals.pendingFor(threadId)) conn.askApproval(req);
+    if (fresh) for (const req of this.questions.pendingFor(threadId)) conn.askQuestion(req);
   }
 
   private async receive(conn: Connection, text: string): Promise<void> {
@@ -265,6 +336,11 @@ export class RpcServer {
         } catch (e) {
           throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
         }
+      }
+      case "thread/setMode": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        return { thread: store.setThreadMode(p.threadId, p.mode) };
       }
       case "thread/archive": {
         const p = this.params(method, raw);

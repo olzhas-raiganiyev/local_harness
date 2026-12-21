@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DurableEvent, ItemDelta } from "./events.js";
-import { Item, type Thread } from "./items.js";
+import { Item, Thread } from "./items.js";
 import { protocolJsonSchema } from "./json-schema.js";
 import { RpcMessage, RpcRequest } from "./jsonrpc.js";
 import {
@@ -208,6 +208,39 @@ describe("уведомления и approvals", () => {
       expect(result.safeParse({ decision: d }).success).toBe(true);
     }
     expect(result.safeParse({ decision: "maybe" }).success).toBe(false);
+  });
+});
+
+describe("режимы и ask_user (P2-07, 0.7.0)", () => {
+  it("режим треда, смена режима, вопрос пользователю", () => {
+    expect(Thread.safeParse({ ...thread, mode: "plan" }).success).toBe(true);
+    expect(Thread.safeParse({ ...thread, mode: "yolo" }).success).toBe(false);
+    roundtrip(Item, {
+      threadId: "t1",
+      turnId: "u1",
+      createdAt: AT,
+      id: "m1",
+      type: "modeSwitch",
+      mode: "plan",
+      text: "[Режим «план»]",
+    });
+    roundtrip(DurableEvent, { seq: 3, threadId: "t1", at: AT, type: "thread/modeChanged", mode: "build" });
+    expect(ClientRequests["thread/setMode"].params.safeParse({ threadId: "t1", mode: "plan" }).success).toBe(
+      true,
+    );
+    const q = ServerRequests["question/ask"];
+    expect(
+      q.params.safeParse({
+        threadId: "t1",
+        turnId: "u1",
+        itemId: "i1",
+        requestId: "qst_1",
+        question: "Какую базу?",
+        options: ["SQLite"],
+      }).success,
+    ).toBe(true);
+    expect(q.result.safeParse({ answer: "SQLite" }).success).toBe(true);
+    expect(q.result.safeParse({ skipped: true }).success).toBe(true);
   });
 });
 

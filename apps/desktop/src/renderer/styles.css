@@ -376,7 +376,69 @@ button.wide {
 }
 .composer-actions {
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.composer-buttons {
+  display: flex;
   gap: 8px;
+}
+/* Режим агента (P2-07) */
+.mode-switch {
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.mode-btn {
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+  padding: 3px 10px;
+  background: transparent;
+  color: var(--muted);
+}
+.mode-btn.on {
+  background: var(--accent);
+  color: #fff;
+}
+/* Вопрос агента (ask_user, P2-07) */
+.question {
+  max-width: 760px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.question-pending {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.question-head {
+  font-weight: 600;
+}
+.question-text {
+  white-space: pre-wrap;
+}
+.question-form {
+  display: flex;
+  gap: 8px;
+}
+.question-form input {
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
 }
 
 /* ── Review-панель (P2-06) ───────────────────────────────────────────── */

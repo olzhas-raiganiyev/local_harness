@@ -11,6 +11,9 @@ export const RUN_HELP = `harness run "<задача>" [опции]
   --model <ключ>       модель (по умолчанию — загруженная в LM Studio)
   --effort <уровень>   none | minimal | low | medium | high | xhigh
   --max-steps <n>      лимит шагов модели (по умолчанию 25)
+  --mode <build|plan>  режим агента: plan — только изучить и спланировать (без записи файлов;
+                       bash в CLI недоступен — его некому одобрить); build — обычная работа
+  --plan               то же, что --mode plan
   --base-url <url>     сервер модели (или HARNESS_BASE_URL)
   --db <путь>          база сессий (по умолчанию $HARNESS_HOME/state.db)
   --json               события JSONL в stdout вместо текста
@@ -40,6 +43,8 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
       "base-url": { type: "string" },
       db: { type: "string" },
       json: { type: "boolean" },
+      mode: { type: "string" },
+      plan: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -50,6 +55,9 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
   const text = positionals.join(" ").trim();
   if (!text) throw new UsageError('Нужна задача: harness run "что сделать"');
   const effort = parseEffort(values.effort);
+  const mode = values.plan ? "plan" : (values.mode ?? undefined);
+  if (mode !== undefined && mode !== "build" && mode !== "plan")
+    throw new UsageError("--mode: build или plan");
   const maxSteps = parsePositiveInt("max-steps", values["max-steps"]);
   const cfg = commonConfig(values, deps.env);
   const cwd = resolve(deps.cwd, values.cwd ?? ".");
@@ -81,10 +89,17 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
     if (threadId) {
       const t = h.store.getThread(threadId);
       if (!t) throw new UsageError(`Тред ${threadId} не найден в ${cfg.dbPath}`);
+      if (mode && (t.mode ?? "build") !== mode) h.store.setThreadMode(threadId, mode);
     } else {
-      threadId = h.store.createThread({ cwd, model: h.model, title: text.slice(0, 80) }).id;
+      threadId = h.store.createThread({
+        cwd,
+        model: h.model,
+        title: text.slice(0, 80),
+        ...(mode ? { mode } : {}),
+      }).id;
     }
-    if (!values.json) io.err(`${h.model} · reasoning=${h.reasoningEffort} · ${cwd}\n`);
+    const shownMode = h.store.getThread(threadId)?.mode ?? "build";
+    if (!values.json) io.err(`${h.model} · reasoning=${h.reasoningEffort} · режим ${shownMode} · ${cwd}\n`);
 
     let interrupts = 0;
     const tid = threadId;

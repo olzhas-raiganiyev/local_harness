@@ -63,6 +63,8 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX items_by_thread ON items(thread_id, ord);
   `,
+  // P2-07: режим агента треда (build / plan)
+  `ALTER TABLE threads ADD COLUMN mode TEXT NOT NULL DEFAULT 'build';`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

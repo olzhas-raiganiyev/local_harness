@@ -1,4 +1,5 @@
 import {
+  type AgentMode,
   type ApprovalDecision,
   connectWebSocket,
   type DurableEvent,
@@ -9,12 +10,17 @@ import {
 import {
   type ApprovalRequest,
   addApproval,
+  addQuestion,
   applyDelta,
   applyEvent,
   emptyView,
+  type QuestionRequest,
   removeApproval,
+  removeQuestion,
   type ThreadView,
 } from "./state.js";
+
+type Answer = { answer?: string; skipped?: boolean };
 
 export interface ConnInfo {
   url: string;
@@ -68,6 +74,7 @@ export class HarnessStore {
   private readonly listeners = new Set<() => void>();
   private client: RpcClient | null = null;
   private readonly resolvers = new Map<string, (d: ApprovalDecision) => void>();
+  private readonly answers = new Map<string, (a: Answer) => void>();
   private attempt = 0;
   private stopped = false;
 
@@ -119,10 +126,12 @@ export class HarnessStore {
     client.onNotification("thread/event", (e) => this.onEvent(e));
     client.onNotification("item/delta", (d) => this.setView(d.threadId, (v) => applyDelta(v, d)));
     client.onServerRequest("approval/request", (req) => this.onApproval(req));
+    client.onServerRequest("question/ask", (req) => this.onQuestion(req));
     client.onClose(() => {
       if (this.client !== client || this.stopped) return;
       this.client = null;
       this.resolvers.clear();
+      this.answers.clear();
       this.set({ status: "reconnecting", error: "Связь с демоном потеряна" });
       void this.start();
     });
@@ -144,6 +153,28 @@ export class HarnessStore {
     return new Promise((resolve) => {
       this.resolvers.set(req.requestId, (decision) => resolve({ decision }));
     });
+  }
+
+  private onQuestion(req: QuestionRequest): Promise<Answer> {
+    this.setView(req.threadId, (v) => addQuestion(v, req));
+    return new Promise((resolve) => {
+      this.answers.set(req.requestId, resolve);
+    });
+  }
+
+  /** Ответ на вопрос агента (ask_user, P2-07); skipped — не отвечать, агент решит сам. */
+  answerQuestion(threadId: string, requestId: string, a: Answer): void {
+    const r = this.answers.get(requestId);
+    this.answers.delete(requestId);
+    this.setView(threadId, (v) => removeQuestion(v, requestId));
+    r?.(a);
+  }
+
+  /** Режим агента треда (P2-07): действует со следующего хода. */
+  async setMode(mode: AgentMode): Promise<void> {
+    const id = this.snap.currentId;
+    if (!id) return;
+    await this.need().request("thread/setMode", { threadId: id, mode });
   }
 
   answerApproval(threadId: string, requestId: string, decision: ApprovalDecision): void {

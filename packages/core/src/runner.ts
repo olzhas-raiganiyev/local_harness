@@ -13,6 +13,7 @@ import {
   validateToolArgs,
 } from "@harness/model";
 import type {
+  AgentMode,
   ApprovalAction,
   ApprovalDecision,
   Item,
@@ -21,7 +22,7 @@ import type {
   Turn,
   TurnMode,
 } from "@harness/protocol";
-import { DEFAULT_OUTPUT_LIMIT, truncateToFit } from "@harness/tools";
+import { alwaysPattern, DEFAULT_OUTPUT_LIMIT, truncateToFit } from "@harness/tools";
 import {
   type CompactionPolicy,
   chooseKeepFrom,
@@ -34,9 +35,19 @@ import {
 import { buildMessages, PLACEHOLDER_IN_ARGS } from "./history.js";
 import { newId } from "./ids.js";
 import { fileRefs, type InstructionSource, renderSnapshot, renderUpdate } from "./instructions.js";
+import {
+  ASK_USER,
+  answerText,
+  askUserSchema,
+  MODE_TEXT,
+  MSG_NO_USER,
+  MSG_PLAN_BLOCKED,
+  PLAN_HIDDEN_TOOLS,
+  type QuestionHandler,
+} from "./modes.js";
 import { type FileDiff, MUTATING_TOOLS, type Snapshots } from "./snapshots.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
-import type { ApprovalHandler, ToolContext, ToolHost, ToolInvocation } from "./tool-host.js";
+import type { ApprovalHandler, PermissionCheck, ToolContext, ToolHost, ToolInvocation } from "./tool-host.js";
 
 type ToolCallItem = Extract<Item, { type: "toolCall" }>;
 type TextItem = Extract<Item, { type: "agentMessage" | "reasoning" }>;
@@ -118,6 +129,8 @@ export interface RunnerOptions {
    * обрезает только историю.
    */
   snapshots?: Snapshots;
+  /** Вопросы пользователю (инструмент ask_user, P2-07). Без обработчика инструмента у модели нет. */
+  askUser?: QuestionHandler;
 }
 
 export interface RewindResult {
@@ -147,6 +160,8 @@ interface TurnRun {
   nudges: number;
   nudge: string | undefined;
   maxSteps: number;
+  /** Режим агента на этот ход (P2-07). */
+  mode: AgentMode;
   /** Калибровка оценки токенов по последнему ответу сервера: символов и токенов промпта. */
   calib?: { chars: number; tokens: number } | undefined;
 }
@@ -276,11 +291,13 @@ export class Runner {
       nudges: 0,
       nudge: undefined,
       maxSteps,
+      mode: thread.mode ?? "build",
       calib: this.calib.get(thread.id),
     };
     this.active.set(thread.id, run);
     try {
       await this.syncInstructions(thread, turn.id);
+      this.syncMode(run);
       for (let step = 1; ; step++) {
         const consumed = this.store.consumeInbox(turn.id, step);
         const first = consumed.find((i) => i.type === "userMessage");
@@ -438,7 +455,7 @@ export class Runner {
   private async modelStep(run: TurnRun, step: number): Promise<"done" | "continue"> {
     const { thread, turnId } = run;
     const last = step >= run.maxSteps;
-    const schemas = this.tools.schemas();
+    const schemas = this.schemasFor(run);
     const system =
       typeof this.opts.systemPrompt === "function" ? this.opts.systemPrompt(thread) : this.opts.systemPrompt;
 
@@ -594,6 +611,10 @@ export class Runner {
       return;
     }
     const schema = schemas.find((s) => s.name === item.tool);
+    if (!schema && run.mode === "plan" && PLAN_HIDDEN_TOOLS.has(item.tool)) {
+      fail(MSG_PLAN_BLOCKED, true);
+      return;
+    }
     if (!schema) {
       fail(`Нет инструмента «${item.tool}». Доступны: ${schemas.map((s) => s.name).join(", ")}.`, true);
       return;
@@ -601,6 +622,10 @@ export class Runner {
     const check = validateToolArgs({ id: item.callId, name: item.tool, arguments: item.arguments }, schema);
     if (!check.ok) {
       fail(check.error, true);
+      return;
+    }
+    if (item.tool === ASK_USER) {
+      await this.askUser(run, step, item, check.args);
       return;
     }
     const call: ToolInvocation = { callId: item.callId, name: item.tool, args: check.args };
@@ -611,12 +636,17 @@ export class Runner {
       : ((a) => (a ? { action: "ask" as const, request: a } : { action: "allow" as const }))(
           this.tools.approval?.(call, base) ?? null,
         );
-    if (verdict.action === "deny") {
-      fail(verdict.reason);
+    // режим «план»: bash — всегда с одобрением (если правила не запрещают его совсем)
+    const effective: PermissionCheck =
+      run.mode === "plan" && item.tool === "bash" && verdict.action === "allow"
+        ? { action: "ask", request: planBashRequest(String(call.args.command ?? "")) }
+        : verdict;
+    if (effective.action === "deny") {
+      fail(effective.reason);
       return;
     }
-    if (verdict.action === "ask") {
-      const action = verdict.request;
+    if (effective.action === "ask") {
+      const action = effective.request;
       const decision = await this.askApproval(run, step, action);
       if (decision === "acceptAlways" && action.rule) {
         try {
@@ -674,6 +704,75 @@ export class Runner {
       }
     } catch (e) {
       const content = ac.signal.aborted ? MSG_INTERRUPTED_DURING : `Ошибка инструмента: ${describeError(e)}`;
+      this.store.completeItem({ ...running, status: "failed", content });
+    }
+  }
+
+  /** Инструменты для модели на этот ход: в «плане» без записи; ask_user — в конце, если есть UI. */
+  private schemasFor(run: TurnRun): ToolSchema[] {
+    let s = this.tools.schemas();
+    if (run.mode === "plan") s = s.filter((x) => !PLAN_HIDDEN_TOOLS.has(x.name));
+    return this.opts.askUser ? [...s, askUserSchema] : s;
+  }
+
+  /** Режим изменился с прошлого хода — служебное сообщение в историю (префикс не трогаем). */
+  private syncMode(run: TurnRun): void {
+    let last: AgentMode = "build";
+    for (const { item } of this.store.history(run.thread.id))
+      if (item.type === "modeSwitch") last = item.mode;
+    if (last === run.mode) return;
+    this.store.recordItem(
+      {
+        id: newId("itm"),
+        threadId: run.thread.id,
+        turnId: run.turnId,
+        createdAt: new Date().toISOString(),
+        type: "modeSwitch",
+        mode: run.mode,
+        text: MODE_TEXT[run.mode],
+      },
+      0,
+    );
+  }
+
+  /** ask_user: вопрос клиенту, ход ждёт ответа; прерывание хода — вопрос снимается. */
+  private async askUser(
+    run: TurnRun,
+    _step: number,
+    item: ToolCallItem,
+    args: Record<string, unknown>,
+  ): Promise<void> {
+    const running: ToolCallItem = { ...item, status: "running" };
+    this.store.updateItem(running);
+    const handler = this.opts.askUser;
+    if (!handler) {
+      this.store.completeItem({ ...running, status: "failed", content: MSG_NO_USER });
+      return;
+    }
+    const options = Array.isArray(args.options) ? args.options.map(String).filter(Boolean).slice(0, 6) : [];
+    try {
+      const a = await raceAbort(
+        handler(
+          {
+            threadId: run.thread.id,
+            turnId: run.turnId,
+            itemId: item.id,
+            requestId: newId("qst"),
+            question: String(args.question ?? ""),
+            ...(options.length ? { options } : {}),
+          },
+          run.ac.signal,
+        ),
+        run.ac.signal,
+      );
+      this.store.completeItem({
+        ...running,
+        status: "completed",
+        content: answerText(a),
+        metadata: { answer: a.answer ?? null, skipped: Boolean(a.skipped) },
+      });
+    } catch (e) {
+      const content = run.ac.signal.aborted ? MSG_INTERRUPTED_DURING : `Вопрос не задан: ${describeError(e)}`;
       this.store.completeItem({ ...running, status: "failed", content });
     }
   }
@@ -909,4 +1008,15 @@ function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
       },
     );
   });
+}
+
+/** Карточка одобрения bash в режиме «план» (правила вызов разрешили бы, но план — только с вопросом). */
+function planBashRequest(command: string): ApprovalAction {
+  const c = command.trim();
+  return {
+    kind: "command",
+    summary: `bash (режим «план»): ${c.length > 120 ? `${c.slice(0, 120)}…` : c}`,
+    detail: c,
+    rule: `bash:${alwaysPattern("bash", c)}`,
+  };
 }

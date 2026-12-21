@@ -25,6 +25,7 @@ export interface TurnView {
 }
 
 export type ApprovalRequest = ServerParams<"approval/request">;
+export type QuestionRequest = ServerParams<"question/ask">;
 
 export interface ThreadView {
   thread: Thread;
@@ -35,10 +36,12 @@ export interface ThreadView {
   turns: Record<string, TurnView>;
   /** Запросы одобрения, ждущие ответа (requestId → запрос). */
   approvals: Record<string, ApprovalRequest>;
+  /** Вопросы агента (ask_user), ждущие ответа (requestId → вопрос). */
+  questions: Record<string, QuestionRequest>;
 }
 
 export function emptyView(thread: Thread): ThreadView {
-  return { thread, lastSeq: 0, items: {}, order: [], turns: {}, approvals: {} };
+  return { thread, lastSeq: 0, items: {}, order: [], turns: {}, approvals: {}, questions: {} };
 }
 
 export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
@@ -66,8 +69,14 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
       next.approvals = Object.fromEntries(
         Object.entries(v.approvals).filter(([, a]) => a.turnId !== e.turnId),
       );
+      next.questions = Object.fromEntries(
+        Object.entries(v.questions).filter(([, q]) => q.turnId !== e.turnId),
+      );
       break;
     }
+    case "thread/modeChanged":
+      next.thread = { ...v.thread, mode: e.mode };
+      break;
     case "item/started": {
       const prev = v.items[e.item.id];
       next.items = {
@@ -101,6 +110,7 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
       const live = new Set(keep.map((id) => v.items[id]?.item.turnId));
       next.turns = Object.fromEntries(Object.entries(v.turns).filter(([id]) => live.has(id)));
       next.approvals = {};
+      next.questions = {};
       break;
     }
   }
@@ -123,6 +133,21 @@ export function addApproval(v: ThreadView, req: ApprovalRequest): ThreadView {
 export function removeApproval(v: ThreadView, requestId: string): ThreadView {
   const { [requestId]: _gone, ...rest } = v.approvals;
   return { ...v, approvals: rest };
+}
+
+export function addQuestion(v: ThreadView, req: QuestionRequest): ThreadView {
+  if (req.threadId !== v.thread.id) return v;
+  return { ...v, questions: { ...v.questions, [req.requestId]: req } };
+}
+
+export function removeQuestion(v: ThreadView, requestId: string): ThreadView {
+  const { [requestId]: _gone, ...rest } = v.questions;
+  return { ...v, questions: rest };
+}
+
+/** Висящий вопрос для элемента toolCall ask_user. */
+export function questionFor(v: ThreadView, itemId: string): QuestionRequest | undefined {
+  return Object.values(v.questions).find((q) => q.itemId === itemId);
 }
 
 /** Идущий ход (для кнопок «Стоп» и «Вмешаться»). */

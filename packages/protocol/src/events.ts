@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AgentMode,
   ApprovalDecision,
   Item,
   ItemId,
@@ -41,6 +42,8 @@ export const DurableEvent = z.discriminatedUnion("type", [
   }),
   z.object({ ...durableBase, type: z.literal("item/started"), item: Item }),
   z.object({ ...durableBase, type: z.literal("item/completed"), item: Item }),
+  /** Режим агента изменён (P2-07): действует со следующего хода. */
+  z.object({ ...durableBase, type: z.literal("thread/modeChanged"), mode: AgentMode }),
   /** История обрезана: элемент `itemId` и всё после него убраны (P2-05, Rewind). */
   z.object({
     ...durableBase,

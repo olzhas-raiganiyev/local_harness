@@ -1,4 +1,4 @@
-import type { ApprovalDecision, Item, TurnMode } from "@harness/protocol";
+import type { AgentMode, ApprovalDecision, Item, TurnMode } from "@harness/protocol";
 import {
   Fragment,
   type KeyboardEvent,
@@ -18,6 +18,7 @@ import {
   DECISION_LABEL,
   type ItemView,
   itemText,
+  questionFor,
   type ThreadView,
 } from "./state.js";
 
@@ -183,7 +184,12 @@ function Chat({ view, store }: { view: ThreadView; store: HarnessStore }) {
         {turn?.status === "running" ? <div className="working">агент работает…</div> : null}
         <div ref={bottom} />
       </section>
-      <Composer busy={Boolean(turn)} store={store} disabled={view.thread.archived} />
+      <Composer
+        busy={Boolean(turn)}
+        store={store}
+        disabled={view.thread.archived}
+        mode={view.thread.mode ?? "build"}
+      />
       {reviewTurn ? (
         <ReviewPanel
           key={reviewTurn}
@@ -373,7 +379,13 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
         </details>
       );
     case "toolCall":
-      return <ToolCard iv={iv} item={i} />;
+      return i.tool === "ask_user" ? (
+        <AskCard item={i} view={view} store={store} />
+      ) : (
+        <ToolCard iv={iv} item={i} />
+      );
+    case "modeSwitch":
+      return <div className="divider">режим: {i.mode === "plan" ? "📋 план" : "🔨 сборка"}</div>;
     case "fileChange":
       return <FileCard item={i} />;
     case "approvalRequest": {
@@ -480,6 +492,80 @@ function shortArgs(args: string): string {
 
 const STATUS_ICON = { pending: "⏳", running: "⏳", completed: "✓", failed: "✗" } as const;
 
+/** Вопрос агента (ask_user, P2-07): варианты кнопками, свой ответ, «пропустить». */
+function AskCard({
+  item,
+  view,
+  store,
+}: {
+  item: Extract<Item, { type: "toolCall" }>;
+  view: ThreadView;
+  store: HarnessStore;
+}) {
+  const [text, setText] = useState("");
+  const pending = questionFor(view, item.id);
+  let args: { question?: string; options?: string[] } = {};
+  try {
+    args = JSON.parse(item.arguments) as typeof args;
+  } catch {
+    // аргументы ещё стримятся
+  }
+  const question = pending?.question ?? args.question ?? "";
+  const options = pending?.options ?? args.options ?? [];
+  const answer = (a: { answer?: string; skipped?: boolean }) =>
+    pending && store.answerQuestion(view.thread.id, pending.requestId, a);
+  const answered = item.metadata?.answer;
+  return (
+    <div className={`question ${pending ? "question-pending" : ""}`}>
+      <div className="question-head">❓ Вопрос агента</div>
+      <div className="question-text">{question}</div>
+      {pending ? (
+        <>
+          {options.length ? (
+            <div className="actions">
+              {options.map((o) => (
+                <button key={o} type="button" onClick={() => answer({ answer: o })}>
+                  {o}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <form
+            className="question-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (text.trim()) answer({ answer: text.trim() });
+            }}
+          >
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Свой ответ…"
+              aria-label="Ответ агенту"
+            />
+            <button type="submit" className="primary" disabled={!text.trim()}>
+              Ответить
+            </button>
+            <button type="button" onClick={() => answer({ skipped: true })} title="Агент решит сам">
+              Пропустить
+            </button>
+          </form>
+        </>
+      ) : (
+        <div className="muted small">
+          {typeof answered === "string"
+            ? `Ответ: ${answered}`
+            : item.status === "completed"
+              ? "Без ответа — агент решил сам"
+              : item.status === "failed"
+                ? (item.content ?? "Вопрос снят")
+                : "ожидает ответа…"}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ToolCard({ iv, item }: { iv: ItemView; item: Extract<Item, { type: "toolCall" }> }) {
   const out = item.content ?? iv.output;
   return (
@@ -584,7 +670,51 @@ function ApprovalCard({
   );
 }
 
-function Composer({ busy, store, disabled }: { busy: boolean; store: HarnessStore; disabled: boolean }) {
+function ModeSwitch({ mode, busy, store }: { mode: AgentMode; busy: boolean; store: HarnessStore }) {
+  const set = async (m: AgentMode) => {
+    if (m === mode) return;
+    try {
+      await store.setMode(m);
+    } catch (e) {
+      window.alert((e as Error).message);
+    }
+  };
+  const hint = busy ? " Новый режим начнёт действовать со следующего хода." : "";
+  return (
+    <fieldset className="mode-switch" aria-label="Режим агента">
+      <button
+        type="button"
+        aria-pressed={mode === "build"}
+        className={`mode-btn${mode === "build" ? " on" : ""}`}
+        onClick={() => void set("build")}
+        title={`Обычная работа: агент меняет файлы и запускает команды.${hint}`}
+      >
+        🔨 Сборка
+      </button>
+      <button
+        type="button"
+        aria-pressed={mode === "plan"}
+        className={`mode-btn${mode === "plan" ? " on" : ""}`}
+        onClick={() => void set("plan")}
+        title={`Только изучить и спланировать: без записи файлов, bash — с одобрением.${hint}`}
+      >
+        📋 План
+      </button>
+    </fieldset>
+  );
+}
+
+function Composer({
+  busy,
+  store,
+  disabled,
+  mode,
+}: {
+  busy: boolean;
+  store: HarnessStore;
+  disabled: boolean;
+  mode: AgentMode;
+}) {
   const [text, setText] = useState("");
   const draft = useSyncExternalStore(store.subscribe, () => store.getSnapshot().draft);
   useEffect(() => {
@@ -618,35 +748,40 @@ function Composer({ busy, store, disabled }: { busy: boolean; store: HarnessStor
         placeholder={
           busy
             ? "Уточнить по ходу (Enter) — агент учтёт на следующем шаге"
-            : "Что сделать? (Enter — отправить, Shift+Enter — новая строка)"
+            : mode === "plan"
+              ? "Что спланировать? Агент изучит код и запишет план, файлы не изменит"
+              : "Что сделать? (Enter — отправить, Shift+Enter — новая строка)"
         }
         rows={3}
         disabled={disabled}
         aria-label="Сообщение агенту"
       />
       <div className="composer-actions">
-        {busy ? (
-          <>
-            <button type="button" onClick={() => void send("steer")} disabled={!text.trim()}>
-              Вмешаться
+        <ModeSwitch mode={mode} busy={busy} store={store} />
+        <div className="composer-buttons">
+          {busy ? (
+            <>
+              <button type="button" onClick={() => void send("steer")} disabled={!text.trim()}>
+                Вмешаться
+              </button>
+              <button type="button" onClick={() => void send("queue")} disabled={!text.trim()}>
+                В очередь
+              </button>
+              <button type="button" className="danger" onClick={() => void store.interrupt()}>
+                ■ Стоп
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void send("queue")}
+              disabled={!text.trim() || disabled}
+            >
+              Отправить
             </button>
-            <button type="button" onClick={() => void send("queue")} disabled={!text.trim()}>
-              В очередь
-            </button>
-            <button type="button" className="danger" onClick={() => void store.interrupt()}>
-              ■ Стоп
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className="primary"
-            onClick={() => void send("queue")}
-            disabled={!text.trim() || disabled}
-          >
-            Отправить
-          </button>
-        )}
+          )}
+        </div>
       </div>
     </footer>
   );

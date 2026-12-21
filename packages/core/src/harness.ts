@@ -20,6 +20,7 @@ import {
 } from "@harness/tools";
 import type { CompactionPolicy } from "./compaction.js";
 import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
+import type { QuestionHandler } from "./modes.js";
 import { Runner, type StepInfo } from "./runner.js";
 import { type SnapshotOptions, Snapshots } from "./snapshots.js";
 import { SessionStore } from "./store/store.js";
@@ -96,6 +97,8 @@ export interface HarnessOptions {
   spillDir?: string;
   sandbox?: Sandbox;
   requestApproval?: ApprovalHandler;
+  /** Вопросы пользователю (ask_user, P2-07); без обработчика инструмента у модели нет. */
+  askUser?: QuestionHandler;
   /** Режим одобрений (база правил): auto — без вопросов, ask-bash — спрашивать перед bash. */
   approval?: ApprovalMode;
   /**
@@ -185,6 +188,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     maxTokens: opts.maxTokens ?? profile.maxOutputTokens,
     ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
     ...(opts.requestApproval ? { requestApproval: opts.requestApproval } : {}),
+    ...(opts.askUser ? { askUser: opts.askUser } : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),

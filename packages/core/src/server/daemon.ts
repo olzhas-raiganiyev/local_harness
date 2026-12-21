@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@harness/protocol";
 import { type ApprovalMode, type Harness, type HarnessOptions, openHarness } from "../harness.js";
-import { ApprovalBroker, RpcServer } from "./rpc-server.js";
+import { ApprovalBroker, QuestionBroker, RpcServer } from "./rpc-server.js";
 import { listenWebSocket } from "./ws.js";
 
 /** Что демон публикует для клиентов: ~/.harness/daemon.json (права 600). */
@@ -69,6 +69,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     throw new Error(`Демон уже запущен (pid ${existing.pid}, ${existing.url})`);
   }
   const approvals = new ApprovalBroker();
+  const questions = new QuestionBroker();
   const harness = await openHarness({
     baseUrl: opts.baseUrl,
     ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
@@ -76,9 +77,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     dbPath: join(opts.home, "state.db"),
     approval: opts.approval ?? "ask-bash",
     requestApproval: approvals.request,
+    askUser: questions.request,
     ...opts.harness,
   });
-  const server = new RpcServer(harness, approvals);
+  const server = new RpcServer(harness, approvals, questions);
   harness.runner.start();
   const ticket = randomBytes(24).toString("base64url");
   const ws = await listenWebSocket(server, {

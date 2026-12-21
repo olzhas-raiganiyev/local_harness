@@ -1,6 +1,15 @@
 import { z } from "zod";
 import { DurableEvent, ItemDelta } from "./events.js";
-import { ApprovalAction, ApprovalDecision, ItemId, Thread, ThreadId, TurnId, TurnMode } from "./items.js";
+import {
+  AgentMode,
+  ApprovalAction,
+  ApprovalDecision,
+  ItemId,
+  Thread,
+  ThreadId,
+  TurnId,
+  TurnMode,
+} from "./items.js";
 
 const Empty = z.object({}).strict();
 
@@ -66,6 +75,11 @@ export const ClientRequests = {
     params: z.object({ threadId: ThreadId, turnId: TurnId, paths: z.array(z.string().min(1)).optional() }),
     result: z.object({ reverted: z.array(z.string()), backup: z.string() }),
   },
+  /** Режим агента треда (P2-07): build / plan; действует со следующего хода. */
+  "thread/setMode": {
+    params: z.object({ threadId: ThreadId, mode: AgentMode }),
+    result: z.object({ thread: Thread }),
+  },
   "thread/archive": {
     params: z.object({ threadId: ThreadId }),
     result: Empty,
@@ -115,6 +129,21 @@ export const ServerRequests = {
       action: ApprovalAction,
     }),
     result: z.object({ decision: ApprovalDecision }),
+  },
+  /**
+   * Вопрос агента пользователю (инструмент ask_user, P2-07). Ход ждёт ответа; `options` — варианты
+   * для кнопок, свободный ответ разрешён всегда. `skipped` — пользователь не стал отвечать.
+   */
+  "question/ask": {
+    params: z.object({
+      threadId: ThreadId,
+      turnId: TurnId,
+      itemId: ItemId,
+      requestId: z.string(),
+      question: z.string(),
+      options: z.array(z.string()).optional(),
+    }),
+    result: z.object({ answer: z.string().optional(), skipped: z.boolean().optional() }),
   },
 } as const;
 

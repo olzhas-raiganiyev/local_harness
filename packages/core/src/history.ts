@@ -48,7 +48,10 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
   const { start, summary, isPruned, isArgsPruned } = compactionView(entries);
   const index = new Map(entries.map((e, i) => [e.item.id, i]));
   if (summary) messages.push({ role: "user", content: `${COMPACTION_PREFIX}\n${summary.summary}` });
+  // последняя смена режима, ушедшая в резюме, повторяется после него: режим действует до сих пор
+  let modeBefore: Extract<Item, { type: "modeSwitch" }> | undefined;
   for (const { item } of entries.slice(0, start)) {
+    if (item.type === "modeSwitch") modeBefore = item;
     if (item.type === "instructions" && item.kind === "update") {
       messages.push({ role: "user", content: item.text });
     }
@@ -57,6 +60,7 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
       messages.push({ role: "user", content: userText(item) });
     }
   }
+  if (modeBefore) messages.push({ role: "user", content: modeBefore.text });
 
   type Group = { key: string; text: string; calls: Extract<Item, { type: "toolCall" }>[] };
   let group = null as Group | null;
@@ -103,6 +107,11 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
           flush();
           messages.push({ role: "user", content: item.text });
         }
+        break;
+      }
+      case "modeSwitch": {
+        flush();
+        messages.push({ role: "user", content: item.text });
         break;
       }
       case "revert": {

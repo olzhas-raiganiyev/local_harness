@@ -15,6 +15,7 @@ export * from "./harness.js";
 export * from "./history.js";
 export * from "./ids.js";
 export * from "./instructions.js";
+export * from "./modes.js";
 export * from "./runner.js";
 export * from "./server/daemon.js";
 export * from "./server/rpc-server.js";
