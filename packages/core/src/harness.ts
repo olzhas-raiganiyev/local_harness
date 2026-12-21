@@ -99,6 +99,8 @@ export interface HarnessOptions {
   requestApproval?: ApprovalHandler;
   /** Вопросы пользователю (ask_user, P2-07); без обработчика инструмента у модели нет. */
   askUser?: QuestionHandler;
+  /** Инструмент task и субагент explore (P2-08); по умолчанию выключен (daemon включает). */
+  subagents?: boolean;
   /** Режим одобрений (база правил): auto — без вопросов, ask-bash — спрашивать перед bash. */
   approval?: ApprovalMode;
   /**
@@ -189,6 +191,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
     ...(opts.requestApproval ? { requestApproval: opts.requestApproval } : {}),
     ...(opts.askUser ? { askUser: opts.askUser } : {}),
+    ...(opts.subagents ? { subagents: true } : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),

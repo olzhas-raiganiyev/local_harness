@@ -78,6 +78,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     approval: opts.approval ?? "ask-bash",
     requestApproval: approvals.request,
     askUser: questions.request,
+    subagents: true,
     ...opts.harness,
   });
   const server = new RpcServer(harness, approvals, questions);

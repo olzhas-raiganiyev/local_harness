@@ -21,6 +21,7 @@ import {
   questionFor,
   type ThreadView,
 } from "./state.js";
+import { taskView } from "./task.js";
 
 const STATUS_LABEL: Record<Snapshot["status"], string> = {
   connecting: "подключение…",
@@ -379,11 +380,9 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
         </details>
       );
     case "toolCall":
-      return i.tool === "ask_user" ? (
-        <AskCard item={i} view={view} store={store} />
-      ) : (
-        <ToolCard iv={iv} item={i} />
-      );
+      if (i.tool === "ask_user") return <AskCard item={i} view={view} store={store} />;
+      if (i.tool === "task") return <TaskCard iv={iv} item={i} />;
+      return <ToolCard iv={iv} item={i} />;
     case "modeSwitch":
       return <div className="divider">режим: {i.mode === "plan" ? "📋 план" : "🔨 сборка"}</div>;
     case "fileChange":
@@ -491,6 +490,33 @@ function shortArgs(args: string): string {
 }
 
 const STATUS_ICON = { pending: "⏳", running: "⏳", completed: "✓", failed: "✗" } as const;
+
+/**
+ * Субагент explore (task, P2-08): свёрнутая карточка — живой трейс вызовов субагента, потом отчёт.
+ * Полный трейс хранится в метаданных вызова, отчёт — в результате.
+ */
+function TaskCard({ iv, item }: { iv: ItemView; item: Extract<Item, { type: "toolCall" }> }) {
+  const view = taskView(item, iv.output);
+  return (
+    <details className={`tool task tool-${item.status}`}>
+      <summary>
+        <span className="icon">{STATUS_ICON[item.status]}</span>
+        <span className="tool-name">🔎 explore</span>
+        <span className="tool-args">{view.description}</span>
+        <span className="muted small task-meta">{view.meta}</span>
+      </summary>
+      {view.trace.length ? (
+        <ol className="task-trace">
+          {view.trace.map((l, k) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: строки трейса только дописываются
+            <li key={k}>{l}</li>
+          ))}
+        </ol>
+      ) : null}
+      {view.report ? <div className="task-report">{view.report}</div> : null}
+    </details>
+  );
+}
 
 /** Вопрос агента (ask_user, P2-07): варианты кнопками, свой ответ, «пропустить». */
 function AskCard({

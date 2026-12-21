@@ -65,6 +65,8 @@ const MIGRATIONS: string[] = [
   `,
   // P2-07: режим агента треда (build / plan)
   `ALTER TABLE threads ADD COLUMN mode TEXT NOT NULL DEFAULT 'build';`,
+  // P2-08: дочерний тред субагента — JSON {threadId, itemId} родителя
+  `ALTER TABLE threads ADD COLUMN parent TEXT;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

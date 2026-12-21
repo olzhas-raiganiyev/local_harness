@@ -579,3 +579,23 @@ button.wide {
   color: var(--accent);
   background: var(--panel);
 }
+
+/* Субагент explore (task, P2-08) */
+.task .task-meta {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.task-trace {
+  margin: 0;
+  padding: 6px 12px 6px 34px;
+  font: 12px / 1.5 var(--mono);
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  max-height: 220px;
+  overflow-y: auto;
+}
+.task-report {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  white-space: pre-wrap;
+}

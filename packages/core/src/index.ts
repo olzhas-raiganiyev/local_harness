@@ -23,6 +23,7 @@ export * from "./server/ws.js";
 export * from "./snapshots.js";
 export { SCHEMA_VERSION } from "./store/migrations.js";
 export * from "./store/store.js";
+export * from "./subagents.js";
 export * from "./tool-host.js";
 
 /** Каталог состояния харнесса: $HARNESS_HOME или ~/.harness. */

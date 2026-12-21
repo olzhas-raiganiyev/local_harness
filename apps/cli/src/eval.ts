@@ -13,6 +13,7 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
   --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow);
                        по умолчанию окно — context_length загруженной модели
   --no-compact         без компакции (базовая линия для сравнения)
+  --explore            дать модели инструмент task (субагент explore, P2-08); в отчёте — пик субагента
   --holdout            задачи из evals/holdout (отложенный набор)
   --model <ключ>       модель (по умолчанию — загруженная в LM Studio)
   --effort <уровень>   none | minimal | low | medium | high | xhigh
@@ -55,6 +56,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       "max-steps": { type: "string" },
       context: { type: "string" },
       "no-compact": { type: "boolean" },
+      explore: { type: "boolean" },
       parallel: { type: "string" },
       "tasks-dir": { type: "string" },
       "base-url": { type: "string" },
@@ -107,6 +109,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     ...(effort ? { reasoningEffort: effort } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(values["no-compact"] ? { compaction: false } : {}),
+    ...(values.explore ? { subagents: true } : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
     ...deps.harness,
   });
@@ -115,7 +118,8 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     deps.io.out(
       `${h.model} · reasoning=${h.reasoningEffort} · задач ${tasks.length} · параллельно ${parallel}` +
         ` · окно ${h.contextWindow ?? "?"}${contextWindow ? " (эмуляция)" : ""}` +
-        ` · компакция ${values["no-compact"] ? "выкл" : "вкл"}\n\n`,
+        ` · компакция ${values["no-compact"] ? "выкл" : "вкл"}` +
+        `${values.explore ? " · субагенты вкл" : ""}\n\n`,
     );
     const { summary } = await runSuite(tasks, {
       harness: h,
@@ -130,6 +134,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       steps,
       ...(contextWindow ? { contextWindow } : {}),
       compaction: !values["no-compact"],
+      explore: Boolean(values.explore),
     });
     return summary.passed === summary.tasks ? 0 : 1;
   } finally {

@@ -211,6 +211,13 @@ describe("уведомления и approvals", () => {
   });
 });
 
+describe("субагенты (P2-08, 0.8.0)", () => {
+  it("тред субагента ссылается на родителя и вызов task", () => {
+    expect(Thread.safeParse({ ...thread, parent: { threadId: "t0", itemId: "i9" } }).success).toBe(true);
+    expect(Thread.safeParse({ ...thread, parent: { threadId: "t0" } }).success).toBe(false);
+  });
+});
+
 describe("режимы и ask_user (P2-07, 0.7.0)", () => {
   it("режим треда, смена режима, вопрос пользователю", () => {
     expect(Thread.safeParse({ ...thread, mode: "plan" }).success).toBe(true);

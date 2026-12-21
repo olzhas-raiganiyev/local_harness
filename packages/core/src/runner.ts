@@ -47,6 +47,17 @@ import {
 } from "./modes.js";
 import { type FileDiff, MUTATING_TOOLS, type Snapshots } from "./snapshots.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
+import {
+  EXPLORE_MAX_STEPS,
+  EXPLORE_TOOLS,
+  exploreSystemPrompt,
+  REPORT_LIMIT,
+  SUBAGENT_HINT,
+  TASK,
+  TRACE_LIMIT,
+  taskSchema,
+  traceLine,
+} from "./subagents.js";
 import type { ApprovalHandler, PermissionCheck, ToolContext, ToolHost, ToolInvocation } from "./tool-host.js";
 
 type ToolCallItem = Extract<Item, { type: "toolCall" }>;
@@ -131,6 +142,8 @@ export interface RunnerOptions {
   snapshots?: Snapshots;
   /** Вопросы пользователю (инструмент ask_user, P2-07). Без обработчика инструмента у модели нет. */
   askUser?: QuestionHandler;
+  /** Инструмент task и субагент explore (P2-08). По умолчанию выключен. */
+  subagents?: boolean;
 }
 
 export interface RewindResult {
@@ -301,7 +314,8 @@ export class Runner {
       for (let step = 1; ; step++) {
         const consumed = this.store.consumeInbox(turn.id, step);
         const first = consumed.find((i) => i.type === "userMessage");
-        if (step === 1 && first) await this.snapshot(run, step, first.id, "turn");
+        // субагент только читает — снимки ему не нужны
+        if (step === 1 && first && !thread.parent) await this.snapshot(run, step, first.id, "turn");
         const outcome = await this.modelStep(run, step);
         if (run.ac.signal.aborted) {
           this.store.finishTurn(turn.id, "interrupted");
@@ -456,8 +470,14 @@ export class Runner {
     const { thread, turnId } = run;
     const last = step >= run.maxSteps;
     const schemas = this.schemasFor(run);
-    const system =
+    // субагент — свой системный промпт (только чтение, отчёт в конце)
+    const base =
       typeof this.opts.systemPrompt === "function" ? this.opts.systemPrompt(thread) : this.opts.systemPrompt;
+    const system = thread.parent
+      ? exploreSystemPrompt(thread.cwd)
+      : this.opts.subagents
+        ? `${base}${SUBAGENT_HINT}`
+        : base;
 
     let messages: ChatMessage[] = buildMessages(system, this.store.history(thread.id));
     messages = await this.compact(run, step, system, schemas, messages);
@@ -628,6 +648,10 @@ export class Runner {
       await this.askUser(run, step, item, check.args);
       return;
     }
+    if (item.tool === TASK) {
+      await this.runTask(run, item, check.args);
+      return;
+    }
     const call: ToolInvocation = { callId: item.callId, name: item.tool, args: check.args };
     const base = { threadId: thread.id, turnId, cwd: thread.cwd, signal: ac.signal };
 
@@ -711,8 +735,96 @@ export class Runner {
   /** Инструменты для модели на этот ход: в «плане» без записи; ask_user — в конце, если есть UI. */
   private schemasFor(run: TurnRun): ToolSchema[] {
     let s = this.tools.schemas();
+    // субагент explore: только чтение, без task/ask_user (вложенных субагентов и вопросов нет)
+    if (run.thread.parent) return s.filter((x) => EXPLORE_TOOLS.has(x.name));
     if (run.mode === "plan") s = s.filter((x) => !PLAN_HIDDEN_TOOLS.has(x.name));
+    if (this.opts.subagents) s = [...s, taskSchema];
     return this.opts.askUser ? [...s, askUserSchema] : s;
+  }
+
+  /**
+   * task (P2-08): дочерний тред explore, ход в нём, родителю — только отчёт. Трейс субагента идёт
+   * дельтами toolOutput в карточку вызова; прерывание родителя прерывает и субагента.
+   */
+  private async runTask(run: TurnRun, item: ToolCallItem, args: Record<string, unknown>): Promise<void> {
+    const running: ToolCallItem = { ...item, status: "running" };
+    this.store.updateItem(running);
+    const { thread, turnId, ac } = run;
+    const description = String(args.description ?? "").trim() || "поиск";
+    const child = this.store.createThread({
+      cwd: thread.cwd,
+      model: thread.model,
+      title: `explore: ${description}`.slice(0, 80),
+      parent: { threadId: thread.id, itemId: item.id },
+    });
+    const trace: string[] = [];
+    const off = this.store.subscribe((e) => {
+      if (e.threadId !== child.id || e.type !== "item/completed" || e.item.type !== "toolCall") return;
+      const line = traceLine(e.item.tool, e.item.arguments);
+      if (trace.length < TRACE_LIMIT) trace.push(line);
+      this.emit({ threadId: thread.id, turnId, itemId: item.id, kind: "toolOutput", text: `→ ${line}\n` });
+    });
+    const onAbort = () => this.interrupt(child.id);
+    ac.signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      const { turnId: childTurn } = this.submit(child.id, {
+        text: String(args.prompt ?? ""),
+        maxSteps: EXPLORE_MAX_STEPS,
+      });
+      const done = await this.waitTurn(childTurn);
+      const hist = this.store.history(child.id).filter((h) => h.item.turnId === childTurn);
+      const steps = Math.max(0, ...hist.map((h) => h.step));
+      const calls = hist.filter((h) => h.item.type === "toolCall").length;
+      let report = "";
+      for (const h of hist)
+        if (h.item.type === "agentMessage" && h.item.text.trim()) report = h.item.text.trim();
+      if (report.length > REPORT_LIMIT) report = `${report.slice(0, REPORT_LIMIT)}\n[отчёт обрезан]`;
+      const status =
+        done.status === "completed"
+          ? ""
+          : ` · ход субагента: ${done.status}${done.error ? ` (${done.error})` : ""}`;
+      const head = `Отчёт субагента explore «${description}» (шагов ${steps}, вызовов ${calls}${status}):`;
+      this.store.completeItem({
+        ...running,
+        status: ac.signal.aborted ? "failed" : report ? "completed" : "failed",
+        content: ac.signal.aborted
+          ? MSG_INTERRUPTED_DURING
+          : report
+            ? `${head}\n${report}`
+            : `${head}\nСубагент не дал отчёта. Ищи сам или поставь задачу уже.`,
+        metadata: {
+          childThreadId: child.id,
+          childTurnId: childTurn,
+          status: done.status,
+          steps,
+          toolCalls: calls,
+          trace,
+        },
+      });
+    } finally {
+      off();
+      ac.signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  /** Дождаться конца хода (своего или чужого треда). */
+  private waitTurn(turnId: string): Promise<Turn> {
+    return new Promise((resolve) => {
+      let off = () => {};
+      const check = () => {
+        const t = this.store.getTurn(turnId);
+        if (t && (t.status === "completed" || t.status === "failed" || t.status === "interrupted")) {
+          off();
+          resolve(t);
+          return true;
+        }
+        return false;
+      };
+      off = this.store.subscribe((e) => {
+        if (e.type === "turn/completed" && e.turnId === turnId) check();
+      });
+      check();
+    });
   }
 
   /** Режим изменился с прошлого хода — служебное сообщение в историю (префикс не трогаем). */

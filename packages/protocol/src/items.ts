@@ -24,6 +24,11 @@ export const Thread = z.object({
   forkedFrom: z.object({ threadId: ThreadId, itemId: ItemId.optional() }).optional(),
   /** Режим агента; нет — build. */
   mode: AgentMode.optional(),
+  /**
+   * Дочерний тред субагента (P2-08): родительский тред и вызов `task`, который его запустил.
+   * Такие треды не показываются в общем списке.
+   */
+  parent: z.object({ threadId: ThreadId, itemId: ItemId }).optional(),
 });
 export type Thread = z.infer<typeof Thread>;
 

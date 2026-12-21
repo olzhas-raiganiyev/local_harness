@@ -80,6 +80,7 @@ interface ThreadRow {
   archived: number;
   forked_from: string | null;
   mode: string | null;
+  parent: string | null;
 }
 
 /**
@@ -119,7 +120,13 @@ export class SessionStore {
 
   // ───────────────────────── треды ─────────────────────────
 
-  createThread(p: { cwd: string; model: string; title?: string; mode?: AgentMode }): Thread {
+  createThread(p: {
+    cwd: string;
+    model: string;
+    title?: string;
+    mode?: AgentMode;
+    parent?: { threadId: string; itemId: string };
+  }): Thread {
     const at = this.iso();
     const thread: Thread = {
       id: newId("thr"),
@@ -130,10 +137,11 @@ export class SessionStore {
       updatedAt: at,
       archived: false,
       ...(p.mode === "plan" ? { mode: "plan" as const } : {}),
+      ...(p.parent ? { parent: p.parent } : {}),
     };
     this.tx(() => {
       this.run(
-        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         thread.id,
         thread.title,
         thread.cwd,
@@ -141,6 +149,7 @@ export class SessionStore {
         at,
         at,
         p.mode ?? "build",
+        p.parent ? JSON.stringify(p.parent) : null,
       );
       this.append(thread.id, { type: "thread/started", thread });
     });
@@ -171,9 +180,10 @@ export class SessionStore {
   }
 
   listThreads(includeArchived = false): Thread[] {
+    // треды субагентов (P2-08) в общий список не попадают: их видно в карточке task родителя
     const sql = includeArchived
-      ? "SELECT * FROM threads ORDER BY updated_at DESC"
-      : "SELECT * FROM threads WHERE archived = 0 ORDER BY updated_at DESC";
+      ? "SELECT * FROM threads WHERE parent IS NULL ORDER BY updated_at DESC"
+      : "SELECT * FROM threads WHERE archived = 0 AND parent IS NULL ORDER BY updated_at DESC";
     return (this.stmt(sql).all() as unknown as ThreadRow[]).map(toThread);
   }
 
@@ -750,6 +760,7 @@ function toThread(r: ThreadRow): Thread {
     archived: r.archived === 1,
     ...(r.forked_from ? { forkedFrom: JSON.parse(r.forked_from) as NonNullable<Thread["forkedFrom"]> } : {}),
     ...(r.mode === "plan" ? { mode: "plan" as const } : {}),
+    ...(r.parent ? { parent: JSON.parse(r.parent) as NonNullable<Thread["parent"]> } : {}),
   };
 }
 
