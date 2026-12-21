@@ -105,6 +105,11 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
         }
         break;
       }
+      case "revert": {
+        flush();
+        messages.push({ role: "user", content: revertNote(item) });
+        break;
+      }
       case "agentMessage":
       case "toolCall": {
         const key = `${item.turnId}:${step}`;
@@ -182,6 +187,12 @@ export function replayArguments(raw: string): string {
     // битый JSON
   }
   return "{}";
+}
+
+/** Что модель видит об откате в review (P2-06): иначе она считает свои правки на месте. */
+export function revertNote(item: Extract<Item, { type: "revert" }>): string {
+  const what = item.scope === "turn" ? "все изменения одного из прошлых ходов" : "изменения в файлах";
+  return `[Служебно: пользователь откатил ${what}: ${item.paths.join(", ")}. Эти файлы теперь в состоянии до того хода — перечитай их, прежде чем менять.]`;
 }
 
 function userText(item: Extract<Item, { type: "userMessage" }>): string {

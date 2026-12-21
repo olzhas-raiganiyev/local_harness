@@ -107,7 +107,7 @@
       "id": "P2-06",
       "phase": 2,
       "name": "Review-панель diff в Electron",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-07",

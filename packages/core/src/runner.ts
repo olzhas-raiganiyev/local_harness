@@ -34,7 +34,7 @@ import {
 import { buildMessages, PLACEHOLDER_IN_ARGS } from "./history.js";
 import { newId } from "./ids.js";
 import { fileRefs, type InstructionSource, renderSnapshot, renderUpdate } from "./instructions.js";
-import { MUTATING_TOOLS, type Snapshots } from "./snapshots.js";
+import { type FileDiff, MUTATING_TOOLS, type Snapshots } from "./snapshots.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
 import type { ApprovalHandler, ToolContext, ToolHost, ToolInvocation } from "./tool-host.js";
 
@@ -750,6 +750,73 @@ export class Runner {
     if (r.text !== undefined) result.text = r.text;
     this.calib.delete(threadId);
     return result;
+  }
+
+  /** Снимок до хода и «после» (снимок следующего хода; нет — текущая папка). */
+  private turnTrees(threadId: string, turnId: string): { base: string; head?: string } {
+    const snaps = this.store
+      .history(threadId)
+      .map((e) => e.item)
+      .filter((i): i is Extract<Item, { type: "snapshot" }> => i.type === "snapshot" && i.reason === "turn");
+    const at = snaps.findIndex((s) => s.turnId === turnId);
+    const base = snaps[at]?.tree;
+    if (at < 0 || !base) throw new Error("Для этого хода нет снимка: изменения не посчитать");
+    const head = snaps.slice(at + 1).find((s) => s.tree)?.tree;
+    return head ? { base, head } : { base };
+  }
+
+  /** Review (P2-06): изменения файлов за ход. */
+  async review(
+    threadId: string,
+    turnId: string,
+  ): Promise<{ turnId: string; latest: boolean; files: FileDiff[] }> {
+    const thread = this.store.getThread(threadId);
+    if (!thread) throw new Error(`Тред ${threadId} не найден`);
+    const snaps = this.opts.snapshots;
+    if (!snaps) throw new Error("Снимки выключены: review недоступен");
+    const { base, head } = this.turnTrees(threadId, turnId);
+    return { turnId, latest: head === undefined, files: await snaps.diff(thread.cwd, base, head) };
+  }
+
+  /**
+   * Откат в review: файлы `paths` (по умолчанию — все изменённые ходом) — к состоянию до хода.
+   * История не обрезается; в неё пишется `revert`, чтобы модель знала, что её правки убраны.
+   */
+  async revert(
+    threadId: string,
+    turnId: string,
+    paths?: string[],
+  ): Promise<{ reverted: string[]; backup: string }> {
+    const thread = this.store.getThread(threadId);
+    if (!thread) throw new Error(`Тред ${threadId} не найден`);
+    const snaps = this.opts.snapshots;
+    if (!snaps) throw new Error("Снимки выключены: откат недоступен");
+    if (this.active.has(threadId) || this.store.activeTurn(threadId)) {
+      throw new Error("Откат невозможен, пока идёт ход: прерви его");
+    }
+    const { base, head } = this.turnTrees(threadId, turnId);
+    const changed = (await snaps.diff(thread.cwd, base, head)).map((f) => f.path);
+    const targets = paths ?? changed;
+    const unknown = targets.filter((p) => !changed.includes(p));
+    if (unknown.length) throw new Error(`Ход не менял: ${unknown.join(", ")}`);
+    const backup = await snaps.restorePaths(thread.cwd, base, targets);
+    if (targets.length) {
+      this.store.recordItem(
+        {
+          id: newId("itm"),
+          threadId,
+          turnId,
+          createdAt: new Date().toISOString(),
+          type: "revert",
+          scope: paths ? "file" : "turn",
+          paths: targets,
+          tree: base,
+          backup,
+        },
+        0,
+      );
+    }
+    return { reverted: targets, backup };
   }
 
   /** Fork (P2-05): новый тред с копией истории до `fromItemId`; файлы не трогаются. */

@@ -1,6 +1,17 @@
 import type { ApprovalDecision, Item, TurnMode } from "@harness/protocol";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { HarnessStore, Snapshot } from "./connection.js";
+import { STATUS_LABEL as FILE_STATUS, initialReview, parseDiff, reviewReducer, totals } from "./review.js";
 import {
   type ApprovalRequest,
   activeTurn,
@@ -131,12 +142,38 @@ function Chat({ view, store }: { view: ThreadView; store: HarnessStore }) {
     bottom.current?.scrollIntoView({ block: "end" });
   }, [view.order.length, lastText.length, approvals.length]);
   const failed = Object.values(view.turns).filter((t) => t.status === "failed" && t.error);
+  const [reviewTurn, setReviewTurn] = useState<string | null>(null);
+  // ходы, где были изменяющие вызовы (есть снимок перед вызовом): под ними — «Изменения хода»
+  const lastOfTurn = useMemo(() => {
+    const mutated = new Set<string>();
+    const last = new Map<string, string>();
+    for (const id of view.order) {
+      const it = view.items[id]?.item;
+      if (!it) continue;
+      last.set(it.turnId, id);
+      if (it.type === "snapshot" && it.reason === "tool") mutated.add(it.turnId);
+    }
+    return new Map([...last].filter(([t]) => mutated.has(t)).map(([t, id]) => [id, t]));
+  }, [view.order, view.items]);
   return (
     <>
       <section className="timeline">
         {view.order.map((id) => {
           const iv = view.items[id];
-          return iv ? <ItemCard key={id} iv={iv} view={view} store={store} /> : null;
+          if (!iv) return null;
+          const turnId = lastOfTurn.get(id);
+          const done = turnId ? view.turns[turnId]?.status !== "running" : false;
+          // Fragment, а не обёртка: скрытые элементы (снимки, пустые ответы) не дают пустых промежутков
+          return (
+            <Fragment key={id}>
+              <ItemCard iv={iv} view={view} store={store} />
+              {turnId && done ? (
+                <button type="button" className="review-link" onClick={() => setReviewTurn(turnId)}>
+                  ± Изменения хода
+                </button>
+              ) : null}
+            </Fragment>
+          );
         })}
         {failed.map((t) => (
           <div key={t.id} className="notice error">
@@ -147,7 +184,165 @@ function Chat({ view, store }: { view: ThreadView; store: HarnessStore }) {
         <div ref={bottom} />
       </section>
       <Composer busy={Boolean(turn)} store={store} disabled={view.thread.archived} />
+      {reviewTurn ? (
+        <ReviewPanel
+          key={reviewTurn}
+          turnId={reviewTurn}
+          busy={Boolean(turn)}
+          store={store}
+          onClose={() => setReviewTurn(null)}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** Review-панель (P2-06): файлы хода, построчный diff, откат файла или всего хода. */
+function ReviewPanel({
+  turnId,
+  busy,
+  store,
+  onClose,
+}: {
+  turnId: string;
+  busy: boolean;
+  store: HarnessStore;
+  onClose: () => void;
+}) {
+  const [s, dispatch] = useReducer(reviewReducer, turnId, initialReview);
+  const load = useCallback(async () => {
+    try {
+      const r = await store.review(turnId);
+      dispatch({ type: "loaded", latest: r.latest, files: r.files });
+    } catch (e) {
+      dispatch({ type: "failed", error: (e as Error).message });
+    }
+  }, [store, turnId]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const file = s.files.find((f) => f.path === s.selected);
+  const rows = useMemo(() => (file?.diff ? parseDiff(file.diff) : []), [file?.diff]);
+  const sum = totals(s.files);
+  const later = s.latest ? "" : "\n\nЭто не последний ход: более поздние правки этих файлов тоже пропадут.";
+  const revert = async (paths?: string[]) => {
+    const what = paths ? `файл ${paths[0]}` : `все файлы хода (${s.files.length})`;
+    if (
+      !window.confirm(
+        `Откатить ${what} к состоянию до хода?${later}\n\nИстория чата сохранится, агент узнает об откате.`,
+      )
+    )
+      return;
+    dispatch({ type: "busy" });
+    try {
+      const r = await store.revert(turnId, paths);
+      dispatch({ type: "reverted", paths: r.reverted });
+      await load();
+    } catch (e) {
+      dispatch({ type: "failed", error: (e as Error).message });
+    }
+  };
+  return (
+    <aside className="review" aria-label="Изменения хода">
+      <header className="review-head">
+        <strong>Изменения хода</strong>
+        {s.status === "ready" ? (
+          <span className="muted">
+            {" "}
+            · файлов {sum.files} · <span className="plus">+{sum.additions}</span>{" "}
+            <span className="minus">−{sum.deletions}</span>
+            {s.latest ? " · сравнение с текущей папкой" : ""}
+          </span>
+        ) : null}
+        <span className="spacer" />
+        <button
+          type="button"
+          className="danger"
+          disabled={busy || s.busy || s.files.length === 0}
+          onClick={() => void revert()}
+          title="Все файлы, изменённые ходом, — как до хода"
+        >
+          ↩ Откатить ход
+        </button>
+        <button type="button" onClick={onClose} aria-label="Закрыть">
+          ✕
+        </button>
+      </header>
+      {s.status === "loading" ? <div className="muted pad">загрузка…</div> : null}
+      {s.status === "error" ? <div className="error pad">{s.error}</div> : null}
+      {s.status === "ready" && s.files.length === 0 ? (
+        <div className="muted pad">
+          {s.reverted.length
+            ? "Все изменения хода откачены."
+            : "Ход не изменил файлы (или изменения уже откачены)."}
+        </div>
+      ) : null}
+      {s.files.length > 0 ? (
+        <div className="review-body">
+          <ul className="review-files">
+            {s.files.map((f) => (
+              <li key={f.path}>
+                <button
+                  type="button"
+                  className={`review-file-btn${f.path === s.selected ? " selected" : ""}`}
+                  onClick={() => dispatch({ type: "select", path: f.path })}
+                  title={f.path}
+                >
+                  <span className={`badge ${f.status}`}>{FILE_STATUS[f.status]}</span>
+                  <span className="path">{f.path}</span>
+                  <span className="plus">+{f.additions}</span>
+                  <span className="minus">−{f.deletions}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <section className="review-diff">
+            {file ? (
+              <>
+                <div className="review-file-head">
+                  <span className="path">{file.path}</span>
+                  <button
+                    type="button"
+                    disabled={busy || s.busy}
+                    onClick={() => void revert([file.path])}
+                    title="Этот файл — как до хода"
+                  >
+                    ↩ Откатить файл
+                  </button>
+                </div>
+                {file.binary ? <div className="muted pad">Бинарный файл: построчного diff нет.</div> : null}
+                {!file.binary && rows.length === 0 ? (
+                  <div className="muted pad">Нет текстовых изменений.</div>
+                ) : null}
+                {rows.length ? (
+                  <table className="diff-table">
+                    <tbody>
+                      {rows.map((r, i) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: строки diff не переставляются
+                        <tr key={i} className={r.kind}>
+                          <td className="no">{r.oldNo ?? ""}</td>
+                          <td className="no">{r.newNo ?? ""}</td>
+                          <td className="code">
+                            {r.kind === "add" ? "+" : r.kind === "del" ? "−" : " "}
+                            {r.text}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : null}
+                {file.truncated ? <div className="muted pad">diff обрезан: файл слишком большой.</div> : null}
+              </>
+            ) : null}
+          </section>
+        </div>
+      ) : null}
+    </aside>
   );
 }
 
@@ -158,6 +353,12 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
       return <UserMessage text={i.text} itemId={i.id} busy={Boolean(activeTurn(view))} store={store} />;
     case "snapshot":
       return null; // точка восстановления: видна через «Откатить сюда»
+    case "revert":
+      return (
+        <div className="divider">
+          ↩ {i.scope === "turn" ? "изменения хода откачены" : "откачено"}: {i.paths.join(", ")}
+        </div>
+      );
     case "agentMessage": {
       const text = itemText(iv);
       // пустой ответ рядом с вызовами инструментов (модель вернула только пробелы) не показываем

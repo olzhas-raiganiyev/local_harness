@@ -248,6 +248,24 @@ export class RpcServer {
           throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
         }
       }
+      case "review/turn": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        try {
+          return await runner.review(p.threadId, p.turnId);
+        } catch (e) {
+          throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
+        }
+      }
+      case "review/revert": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        try {
+          return await runner.revert(p.threadId, p.turnId, p.paths);
+        } catch (e) {
+          throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
+        }
+      }
       case "thread/archive": {
         const p = this.params(method, raw);
         this.thread(p.threadId);

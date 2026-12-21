@@ -164,6 +164,19 @@ export const SnapshotItem = z.object({
   error: z.string().optional(),
 });
 
+/**
+ * Пользователь откатил изменения хода `turnId` в review (P2-06): файлы `paths` — как до того хода
+ * (снимок `tree`); `backup` — снимок до отката. Модель видит это сообщением в истории.
+ */
+export const RevertItem = z.object({
+  ...itemBase,
+  type: z.literal("revert"),
+  scope: z.enum(["file", "turn"]),
+  paths: z.array(z.string()),
+  tree: z.string(),
+  backup: z.string(),
+});
+
 export const Item = z.discriminatedUnion("type", [
   UserMessageItem,
   AgentMessageItem,
@@ -174,6 +187,7 @@ export const Item = z.discriminatedUnion("type", [
   CompactionItem,
   InstructionsItem,
   SnapshotItem,
+  RevertItem,
 ]);
 export type Item = z.infer<typeof Item>;
 export type ItemType = Item["type"];

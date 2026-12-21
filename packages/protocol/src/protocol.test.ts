@@ -211,6 +211,39 @@ describe("уведомления и approvals", () => {
   });
 });
 
+describe("review (P2-06, 0.6.0)", () => {
+  it("элемент revert и методы review/turn, review/revert", () => {
+    const b = { threadId: "t1", turnId: "u1", createdAt: AT };
+    roundtrip(Item, {
+      ...b,
+      id: "r1",
+      type: "revert",
+      scope: "file",
+      paths: ["src/a.ts"],
+      tree: "a".repeat(40),
+      backup: "b".repeat(40),
+    });
+    const r = ClientRequests["review/turn"].result.safeParse({
+      turnId: "u1",
+      latest: true,
+      files: [
+        {
+          path: "a.txt",
+          status: "modified",
+          additions: 1,
+          deletions: 1,
+          binary: false,
+          diff: "@@ -1 +1 @@\n-a\n+b\n",
+        },
+      ],
+    });
+    expect(r.success).toBe(true);
+    expect(
+      ClientRequests["review/revert"].params.safeParse({ threadId: "t1", turnId: "u1", paths: [""] }).success,
+    ).toBe(false);
+  });
+});
+
 describe("снимки и Rewind (P2-05, 0.5.0)", () => {
   const b = { threadId: "t1", turnId: "u1", createdAt: AT };
   it("элемент snapshot: с деревом и с ошибкой; плохой хэш — нет", () => {

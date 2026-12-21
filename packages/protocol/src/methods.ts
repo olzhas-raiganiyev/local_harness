@@ -38,6 +38,34 @@ export const ClientRequests = {
       warning: z.string().optional(),
     }),
   },
+  /**
+   * Review (P2-06): что изменил ход — от снимка до хода до снимка следующего хода (для последнего
+   * хода — до текущего состояния папки). Пути — относительно папки треда.
+   */
+  "review/turn": {
+    params: z.object({ threadId: ThreadId, turnId: TurnId }),
+    result: z.object({
+      turnId: TurnId,
+      /** Ход последний: «после» — это текущая папка (в ней могли быть и ручные правки). */
+      latest: z.boolean(),
+      files: z.array(
+        z.object({
+          path: z.string(),
+          status: z.enum(["added", "modified", "deleted", "typechange"]),
+          additions: z.number().int().nonnegative(),
+          deletions: z.number().int().nonnegative(),
+          binary: z.boolean(),
+          diff: z.string().optional(),
+          truncated: z.boolean().optional(),
+        }),
+      ),
+    }),
+  },
+  /** Откатить изменения хода: файлы `paths` (или все изменённые ходом) — к состоянию до хода. */
+  "review/revert": {
+    params: z.object({ threadId: ThreadId, turnId: TurnId, paths: z.array(z.string().min(1)).optional() }),
+    result: z.object({ reverted: z.array(z.string()), backup: z.string() }),
+  },
   "thread/archive": {
     params: z.object({ threadId: ThreadId }),
     result: Empty,

@@ -36,6 +36,22 @@ export interface SnapshotOptions {
 /** Инструменты, перед которыми делается снимок: они могут менять файлы. */
 export const MUTATING_TOOLS = new Set(["write_file", "edit_file", "bash"]);
 
+/** Изменение файла между двумя снимками (review, P2-06). */
+export interface FileDiff {
+  path: string;
+  status: "added" | "modified" | "deleted" | "typechange";
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  /** Unified diff без заголовков файлов (с первого @@); нет — бинарный или слишком большой. */
+  diff?: string;
+  /** diff обрезан по лимиту. */
+  truncated?: boolean;
+}
+
+const DIFF_LIMIT = 200_000;
+const MAX_FILES = 300;
+
 export class SnapshotError extends Error {
   override name = "SnapshotError";
 }
@@ -83,6 +99,95 @@ export class Snapshots {
       writeAtomic(this.marker(repo), JSON.stringify({ target, backup } satisfies Pending));
       await this.apply(repo, target);
       unlinkSync(this.marker(repo));
+      return backup;
+    });
+  }
+
+  /**
+   * Что изменилось между снимками (`to` не задан — до текущего состояния папки).
+   * Пути — относительно папки; diff — построчно, бинарные — без текста.
+   */
+  diff(cwd: string, from: string, to?: string): Promise<FileDiff[]> {
+    return this.locked(cwd, async (repo) => {
+      await this.recoverIn(repo);
+      const head = to ?? (await this.writeTree(repo));
+      if (head === from) return [];
+      const names = (
+        await this.git(repo, ["diff-tree", "-r", "-z", "--no-renames", "--name-status", from, head])
+      )
+        .split("\0")
+        .filter(Boolean);
+      const nums = (await this.git(repo, ["diff-tree", "-r", "-z", "--no-renames", "--numstat", from, head]))
+        .split("\0")
+        .filter(Boolean);
+      const stat = new Map<string, { add: number; del: number; binary: boolean }>();
+      for (const rec of nums) {
+        const [a, d, ...rest] = rec.split("\t");
+        const path = rest.join("\t");
+        stat.set(path, { add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" && d === "-" });
+      }
+      const STATUS: Record<string, FileDiff["status"]> = {
+        A: "added",
+        M: "modified",
+        D: "deleted",
+        T: "typechange",
+      };
+      const out: FileDiff[] = [];
+      for (let i = 0; i + 1 < names.length && out.length < MAX_FILES; i += 2) {
+        const path = names[i + 1] as string;
+        const s = stat.get(path) ?? { add: 0, del: 0, binary: false };
+        const f: FileDiff = {
+          path,
+          status: STATUS[names[i] as string] ?? "modified",
+          additions: s.add,
+          deletions: s.del,
+          binary: s.binary,
+        };
+        if (!s.binary) {
+          const raw = await this.git(repo, ["diff-tree", "-p", "--no-color", "-U3", from, head, "--", path]);
+          const at = raw.indexOf("\n@@");
+          let body = at >= 0 ? raw.slice(at + 1) : "";
+          if (body.length > DIFF_LIMIT) {
+            body = body.slice(0, DIFF_LIMIT);
+            f.truncated = true;
+          }
+          if (body) f.diff = body;
+        }
+        out.push(f);
+      }
+      return out;
+    });
+  }
+
+  /**
+   * Вернуть отдельные файлы к снимку (review: «откатить файл/ход»). Файл, которого в снимке нет, —
+   * удаляется. Возвращает резервный снимок до отката.
+   */
+  restorePaths(cwd: string, tree: string, paths: string[]): Promise<string> {
+    return this.locked(cwd, async (repo) => {
+      await this.recoverIn(repo);
+      const backup = await this.writeTree(repo);
+      if (paths.length === 0) return backup;
+      const inTree = new Set(
+        (await this.git(repo, ["ls-tree", "-r", "-z", "--name-only", tree, "--", ...paths]))
+          .split("\0")
+          .filter(Boolean),
+      );
+      const write = paths.filter((p) => inTree.has(p));
+      for (const rel of paths.filter((p) => !inTree.has(p))) {
+        const abs = join(repo.work, rel);
+        if (!abs.startsWith(repo.work + sep)) continue; // только внутри папки
+        try {
+          unlinkSync(abs);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+        }
+        pruneEmptyDirs(dirname(abs), repo.work);
+      }
+      if (write.length) {
+        await this.git(repo, ["read-tree", tree]);
+        await this.git(repo, ["checkout-index", "-f", "-z", "--stdin"], `${write.join("\0")}\0`);
+      }
       return backup;
     });
   }

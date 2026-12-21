@@ -214,6 +214,20 @@ export class HarnessStore {
     await this.refreshThreads();
   }
 
+  /** Review (P2-06): изменения файлов за ход. */
+  review(turnId: string) {
+    const id = this.snap.currentId;
+    if (!id) throw new Error("Тред не выбран");
+    return this.need().request("review/turn", { threadId: id, turnId });
+  }
+
+  /** Откатить файлы хода (без paths — весь ход) к состоянию до хода. */
+  revert(turnId: string, paths?: string[]) {
+    const id = this.snap.currentId;
+    if (!id) throw new Error("Тред не выбран");
+    return this.need().request("review/revert", { threadId: id, turnId, ...(paths ? { paths } : {}) });
+  }
+
   takeDraft(): string | null {
     const d = this.snap.draft;
     if (d !== null) this.set({ draft: null });
