@@ -16,6 +16,7 @@ export * from "./history.js";
 export * from "./ids.js";
 export * from "./instructions.js";
 export * from "./memory.js";
+export * from "./memory-scan.js";
 export * from "./modes.js";
 export * from "./runner.js";
 export * from "./server/daemon.js";

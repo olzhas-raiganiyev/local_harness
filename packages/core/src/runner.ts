@@ -220,7 +220,7 @@ export class Runner {
     this.store = opts.store;
     this.model = opts.model;
     this.tools = opts.tools;
-    this.memory = opts.memory ? new MemoryStore(opts.memory) : undefined;
+    this.memory = opts.memory ? new MemoryStore(opts.memory, opts.store) : undefined;
     this.maxSteps = Math.max(1, opts.maxSteps ?? 25);
   }
 
@@ -679,12 +679,19 @@ export class Runner {
     if (item.tool === MEMORY && this.memory) {
       this.store.updateItem({ ...item, status: "running" });
       try {
-        const r = this.memory.apply(check.args);
+        const r = this.memory.apply(check.args, { threadId: thread.id, turnId, itemId: item.id });
         this.store.completeItem({
           ...item,
           status: r.isError ? "failed" : "completed",
           content: r.content,
-          ...(r.file ? { metadata: { memoryFile: r.file } } : {}),
+          ...(r.file
+            ? {
+                metadata: {
+                  memoryFile: r.file,
+                  ...(r.change !== undefined ? { memoryChange: r.change } : {}),
+                },
+              }
+            : {}),
         });
       } catch (e) {
         fail(`Память не записана: ${describeError(e)}`);

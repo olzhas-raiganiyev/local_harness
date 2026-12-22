@@ -69,6 +69,29 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE threads ADD COLUMN parent TEXT;`,
   // P2-09: git worktree треда — JSON Worktree
   `ALTER TABLE threads ADD COLUMN worktree TEXT;`,
+  // P3-03: журнал памяти — только дозапись (это держат триггеры); тексты файлов целиком: они короткие
+  `
+  CREATE TABLE memory_ledger (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    at           TEXT NOT NULL,
+    path         TEXT NOT NULL,
+    action       TEXT NOT NULL,
+    source       TEXT NOT NULL,
+    before       TEXT,
+    after        TEXT,
+    entry_before TEXT,
+    entry_after  TEXT,
+    thread_id    TEXT,
+    turn_id      TEXT,
+    item_id      TEXT,
+    revert_to    INTEGER
+  );
+  CREATE INDEX memory_ledger_by_path ON memory_ledger(path, id);
+  CREATE TRIGGER memory_ledger_no_update BEFORE UPDATE ON memory_ledger
+    BEGIN SELECT RAISE(ABORT, 'memory_ledger: только дозапись'); END;
+  CREATE TRIGGER memory_ledger_no_delete BEFORE DELETE ON memory_ledger
+    BEGIN SELECT RAISE(ABORT, 'memory_ledger: только дозапись'); END;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

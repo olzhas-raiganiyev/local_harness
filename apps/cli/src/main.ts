@@ -4,6 +4,7 @@ import { processIo, UsageError } from "./config.js";
 import { DAEMON_HELP, daemonCommand } from "./daemon.js";
 import { EVAL_HELP, evalCommand } from "./eval.js";
 import { versionInfo } from "./index.js";
+import { MEMORY_HELP, memoryCommand } from "./memory.js";
 import { RUN_HELP, runCommand } from "./run.js";
 
 const HELP = `harness — локальный агентный харнесс
@@ -11,13 +12,16 @@ const HELP = `harness — локальный агентный харнесс
   harness run "<задача>"   выполнить задачу в текущей папке
   harness eval [маски…]    прогнать набор задач evals и оценить
   harness daemon           фоновый сервис для UI
+  harness memory           память агента: показать, журнал, откат
   harness --version
 
 ${RUN_HELP}
 
 ${EVAL_HELP}
 
-${DAEMON_HELP}`;
+${DAEMON_HELP}
+
+${MEMORY_HELP}`;
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -44,6 +48,8 @@ async function main(argv: string[]): Promise<number> {
       });
     case "eval":
       return evalCommand(rest, deps);
+    case "memory":
+      return memoryCommand(rest, deps);
     case "daemon":
       return daemonCommand(rest, deps);
     case undefined:

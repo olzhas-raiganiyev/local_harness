@@ -149,7 +149,7 @@
       "id": "P3-03",
       "phase": 3,
       "name": "Журнал памяти memory_ledger, откат, сканер записи",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-04",

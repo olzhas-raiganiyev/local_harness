@@ -60,6 +60,29 @@ export const RECOVERY_RUNNING =
 export const RECOVERY_PENDING = "Процесс харнесса упал до выполнения этого вызова. Вызов не выполнялся.";
 export const RECOVERY_TURN_ERROR = "Харнесс был перезапущен посреди хода";
 
+/** Запись журнала памяти (P3-03): что было, что стало и откуда. */
+export interface MemoryChange {
+  path: string;
+  /** external — файл правили не через харнесс; revert — откат. */
+  action: "add" | "replace" | "remove" | "external" | "revert";
+  source: "agent" | "user" | "external";
+  /** Файл целиком до и после; null — файла нет. */
+  before: string | null;
+  after: string | null;
+  entryBefore?: string;
+  entryAfter?: string;
+  threadId?: string;
+  turnId?: string;
+  itemId?: string;
+  /** Для revert: к состоянию после какой записи. */
+  revertTo?: number;
+}
+
+export interface MemoryLedgerEntry extends MemoryChange {
+  id: number;
+  at: string;
+}
+
 interface TurnRow {
   id: string;
   thread_id: string;
@@ -452,6 +475,59 @@ export class SessionStore {
     return rows.map((r) => ({ item: JSON.parse(r.data) as Item, step: r.step, done: r.done === 1 }));
   }
 
+  // ───────────────────────── журнал памяти (P3-03) ─────────────────────────
+
+  /** BEGIN IMMEDIATE: заодно не даёт другому процессу с этой базой писать память одновременно. */
+  transaction<T>(fn: () => T): T {
+    return this.tx(fn);
+  }
+
+  addMemoryChange(c: MemoryChange): number {
+    const r = this.stmt(
+      "INSERT INTO memory_ledger (at, path, action, source, before, after, entry_before, entry_after, thread_id, turn_id, item_id, revert_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(
+      this.iso(),
+      c.path,
+      c.action,
+      c.source,
+      c.before,
+      c.after,
+      c.entryBefore ?? null,
+      c.entryAfter ?? null,
+      c.threadId ?? null,
+      c.turnId ?? null,
+      c.itemId ?? null,
+      c.revertTo ?? null,
+    );
+    return Number(r.lastInsertRowid);
+  }
+
+  /** Последняя запись о файле с id не больше `upTo`. */
+  lastMemoryChange(path: string, upTo = Number.MAX_SAFE_INTEGER): MemoryLedgerEntry | undefined {
+    const r = this.stmt(
+      "SELECT * FROM memory_ledger WHERE path = ? AND id <= ? ORDER BY id DESC LIMIT 1",
+    ).get(path, upTo);
+    return r ? toMemoryEntry(r as unknown as MemoryRow) : undefined;
+  }
+
+  firstMemoryChangeAfter(path: string, id: number): MemoryLedgerEntry | undefined {
+    const r = this.stmt("SELECT * FROM memory_ledger WHERE path = ? AND id > ? ORDER BY id LIMIT 1").get(
+      path,
+      id,
+    );
+    return r ? toMemoryEntry(r as unknown as MemoryRow) : undefined;
+  }
+
+  /** Журнал файлов папки, новые сверху. */
+  memoryLog(paths: string[], limit = 50): MemoryLedgerEntry[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memory_ledger WHERE path IN (${paths.map(() => "?").join(", ")}) ORDER BY id DESC LIMIT ?`,
+      )
+      .all(...paths, limit);
+    return (rows as unknown as MemoryRow[]).map(toMemoryEntry);
+  }
+
   // ───────────────────────── Rewind и fork (P2-05) ─────────────────────────
 
   /**
@@ -757,6 +833,40 @@ export class SessionStore {
   private iso(): string {
     return this.now().toISOString();
   }
+}
+
+interface MemoryRow {
+  id: number;
+  at: string;
+  path: string;
+  action: MemoryChange["action"];
+  source: MemoryChange["source"];
+  before: string | null;
+  after: string | null;
+  entry_before: string | null;
+  entry_after: string | null;
+  thread_id: string | null;
+  turn_id: string | null;
+  item_id: string | null;
+  revert_to: number | null;
+}
+
+function toMemoryEntry(r: MemoryRow): MemoryLedgerEntry {
+  return {
+    id: r.id,
+    at: r.at,
+    path: r.path,
+    action: r.action,
+    source: r.source,
+    before: r.before,
+    after: r.after,
+    ...(r.entry_before !== null ? { entryBefore: r.entry_before } : {}),
+    ...(r.entry_after !== null ? { entryAfter: r.entry_after } : {}),
+    ...(r.thread_id !== null ? { threadId: r.thread_id } : {}),
+    ...(r.turn_id !== null ? { turnId: r.turn_id } : {}),
+    ...(r.item_id !== null ? { itemId: r.item_id } : {}),
+    ...(r.revert_to !== null ? { revertTo: r.revert_to } : {}),
+  };
 }
 
 /** Копия элемента для fork: новые id треда/хода/элемента, ссылки на другие элементы — через mapId. */
