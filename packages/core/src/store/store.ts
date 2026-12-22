@@ -63,8 +63,8 @@ export const RECOVERY_TURN_ERROR = "Харнесс был перезапущен
 /** Запись журнала памяти (P3-03): что было, что стало и откуда. */
 export interface MemoryChange {
   path: string;
-  /** external — файл правили не через харнесс; revert — откат. */
-  action: "add" | "replace" | "remove" | "external" | "revert";
+  /** edit — ручная правка в UI; external — файл правили не через харнесс; revert — откат; undo — отмена одной правки. */
+  action: "add" | "replace" | "remove" | "edit" | "external" | "revert" | "undo";
   source: "agent" | "user" | "external";
   /** Файл целиком до и после; null — файла нет. */
   before: string | null;
@@ -74,7 +74,7 @@ export interface MemoryChange {
   threadId?: string;
   turnId?: string;
   itemId?: string;
-  /** Для revert: к состоянию после какой записи. */
+  /** revert — к состоянию после какой записи; undo — какую запись отменили. */
   revertTo?: number;
 }
 
@@ -536,6 +536,25 @@ export class SessionStore {
       id,
     );
     return r ? toMemoryEntry(r as unknown as MemoryRow) : undefined;
+  }
+
+  /** Журнал всего, что лежит в папках `dirs`, в том числе уже удалённых файлов; новые сверху. */
+  memoryLogIn(dirs: string[], limit = 100): MemoryLedgerEntry[] {
+    if (!dirs.length) return [];
+    const where = dirs.map(() => "substr(path, 1, length(?) + 1) = ? || '/'").join(" OR ");
+    const rows = this.db
+      .prepare(`SELECT * FROM memory_ledger WHERE ${where} ORDER BY id DESC LIMIT ?`)
+      .all(...dirs.flatMap((d) => [d, d]), limit);
+    return (rows as unknown as MemoryRow[]).map(toMemoryEntry);
+  }
+
+  /** Правку отменили, и отмена в силе: более поздний откат к состоянию до отмены её снимает. */
+  isMemoryChangeUndone(id: number): boolean {
+    return Boolean(
+      this.stmt(`SELECT 1 FROM memory_ledger u WHERE u.action = 'undo' AND u.revert_to = ? AND NOT EXISTS (
+        SELECT 1 FROM memory_ledger r WHERE r.action = 'revert' AND r.path = u.path AND r.id > u.id
+          AND r.revert_to < u.id) LIMIT 1`).get(id),
+    );
   }
 
   /** Журнал файлов папки, новые сверху. */

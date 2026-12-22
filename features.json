@@ -173,7 +173,7 @@
       "id": "P3-07",
       "phase": 3,
       "name": "Вкладка «Память и навыки» в UI",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-01",

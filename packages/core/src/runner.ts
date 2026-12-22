@@ -237,8 +237,9 @@ export class Runner {
   private readonly tools: ToolHost;
   private readonly opts: RunnerOptions;
   private readonly maxSteps: number;
-  private readonly memory: MemoryStore | undefined;
-  private readonly skills: SkillStore | undefined;
+  /** Память и навыки: их же читает и правит вкладка UI (P3-07). */
+  readonly memory: MemoryStore | undefined;
+  readonly skills: SkillStore | undefined;
   private readonly workers = new Map<string, Promise<void>>();
   private readonly active = new Map<string, TurnRun>();
   private readonly sessionAllowed = new Map<string, Set<string>>();

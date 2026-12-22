@@ -53,6 +53,8 @@ export interface Snapshot {
   views: Record<string, ThreadView>;
   /** Текст для поля ввода (после отката к сообщению — его текст). */
   draft: string | null;
+  /** Растёт при правках памяти из UI: карточки «Запомнил» перечитывают свою отметку (P3-07). */
+  memoryRev: number;
 }
 
 function infoFromUrl(): ConnInfo | null {
@@ -74,6 +76,7 @@ export class HarnessStore {
     currentId: null,
     views: {},
     draft: null,
+    memoryRev: 0,
   };
   private readonly listeners = new Set<() => void>();
   private client: RpcClient | null = null;
@@ -271,6 +274,38 @@ export class HarnessStore {
     const id = this.snap.currentId;
     if (!id) throw new Error("Тред не выбран");
     return this.need().request("review/revert", { threadId: id, turnId, ...(paths ? { paths } : {}) });
+  }
+
+  // ───── память и навыки (P3-07) ─────
+
+  /** Всё для вкладки одним вызовом; навыки проекта — из папки открытого треда. */
+  async memoryState() {
+    const c = this.need();
+    const cwd = this.snap.currentId ? this.snap.views[this.snap.currentId]?.thread.cwd : undefined;
+    const [memory, log, skills] = await Promise.all([
+      c.request("memory/read", {}),
+      c.request("memory/log", {}),
+      c.request("skills/list", cwd ? { cwd } : {}),
+    ]);
+    return { memory, log: log.entries, skills };
+  }
+
+  async memoryChange(id: number) {
+    return (await this.need().request("memory/log", { id })).entries[0];
+  }
+
+  async saveMemory(target: "user" | "memory", text: string, base: string): Promise<void> {
+    await this.need().request("memory/write", { target, text, base });
+  }
+
+  async undoMemory(id: number): Promise<void> {
+    await this.need().request("memory/undo", { id });
+    this.set({ memoryRev: this.snap.memoryRev + 1 });
+  }
+
+  async revertMemory(id: number): Promise<void> {
+    await this.need().request("memory/revert", { id });
+    this.set({ memoryRev: this.snap.memoryRev + 1 });
   }
 
   takeDraft(): string | null {

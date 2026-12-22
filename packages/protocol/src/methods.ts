@@ -7,11 +7,46 @@ import {
   ItemId,
   Thread,
   ThreadId,
+  Timestamp,
   TurnId,
   TurnMode,
 } from "./items.js";
 
 const Empty = z.object({}).strict();
+
+/** Правка памяти или навыка из журнала (P3-07). */
+export const MemoryLogEntry = z.object({
+  id: z.number().int(),
+  at: Timestamp,
+  /** Что правили: USER.md, MEMORY.md или навык. */
+  kind: z.enum(["user", "memory", "skill"]),
+  /** Имя файла памяти или навыка. */
+  name: z.string(),
+  action: z.enum(["add", "replace", "remove", "edit", "external", "revert", "undo"]),
+  source: z.enum(["agent", "user", "external"]),
+  before: z.string().optional(),
+  after: z.string().optional(),
+  /** Происхождение: тред и ход; у ручных правок и откатов их нет. */
+  threadId: ThreadId.optional(),
+  threadTitle: z.string().optional(),
+  turnId: TurnId.optional(),
+  /** revert — к состоянию после какой правки; undo — какую правку отменили. */
+  target: z.number().int().optional(),
+  /** Эту правку уже отменили. */
+  undone: z.boolean(),
+});
+export type MemoryLogEntry = z.infer<typeof MemoryLogEntry>;
+
+export const MemoryFileView = z.object({
+  target: z.enum(["user", "memory"]),
+  title: z.string(),
+  path: z.string().startsWith("/"),
+  /** Файл дословно — для ручной правки. */
+  text: z.string(),
+  used: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+});
+export type MemoryFileView = z.infer<typeof MemoryFileView>;
 
 /** Запросы клиент → сервер. */
 export const ClientRequests = {
@@ -121,6 +156,51 @@ export const ClientRequests = {
   "turn/interrupt": {
     params: z.object({ threadId: ThreadId, turnId: TurnId.optional() }),
     result: Empty,
+  },
+  /** Память между сессиями (P3-07): общая для всех тредов. */
+  "memory/read": {
+    params: Empty,
+    result: z.object({ enabled: z.boolean(), files: z.array(MemoryFileView) }),
+  },
+  /** Ручная правка файла целиком; `base` — текст, который видел пользователь: чужую запись не затрёт. */
+  "memory/write": {
+    params: z.object({ target: z.enum(["user", "memory"]), text: z.string(), base: z.string() }),
+    result: z.object({ file: MemoryFileView }),
+  },
+  /** Журнал правок памяти и навыков, новые сверху; `id` — только одна правка. */
+  "memory/log": {
+    params: z.object({
+      id: z.number().int().optional(),
+      limit: z.number().int().positive().max(500).default(100),
+    }),
+    result: z.object({ entries: z.array(MemoryLogEntry) }),
+  },
+  /** Вернуть оба файла памяти к состоянию после правки `id` (0 — до первой). Навыки не трогает. */
+  "memory/revert": {
+    params: z.object({ id: z.number().int().nonnegative() }),
+    result: z.object({ changed: z.array(z.string()) }),
+  },
+  /** Отменить одну правку памяти или навыка, остальные остаются. */
+  "memory/undo": {
+    params: z.object({ id: z.number().int().positive() }),
+    result: Empty,
+  },
+  /** Навыки: свои и проекта `cwd`. */
+  "skills/list": {
+    params: z.object({ cwd: z.string().startsWith("/").optional() }),
+    result: z.object({
+      enabled: z.boolean(),
+      dir: z.string().optional(),
+      skills: z.array(
+        z.object({
+          name: z.string(),
+          description: z.string(),
+          source: z.enum(["user", "project"]),
+          path: z.string().startsWith("/"),
+          body: z.string(),
+        }),
+      ),
+    }),
   },
 } as const;
 

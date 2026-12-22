@@ -13,6 +13,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { HarnessStore, Snapshot } from "./connection.js";
+import { MemoryCard, MemoryPanel } from "./MemoryPanel.js";
+import { memoryCard } from "./memory.js";
 import { STATUS_LABEL as FILE_STATUS, initialReview, parseDiff, reviewReducer, totals } from "./review.js";
 import {
   type ApprovalRequest,
@@ -41,6 +43,7 @@ export function App({ store }: { store: HarnessStore }) {
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const view = snap.currentId ? snap.views[snap.currentId] : undefined;
   // терминал (P2-10): открыт/скрыт — общее для всех тредов, shell у каждого треда свой
+  const [memory, setMemory] = useState(false);
   const [terminal, setTerminal] = useState(() => localStorage.getItem(TERMINAL_KEY) === "1");
   const toggleTerminal = useCallback((open?: boolean) => {
     setTerminal((was) => {
@@ -63,7 +66,7 @@ export function App({ store }: { store: HarnessStore }) {
   }, [toggleTerminal]);
   return (
     <div className="app">
-      <Sidebar snap={snap} store={store} />
+      <Sidebar snap={snap} store={store} onMemory={() => setMemory(true)} />
       <main className="main">
         <header className="header">
           <div className="title">
@@ -95,6 +98,7 @@ export function App({ store }: { store: HarnessStore }) {
           </div>
         </header>
         {view?.thread.worktree ? <WorktreeBar view={view} store={store} /> : null}
+        {memory ? <MemoryPanel store={store} onClose={() => setMemory(false)} /> : null}
         {view ? (
           <Chat view={view} store={store} />
         ) : (
@@ -176,7 +180,7 @@ function WorktreeBar({ view, store }: { view: ThreadView; store: HarnessStore })
   );
 }
 
-function Sidebar({ snap, store }: { snap: Snapshot; store: HarnessStore }) {
+function Sidebar({ snap, store, onMemory }: { snap: Snapshot; store: HarnessStore; onMemory: () => void }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [path, setPath] = useState("");
@@ -250,6 +254,14 @@ function Sidebar({ snap, store }: { snap: Snapshot; store: HarnessStore }) {
         ))}
         {snap.threads.length === 0 ? <p className="muted small">Тредов пока нет</p> : null}
       </nav>
+      <button
+        type="button"
+        className="wide memory-open"
+        onClick={onMemory}
+        disabled={snap.status !== "online"}
+      >
+        🧠 Память и навыки
+      </button>
     </aside>
   );
 }
@@ -503,6 +515,7 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
     case "toolCall":
       if (i.tool === "ask_user") return <AskCard item={i} view={view} store={store} />;
       if (i.tool === "task") return <TaskCard iv={iv} item={i} />;
+      if (memoryCard(i)) return <MemoryCard item={i} store={store} />;
       return <ToolCard iv={iv} item={i} />;
     case "nudge":
       return null; // служебное сообщение модели; что она сохранила, видно по вызову
@@ -534,7 +547,7 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
       // снимок без файлов (только окружение) не показываем
       if (i.kind === "snapshot" && i.files.length === 0) return null;
       // дельта только памяти (P3-02): инструкции проекта ни при чём
-      const memoryOnly = i.kind === "update" && i.text.startsWith("[Память обновилась]");
+      const memoryOnly = i.kind === "update" && /^\[(Память обновилась|Навыки обновились)\]/.test(i.text);
       const names = i.files.map((f) => f.path.split("/").slice(-2).join("/")).join(", ");
       return (
         <details className="divider">
@@ -542,7 +555,7 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
             {i.kind === "snapshot"
               ? `инструкции проекта: ${names}`
               : memoryOnly
-                ? "память обновилась"
+                ? "память или навыки обновились"
                 : "инструкции проекта изменились"}
           </summary>
           <div className="pre">{i.text}</div>
@@ -611,7 +624,11 @@ function shortArgs(args: string): string {
   try {
     const a = JSON.parse(args) as Record<string, unknown>;
     const v =
-      a.command ?? a.path ?? a.pattern ?? (Array.isArray(a.todos) ? `${a.todos.length} шагов` : undefined);
+      a.command ??
+      a.path ??
+      a.pattern ??
+      a.query ??
+      (Array.isArray(a.todos) ? `${a.todos.length} шагов` : undefined);
     return typeof v === "string" ? v : JSON.stringify(a);
   } catch {
     return args;

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolSchema } from "@harness/model";
 import { compactionView } from "./history.js";
-import { type MemoryLedger, readRaw, writeLedgered } from "./ledger-file.js";
+import { type MemoryLedger, readRaw, undoChange, writeLedgered } from "./ledger-file.js";
 import { scanMemoryText } from "./memory-scan.js";
 import type { HistoryEntry, MemoryChange, MemoryLedgerEntry } from "./store/store.js";
 
@@ -230,6 +230,51 @@ export class MemoryStore {
     info: Omit<MemoryChange, "path" | "before" | "after">,
   ): number | undefined {
     return writeLedgered(this.ledger, this.pathOf(target), content, info);
+  }
+
+  /** Файл дословно; нет файла — пустая строка. */
+  text(target: MemoryTarget): string {
+    return this.raw(target) ?? "";
+  }
+
+  /** Ручная правка из UI. `base` — что видел пользователь: запись агента между делом не пропадёт. */
+  edit(target: MemoryTarget, text: string, base: string): MemoryFile {
+    const run = () => {
+      const now = this.text(target);
+      if (now !== base) throw new Error("Память успела измениться. Обнови вкладку и повтори правку.");
+      const next = text.trim() ? `${text.replace(/\s+$/, "")}\n` : "";
+      const used = usedChars(next.split(/\r?\n/).filter(isEntry).map(entryText));
+      const max = this.limits[target];
+      if (used > max && used >= this.read(target).used)
+        throw new Error(`Слишком длинно: ${used} симв. при лимите ${max}. Сократи записи.`);
+      if (next !== now) this.write(target, next, { action: "edit", source: "user" });
+      return this.read(target);
+    };
+    return this.ledger ? this.ledger.transaction(run) : run();
+  }
+
+  /** Отменить одну правку; более поздние остаются. */
+  undo(id: number): void {
+    if (!this.ledger) throw new Error("Журнал памяти выключен: отменить нельзя");
+    const paths = ORDER.map((t) => this.pathOf(t));
+    undoChange(
+      this.ledger,
+      id,
+      (p) => paths.includes(p),
+      ({ action, entryBefore, entryAfter }, now) => {
+        const lines = (now ?? "").split("\n");
+        const at = lines.findIndex((l) => isEntry(l) && entryText(l) === entryAfter);
+        if (action === "remove" && entryBefore !== undefined) {
+          // запись успели добавить снова — вторая не нужна
+          if (lines.some((l) => isEntry(l) && entryText(l) === entryBefore)) return null;
+          while (lines.length && lines.at(-1)?.trim() === "") lines.pop();
+          return `${[...lines, `- ${entryBefore}`].join("\n")}\n`;
+        }
+        if (at < 0 || (action !== "add" && action !== "replace")) return null;
+        lines.splice(at, 1, ...(entryBefore === undefined ? [] : [`- ${entryBefore}`]));
+        return lines.join("\n");
+      },
+    );
   }
 
   /** Журнал правок этой папки, новые сверху. */

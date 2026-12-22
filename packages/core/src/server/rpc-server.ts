@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { basename, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute } from "node:path";
 import {
   type ApprovalDecision,
   type ClientMethod,
@@ -7,13 +7,17 @@ import {
   ErrorCode,
   type ItemDelta,
   isClientMethod,
+  type MemoryFileView,
+  type MemoryLogEntry,
   parseClientParams,
   type ServerParams,
   ServerRequests,
   type Worktree,
 } from "@harness/protocol";
 import type { Harness } from "../harness.js";
+import type { MemoryFile, MemoryStore } from "../memory.js";
 import type { QuestionAnswer, QuestionRequest } from "../modes.js";
+import type { MemoryLedgerEntry } from "../store/store.js";
 import type { ApprovalRequest } from "../tool-host.js";
 
 function stripUndefined(a: { answer?: string | undefined; skipped?: boolean | undefined }): QuestionAnswer {
@@ -178,6 +182,11 @@ class Connection {
   }
 }
 
+function memoryFileView(m: MemoryStore, f: MemoryFile): MemoryFileView {
+  const { target, title, path, used, limit } = f;
+  return { target, title, path, used, limit, text: m.text(target) };
+}
+
 /**
  * JSON-RPC сервер harnessd (ADR-0002): методы клиента → SessionStore/Runner,
  * durable-события и дельты → подписанным на тред клиентам, одобрения — через ApprovalBroker.
@@ -278,6 +287,36 @@ export class RpcServer {
     return t;
   }
 
+  /** Отказ ядра (конфликт, лимит, уже отменено) — ошибка запроса, а не сервера. */
+  private attempt<T>(fn: () => T): T {
+    try {
+      return fn();
+    } catch (e) {
+      throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
+    }
+  }
+
+  private logEntry(e: MemoryLedgerEntry): MemoryLogEntry {
+    const file = basename(e.path);
+    const kind = file === "USER.md" ? "user" : file === "MEMORY.md" ? "memory" : "skill";
+    const title = e.threadId ? this.h.store.getThread(e.threadId)?.title : undefined;
+    return {
+      id: e.id,
+      at: e.at,
+      kind,
+      name: kind === "skill" ? basename(dirname(e.path)) : file,
+      action: e.action,
+      source: e.source,
+      ...(e.entryBefore !== undefined ? { before: e.entryBefore } : {}),
+      ...(e.entryAfter !== undefined ? { after: e.entryAfter } : {}),
+      ...(e.threadId ? { threadId: e.threadId } : {}),
+      ...(title ? { threadTitle: title } : {}),
+      ...(e.turnId ? { turnId: e.turnId } : {}),
+      ...(e.revertTo !== undefined ? { target: e.revertTo } : {}),
+      undone: this.h.store.isMemoryChangeUndone(e.id),
+    };
+  }
+
   private async dispatch(conn: Connection, method: ClientMethod, raw: unknown): Promise<unknown> {
     const { store, runner } = this.h;
     switch (method) {
@@ -328,6 +367,56 @@ export class RpcServer {
         } catch (e) {
           throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
         }
+      }
+      case "memory/read": {
+        const m = runner.memory;
+        return { enabled: Boolean(m), files: m ? m.readAll().map((f) => memoryFileView(m, f)) : [] };
+      }
+      case "memory/write": {
+        const p = this.params(method, raw);
+        const m = runner.memory;
+        if (!m) throw new RpcError(ErrorCode.InvalidRequest, "Память выключена");
+        return this.attempt(() => ({ file: memoryFileView(m, m.edit(p.target, p.text, p.base)) }));
+      }
+      case "memory/log": {
+        const p = this.params(method, raw);
+        const dirs = [runner.memory?.dir, runner.skills?.dir].filter((d) => d !== undefined);
+        if (p.id === undefined)
+          return { entries: store.memoryLogIn(dirs, p.limit).map((e) => this.logEntry(e)) };
+        const e = store.getMemoryChange(p.id);
+        return { entries: e && dirs.some((d) => e.path.startsWith(`${d}/`)) ? [this.logEntry(e)] : [] };
+      }
+      case "memory/revert": {
+        const p = this.params(method, raw);
+        const m = runner.memory;
+        if (!m) throw new RpcError(ErrorCode.InvalidRequest, "Память выключена");
+        return this.attempt(() => ({ changed: m.revertTo(p.id) }));
+      }
+      case "memory/undo": {
+        const p = this.params(method, raw);
+        const path = store.getMemoryChange(p.id)?.path;
+        const owner = [runner.memory, runner.skills].find((o) => o && path?.startsWith(`${o.dir}/`));
+        if (!owner) throw new RpcError(ErrorCode.InvalidRequest, `В журнале нет правки ${p.id}`);
+        return this.attempt(() => {
+          owner.undo(p.id);
+          return {};
+        });
+      }
+      case "skills/list": {
+        const p = this.params(method, raw);
+        const s = runner.skills;
+        if (!s) return { enabled: false, skills: [] };
+        // без папки — только свои: ищем проектные там, где их точно нет
+        const cwd = p.cwd ?? s.dir;
+        const skills = s.list(cwd).map(({ name, description, source, path }) => ({
+          name,
+          description,
+          source,
+          path,
+          // без строки-заголовка «Навык …»: имя и описание уже отдельно
+          body: s.view({ name }, cwd).content.replace(/^.*\n\n/, ""),
+        }));
+        return { enabled: true, dir: s.dir, skills };
       }
       case "review/turn": {
         const p = this.params(method, raw);

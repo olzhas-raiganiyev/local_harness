@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type { ToolSchema } from "@harness/model";
 import { compactionView } from "./history.js";
-import { type MemoryLedger, writeLedgered } from "./ledger-file.js";
+import { type MemoryLedger, readRaw, undoChange, writeLedgered } from "./ledger-file.js";
 import type { MemoryOrigin, MemoryRef } from "./memory.js";
 import { scanMemoryText } from "./memory-scan.js";
 import type { HistoryEntry, MemoryLedgerEntry } from "./store/store.js";
@@ -307,15 +307,23 @@ export class SkillStore {
 
   /** Журнал правок своих навыков, новые сверху. */
   log(limit?: number): MemoryLedgerEntry[] {
-    const paths = this.ledger ? this.scanNames().map((n) => join(this.dir, n, FILE)) : [];
-    return paths.length ? (this.ledger?.memoryLog(paths, limit) ?? []) : [];
+    return this.ledger?.memoryLogIn([this.dir], limit) ?? [];
   }
 
-  private scanNames(): string[] {
+  /** Отменить правку навыка: только последнюю, иначе шаги могут разойтись между собой. */
+  undo(id: number): void {
+    if (!this.ledger) throw new Error("Журнал выключен: отменить нельзя");
+    const path = undoChange(
+      this.ledger,
+      id,
+      (p) => p.startsWith(this.dir + sep),
+      () => null,
+    );
+    // отменили создание — пустая папка не нужна; с другими файлами остаётся
     try {
-      return readdirSync(this.dir);
+      if (readRaw(path) === null) rmdirSync(dirname(path));
     } catch {
-      return [];
+      // не пуста
     }
   }
 }

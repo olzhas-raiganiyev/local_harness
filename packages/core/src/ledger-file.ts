@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { MemoryChange, SessionStore } from "./store/store.js";
+import type { MemoryChange, MemoryLedgerEntry, SessionStore } from "./store/store.js";
 
 /** Журнал памяти и навыков: таблица memory_ledger в state.db. */
 export type MemoryLedger = Pick<
@@ -12,6 +12,8 @@ export type MemoryLedger = Pick<
   | "lastMemoryChange"
   | "firstMemoryChangeAfter"
   | "memoryLog"
+  | "memoryLogIn"
+  | "isMemoryChangeUndone"
 >;
 
 export function readRaw(path: string): string | null {
@@ -58,4 +60,33 @@ export function writeLedgered(
     throw e;
   }
   return id;
+}
+
+/**
+ * Отменить одну правку (P3-07). После неё файл не меняли — возвращаем прежний текст байт в байт;
+ * меняли — `inverse` убирает только её, null — уже нельзя. Отмена — тоже строка журнала.
+ */
+export function undoChange(
+  ledger: MemoryLedger,
+  id: number,
+  owns: (path: string) => boolean,
+  inverse: (entry: MemoryLedgerEntry, now: string | null) => string | null,
+): string {
+  return ledger.transaction(() => {
+    const e = ledger.getMemoryChange(id);
+    if (!e || !owns(e.path)) throw new Error(`В журнале нет правки ${id}`);
+    if (ledger.isMemoryChangeUndone(id)) throw new Error("Эта правка уже отменена");
+    const now = readRaw(e.path);
+    const next = now === e.after ? e.before : inverse(e, now);
+    if (now !== e.after && next === null)
+      throw new Error("Эту запись потом изменили — отменить её отдельно нельзя. Поправь вручную.");
+    writeLedgered(ledger, e.path, next, {
+      action: "undo",
+      source: "user",
+      revertTo: id,
+      ...(e.entryAfter !== undefined ? { entryBefore: e.entryAfter } : {}),
+      ...(e.entryBefore !== undefined ? { entryAfter: e.entryBefore } : {}),
+    });
+    return e.path;
+  });
 }

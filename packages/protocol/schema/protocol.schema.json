@@ -120,6 +120,60 @@
         "$ref": "#/$defs/TurnInterruptResult"
       },
       "kind": "request"
+    },
+    "memory/read": {
+      "params": {
+        "$ref": "#/$defs/MemoryReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MemoryReadResult"
+      },
+      "kind": "request"
+    },
+    "memory/write": {
+      "params": {
+        "$ref": "#/$defs/MemoryWriteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MemoryWriteResult"
+      },
+      "kind": "request"
+    },
+    "memory/log": {
+      "params": {
+        "$ref": "#/$defs/MemoryLogParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MemoryLogResult"
+      },
+      "kind": "request"
+    },
+    "memory/revert": {
+      "params": {
+        "$ref": "#/$defs/MemoryRevertParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MemoryRevertResult"
+      },
+      "kind": "request"
+    },
+    "memory/undo": {
+      "params": {
+        "$ref": "#/$defs/MemoryUndoParams"
+      },
+      "result": {
+        "$ref": "#/$defs/MemoryUndoResult"
+      },
+      "kind": "request"
+    },
+    "skills/list": {
+      "params": {
+        "$ref": "#/$defs/SkillsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsListResult"
+      },
+      "kind": "request"
     }
   },
   "serverNotifications": {
@@ -2149,6 +2203,352 @@
       "type": "object",
       "properties": {},
       "additionalProperties": false
+    },
+    "MemoryReadParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "MemoryReadResult": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "memory"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string",
+                "format": "starts_with",
+                "pattern": "^\\/.*"
+              },
+              "text": {
+                "type": "string"
+              },
+              "used": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "limit": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "target",
+              "title",
+              "path",
+              "text",
+              "used",
+              "limit"
+            ]
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "files"
+      ]
+    },
+    "MemoryWriteParams": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": [
+            "user",
+            "memory"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "text",
+        "base"
+      ]
+    },
+    "MemoryWriteResult": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "enum": [
+                "user",
+                "memory"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string",
+              "format": "starts_with",
+              "pattern": "^\\/.*"
+            },
+            "text": {
+              "type": "string"
+            },
+            "used": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "limit": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "target",
+            "title",
+            "path",
+            "text",
+            "used",
+            "limit"
+          ]
+        }
+      },
+      "required": [
+        "file"
+      ]
+    },
+    "MemoryLogParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "default": 100,
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 500
+        }
+      }
+    },
+    "MemoryLogResult": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "memory",
+                  "skill"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "add",
+                  "replace",
+                  "remove",
+                  "edit",
+                  "external",
+                  "revert",
+                  "undo"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "user",
+                  "external"
+                ]
+              },
+              "before": {
+                "type": "string"
+              },
+              "after": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "threadTitle": {
+                "type": "string"
+              },
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "undone": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "kind",
+              "name",
+              "action",
+              "source",
+              "undone"
+            ]
+          }
+        }
+      },
+      "required": [
+        "entries"
+      ]
+    },
+    "MemoryRevertParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "MemoryRevertResult": {
+      "type": "object",
+      "properties": {
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "changed"
+      ]
+    },
+    "MemoryUndoParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "MemoryUndoResult": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "SkillsListParams": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string",
+          "format": "starts_with",
+          "pattern": "^\\/.*"
+        }
+      }
+    },
+    "SkillsListResult": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "project"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "format": "starts_with",
+                "pattern": "^\\/.*"
+              },
+              "body": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "source",
+              "path",
+              "body"
+            ]
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "skills"
+      ]
     },
     "ApprovalRequestParams": {
       "type": "object",
