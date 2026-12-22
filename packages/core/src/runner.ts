@@ -36,6 +36,17 @@ import { buildMessages, PLACEHOLDER_IN_ARGS } from "./history.js";
 import { newId } from "./ids.js";
 import { fileRefs, type InstructionSource, renderSnapshot, renderUpdate } from "./instructions.js";
 import {
+  knownMemory,
+  MEMORY,
+  type MemoryFile,
+  type MemoryOptions,
+  MemoryStore,
+  memoryHint,
+  memoryRefs,
+  memorySchema,
+  renderMemoryUpdate,
+} from "./memory.js";
+import {
   ASK_USER,
   answerText,
   askUserSchema,
@@ -144,6 +155,8 @@ export interface RunnerOptions {
   askUser?: QuestionHandler;
   /** Инструмент task и субагент explore (P2-08). По умолчанию выключен. */
   subagents?: boolean;
+  /** Память между сессиями: снимок в префиксе и инструмент memory (P3-02). По умолчанию выключена. */
+  memory?: MemoryOptions;
 }
 
 export interface RewindResult {
@@ -192,6 +205,7 @@ export class Runner {
   private readonly tools: ToolHost;
   private readonly opts: RunnerOptions;
   private readonly maxSteps: number;
+  private readonly memory: MemoryStore | undefined;
   private readonly workers = new Map<string, Promise<void>>();
   private readonly active = new Map<string, TurnRun>();
   private readonly sessionAllowed = new Map<string, Set<string>>();
@@ -206,6 +220,7 @@ export class Runner {
     this.store = opts.store;
     this.model = opts.model;
     this.tools = opts.tools;
+    this.memory = opts.memory ? new MemoryStore(opts.memory) : undefined;
     this.maxSteps = Math.max(1, opts.maxSteps ?? 25);
   }
 
@@ -338,33 +353,42 @@ export class Runner {
    * состоянием. Ошибка чтения не валит ход: агент работает с тем, что уже в истории.
    */
   private async syncInstructions(thread: Thread, turnId: string): Promise<void> {
-    const source = this.opts.instructions;
-    if (!source) return;
-    let src: InstructionSource;
+    let src: InstructionSource | undefined;
+    let mem: MemoryFile[] | undefined;
     try {
-      src = await source(thread);
+      src = await this.opts.instructions?.(thread);
+      // субагент ищет по коду: память о пользователе ему не нужна
+      if (this.memory && !thread.parent) mem = this.memory.readAll();
     } catch (e) {
       this.opts.onError?.(e);
       return;
     }
+    if (!src && !mem) return;
+    const history = this.store.history(thread.id);
     let last: Extract<Item, { type: "instructions" }> | undefined;
-    for (const { item } of this.store.history(thread.id)) if (item.type === "instructions") last = item;
-    const base = { id: newId("itm"), threadId: thread.id, turnId, createdAt: new Date().toISOString() };
+    for (const { item } of history) if (item.type === "instructions") last = item;
+    const files = src ? fileRefs(src.files) : (last?.files ?? []);
+    const base = {
+      id: newId("itm"),
+      threadId: thread.id,
+      turnId,
+      createdAt: new Date().toISOString(),
+      type: "instructions" as const,
+      files,
+      ...(mem ? { memory: memoryRefs(mem) } : {}),
+    };
     if (!last) {
-      const files = fileRefs(src.files);
-      this.store.recordItem(
-        { ...base, type: "instructions", kind: "snapshot", files, text: renderSnapshot(src) },
-        0,
-      );
+      const text = renderSnapshot(src ?? { files: [], environment: "" }, mem);
+      this.store.recordItem({ ...base, kind: "snapshot", text }, 0);
       return;
     }
-    const text = renderUpdate(last.files, src.files);
-    if (text) {
-      this.store.recordItem(
-        { ...base, type: "instructions", kind: "update", files: fileRefs(src.files), text },
-        0,
-      );
-    }
+    const text = [
+      src ? renderUpdate(last.files, src.files) : null,
+      mem ? renderMemoryUpdate(knownMemory(history), mem) : null,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    if (text) this.store.recordItem({ ...base, kind: "update", text }, 0);
   }
 
   private estimate(run: TurnRun, messages: ChatMessage[], tools: ToolSchema[]): number {
@@ -475,9 +499,9 @@ export class Runner {
       typeof this.opts.systemPrompt === "function" ? this.opts.systemPrompt(thread) : this.opts.systemPrompt;
     const system = thread.parent
       ? exploreSystemPrompt(thread.cwd)
-      : this.opts.subagents
-        ? `${base}${SUBAGENT_HINT}`
-        : base;
+      : base +
+        (this.opts.subagents ? SUBAGENT_HINT : "") +
+        (this.opts.memory ? memoryHint(this.opts.memory) : "");
 
     let messages: ChatMessage[] = buildMessages(system, this.store.history(thread.id));
     messages = await this.compact(run, step, system, schemas, messages);
@@ -652,6 +676,21 @@ export class Runner {
       await this.runTask(run, item, check.args);
       return;
     }
+    if (item.tool === MEMORY && this.memory) {
+      this.store.updateItem({ ...item, status: "running" });
+      try {
+        const r = this.memory.apply(check.args);
+        this.store.completeItem({
+          ...item,
+          status: r.isError ? "failed" : "completed",
+          content: r.content,
+          ...(r.file ? { metadata: { memoryFile: r.file } } : {}),
+        });
+      } catch (e) {
+        fail(`Память не записана: ${describeError(e)}`);
+      }
+      return;
+    }
     const call: ToolInvocation = { callId: item.callId, name: item.tool, args: check.args };
     const base = { threadId: thread.id, turnId, cwd: thread.cwd, signal: ac.signal };
 
@@ -739,6 +778,7 @@ export class Runner {
     if (run.thread.parent) return s.filter((x) => EXPLORE_TOOLS.has(x.name));
     if (run.mode === "plan") s = s.filter((x) => !PLAN_HIDDEN_TOOLS.has(x.name));
     if (this.opts.subagents) s = [...s, taskSchema];
+    if (this.memory) s = [...s, memorySchema];
     return this.opts.askUser ? [...s, askUserSchema] : s;
   }
 

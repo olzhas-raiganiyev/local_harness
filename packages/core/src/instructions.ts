@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { arch, homedir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { type MemoryFile, renderMemory } from "./memory.js";
 
 /**
  * Инструкции проекта (P2-01, D-044): AGENTS.md с fallback на CLAUDE.md (идея OpenCode
@@ -162,8 +163,8 @@ function fileBlock(f: InstructionFile): string {
   return `## ${f.path}\n${f.content.trimEnd()}`;
 }
 
-/** Текст снимка: user-сообщение сразу после системного (система → инструменты → инструкции → окружение). */
-export function renderSnapshot(src: InstructionSource): string {
+/** Текст снимка: user-сообщение сразу после системного (система → инструменты → инструкции → память → окружение). */
+export function renderSnapshot(src: InstructionSource, memory?: MemoryFile[]): string {
   const parts: string[] = [CONTEXT_HEADER];
   if (src.files.length) {
     parts.push(
@@ -171,7 +172,8 @@ export function renderSnapshot(src: InstructionSource): string {
       ...src.files.map(fileBlock),
     );
   }
-  parts.push(src.environment);
+  if (memory) parts.push(renderMemory(memory));
+  if (src.environment) parts.push(src.environment);
   return parts.join("\n\n");
 }
 

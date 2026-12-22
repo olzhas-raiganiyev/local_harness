@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { defaultSandbox, type HarnessOptions, openHarness, type StepInfo } from "@harness/core";
 import { commonConfig, type Env, type Io, parseEffort, parsePositiveInt, UsageError } from "./config.js";
-import { runSuite, selfTest } from "./eval/suite.js";
+import { memoryDirOf, runSuite, selfTest } from "./eval/suite.js";
 import { findRepoRoot, loadTasks } from "./eval/tasks.js";
 
 export const EVAL_HELP = `harness eval [маски задач…] [опции]
@@ -15,6 +15,9 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
                        по умолчанию окно — context_length загруженной модели
   --no-compact         без компакции (базовая линия для сравнения)
   --explore            дать модели инструмент task (субагент explore, P2-08); в отчёте — пик субагента
+  --memory             дать модели память (инструмент memory, P3-02) в любом наборе: своя пустая у каждой
+                       задачи; в наборе memory включена всегда
+  --no-memory          набор memory без памяти (базовая линия)
   --holdout            задачи из evals/holdout (отложенный набор)
   --model <ключ>       модель (по умолчанию — загруженная в LM Studio)
   --effort <уровень>   none | minimal | low | medium | high | xhigh
@@ -63,6 +66,8 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       context: { type: "string" },
       "no-compact": { type: "boolean" },
       explore: { type: "boolean" },
+      memory: { type: "boolean" },
+      "no-memory": { type: "boolean" },
       parallel: { type: "string" },
       "tasks-dir": { type: "string" },
       "base-url": { type: "string" },
@@ -98,6 +103,8 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
   if (values["self-test"]) return selfTest(tasks, runsDir, deps.io, sandbox);
 
   const steps = new Map<string, StepInfo[]>();
+  const multi = tasks.some((t) => t.task.sessions);
+  const memory = !values["no-memory"] && (multi || Boolean(values.memory));
   const cfg = commonConfig(values, deps.env);
   const options = (dir: string): HarnessOptions => ({
     ...cfg,
@@ -117,19 +124,18 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     ...(contextWindow ? { contextWindow } : {}),
     ...(values["no-compact"] ? { compaction: false } : {}),
     ...(values.explore ? { subagents: true } : {}),
+    ...(memory ? { memory: { dir: memoryDirOf(dir) } } : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
     ...deps.harness,
   });
   const h = await openHarness(options(runsDir));
-  // память и прошлые сессии — свои у каждой задачи (P3-01)
-  const multi = tasks.some((t) => t.task.sessions);
   try {
     h.runner.start();
     deps.io.out(
       `${h.model} · reasoning=${h.reasoningEffort} · задач ${tasks.length} · параллельно ${parallel}` +
         ` · окно ${h.contextWindow ?? "?"}${contextWindow ? " (эмуляция)" : ""}` +
         ` · компакция ${values["no-compact"] ? "выкл" : "вкл"}` +
-        `${values.explore ? " · субагенты вкл" : ""}\n\n`,
+        `${values.explore ? " · субагенты вкл" : ""}${memory ? " · память вкл" : ""}\n\n`,
     );
     const { summary } = await runSuite(tasks, {
       harness: h,
@@ -145,7 +151,9 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       ...(contextWindow ? { contextWindow } : {}),
       compaction: !values["no-compact"],
       explore: Boolean(values.explore),
-      ...(multi ? { isolated: (dir: string) => openHarness(options(dir)) } : {}),
+      memory,
+      // память и прошлые сессии — свои у каждой задачи (P3-01)
+      ...(multi || memory ? { isolated: (dir: string) => openHarness(options(dir)) } : {}),
     });
     return summary.passed === summary.tasks ? 0 : 1;
   } finally {

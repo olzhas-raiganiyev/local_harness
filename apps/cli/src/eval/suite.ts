@@ -166,6 +166,8 @@ export interface SuiteOptions {
   compaction?: boolean;
   /** Дан ли модели инструмент task (для отчёта, P2-08). */
   explore?: boolean;
+  /** Включена ли память (для отчёта, P3-02). */
+  memory?: boolean;
   /**
    * Своё ядро на задачу (набор memory): отдельные база и память, чтобы поиск по сессиям и
    * запомненное не протекали между задачами. Без него все задачи идут через `harness`.
@@ -415,7 +417,7 @@ export async function runSuite(
 function writeReports(summary: SuiteSummary, rows: TaskRow[], o: SuiteOptions): void {
   mkdirSync(o.resultsDir, { recursive: true });
   // имя собирается вручную: точки в «qwen3.8» не должны съедаться (BUG-005)
-  const setPart = `${summary.set === "v1" ? "" : `${summary.set}-`}${summary.context_window ? `ctx${summary.context_window}-` : ""}${summary.compaction ? "" : "nocompact-"}${summary.explore ? "explore-" : ""}`;
+  const setPart = `${summary.set === "v1" ? "" : `${summary.set}-`}${summary.context_window ? `ctx${summary.context_window}-` : ""}${summary.compaction ? "" : "nocompact-"}${summary.explore ? "explore-" : ""}${o.memory === undefined || o.memory === (summary.set === "memory") ? "" : o.memory ? "mem-" : "nomem-"}`;
   const base = join(
     o.resultsDir,
     `harness-${setPart}${summary.model.replace(/\//g, "_")}-${summary.effort}-${o.stamp}`,

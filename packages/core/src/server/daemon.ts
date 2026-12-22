@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@harness/protocol";
 import { type ApprovalMode, type Harness, type HarnessOptions, openHarness } from "../harness.js";
+import { loadMemoryOptions } from "../memory.js";
 import { ApprovalBroker, QuestionBroker, RpcServer } from "./rpc-server.js";
 import { listenWebSocket } from "./ws.js";
 
@@ -79,6 +80,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     requestApproval: approvals.request,
     askUser: questions.request,
     subagents: true,
+    memory: loadMemoryOptions(opts.home),
     ...opts.harness,
   });
   const server = new RpcServer(harness, approvals, questions);

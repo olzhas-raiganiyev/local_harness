@@ -531,11 +531,17 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
     case "instructions": {
       // снимок без файлов (только окружение) не показываем
       if (i.kind === "snapshot" && i.files.length === 0) return null;
+      // дельта только памяти (P3-02): инструкции проекта ни при чём
+      const memoryOnly = i.kind === "update" && i.text.startsWith("[Память обновилась]");
       const names = i.files.map((f) => f.path.split("/").slice(-2).join("/")).join(", ");
       return (
         <details className="divider">
           <summary>
-            {i.kind === "snapshot" ? `инструкции проекта: ${names}` : "инструкции проекта изменились"}
+            {i.kind === "snapshot"
+              ? `инструкции проекта: ${names}`
+              : memoryOnly
+                ? "память обновилась"
+                : "инструкции проекта изменились"}
           </summary>
           <div className="pre">{i.text}</div>
         </details>

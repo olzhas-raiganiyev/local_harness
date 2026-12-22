@@ -168,7 +168,11 @@ export const InstructionsItem = z.object({
   kind: z.enum(["snapshot", "update"]),
   /** Все действующие файлы инструкций на момент записи: путь и SHA-256 содержимого. */
   files: z.array(z.object({ path: z.string().startsWith("/"), sha256: z.string().regex(/^[0-9a-f]{64}$/) })),
-  /** Текст для модели: snapshot — инструкции и окружение, update — только изменения. */
+  /** Файлы памяти (P3-02), состояние которых описывает этот текст; нет — памяти в нём нет. */
+  memory: z
+    .array(z.object({ path: z.string().startsWith("/"), sha256: z.string().regex(/^[0-9a-f]{64}$/) }))
+    .optional(),
+  /** Текст для модели: snapshot — инструкции, память и окружение, update — только изменения. */
   text: z.string(),
 });
 
