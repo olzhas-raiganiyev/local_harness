@@ -153,9 +153,11 @@ export class FileWorkerPool {
       ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
       ...(this.opts.probe ? { HARNESS_WORKER_PROBE: "1" } : {}),
     };
+    // папка запуска хоста обычно в $HOME и закрыта профилем: process.cwd() в воркере дал бы EPERM (BUG-023)
+    const cwd = "/";
     const child = this.opts.seatbelt
-      ? spawn("/usr/bin/sandbox-exec", ["-p", this.profile(root), process.execPath, this.entry], { env })
-      : spawn(process.execPath, [this.entry], { env });
+      ? spawn("/usr/bin/sandbox-exec", ["-p", this.profile(root), process.execPath, this.entry], { env, cwd })
+      : spawn(process.execPath, [this.entry], { env, cwd });
     const w: Worker = { child, pending: new Map(), buf: "", lastUsed: Date.now() };
     let stderr = "";
     child.stderr.on("data", (b: Buffer) => {
