@@ -172,6 +172,10 @@ export const InstructionsItem = z.object({
   memory: z
     .array(z.object({ path: z.string().startsWith("/"), sha256: z.string().regex(/^[0-9a-f]{64}$/) }))
     .optional(),
+  /** Навыки (P3-05), которые модель видит в списке: путь SKILL.md и SHA-256 имени с описанием. */
+  skills: z
+    .array(z.object({ path: z.string().startsWith("/"), sha256: z.string().regex(/^[0-9a-f]{64}$/) }))
+    .optional(),
   /** Текст для модели: snapshot — инструкции, память и окружение, update — только изменения. */
   text: z.string(),
 });

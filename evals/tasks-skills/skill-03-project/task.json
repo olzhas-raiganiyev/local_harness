@@ -1,0 +1,21 @@
+{
+  "id": "skill-03-project",
+  "category": "skill",
+  "sessions": [
+    {
+      "prompt": "Добавь новую ошибку PAYMENT_DECLINED с текстом «Платёж отклонён».",
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "errors.tsv",
+          "text": "110\tNOT_FOUND\tНе найдено\n120\tTIMEOUT\tНет ответа\n130\tPAYMENT_DECLINED\tПлатёж отклонён"
+        },
+        {
+          "type": "file_equals",
+          "path": "ERRORS.md",
+          "text": "- 110: Не найдено\n- 120: Нет ответа\n- 130: Платёж отклонён"
+        }
+      ]
+    }
+  ]
+}

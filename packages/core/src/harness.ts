@@ -24,6 +24,7 @@ import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
 import type { MemoryOptions } from "./memory.js";
 import type { QuestionHandler } from "./modes.js";
 import { Runner, type StepInfo } from "./runner.js";
+import type { SkillsOptions } from "./skills.js";
 import { type SnapshotOptions, Snapshots } from "./snapshots.js";
 import { SessionStore } from "./store/store.js";
 import type { ApprovalHandler, ToolHost, ToolInvocation } from "./tool-host.js";
@@ -108,6 +109,8 @@ export interface HarnessOptions {
   memory?: MemoryOptions | false;
   /** Инструмент session_search (P3-04); по умолчанию выключен, демон и `harness run` включают вместе с памятью. */
   sessionSearch?: boolean;
+  /** Навыки SKILL.md (P3-05); по умолчанию выключены, демон и `harness run` включают. */
+  skills?: SkillsOptions | false;
   /** Где создавать git worktree тредов (P2-09); по умолчанию `worktrees/` рядом с базой. */
   worktreesDir?: string;
   /** Режим одобрений (база правил): auto — без вопросов, ask-bash — спрашивать перед bash. */
@@ -205,6 +208,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     ...(opts.subagents ? { subagents: true } : {}),
     ...(opts.memory ? { memory: opts.memory } : {}),
     ...(opts.sessionSearch ? { sessionSearch: true } : {}),
+    ...(opts.skills ? { skills: opts.skills } : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),

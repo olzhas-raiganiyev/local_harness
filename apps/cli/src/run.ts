@@ -1,6 +1,12 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type HarnessOptions, harnessHome, loadMemoryOptions, openHarness } from "@harness/core";
+import {
+  type HarnessOptions,
+  harnessHome,
+  loadMemoryOptions,
+  loadSkillsOptions,
+  openHarness,
+} from "@harness/core";
 import { commonConfig, type Env, type Io, parseEffort, parsePositiveInt, UsageError } from "./config.js";
 import { TerminalRenderer } from "./render.js";
 
@@ -65,7 +71,8 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
   const cfg = commonConfig(values, deps.env);
   const cwd = resolve(deps.cwd, values.cwd ?? ".");
 
-  const memory = loadMemoryOptions(harnessHome(deps.env as NodeJS.ProcessEnv));
+  const home = harnessHome(deps.env as NodeJS.ProcessEnv);
+  const memory = loadMemoryOptions(home);
   const h = await openHarness({
     ...cfg,
     ...(values.model ? { model: values.model } : {}),
@@ -73,6 +80,7 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
     ...(maxSteps ? { maxSteps } : {}),
     memory,
     sessionSearch: memory !== false,
+    skills: loadSkillsOptions(home),
     ...deps.harness,
   });
   const { io } = deps;

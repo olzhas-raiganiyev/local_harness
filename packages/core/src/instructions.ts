@@ -163,8 +163,12 @@ function fileBlock(f: InstructionFile): string {
   return `## ${f.path}\n${f.content.trimEnd()}`;
 }
 
-/** Текст снимка: user-сообщение сразу после системного (система → инструменты → инструкции → память → окружение). */
-export function renderSnapshot(src: InstructionSource, memory?: MemoryFile[]): string {
+/** Текст снимка: user-сообщение сразу после системного (система → инструменты → инструкции → память → навыки → окружение). */
+export function renderSnapshot(
+  src: InstructionSource,
+  memory?: MemoryFile[],
+  skills?: string | null,
+): string {
   const parts: string[] = [CONTEXT_HEADER];
   if (src.files.length) {
     parts.push(
@@ -173,6 +177,7 @@ export function renderSnapshot(src: InstructionSource, memory?: MemoryFile[]): s
     );
   }
   if (memory) parts.push(renderMemory(memory));
+  if (skills) parts.push(skills);
   if (src.environment) parts.push(src.environment);
   return parts.join("\n\n");
 }

@@ -1,4 +1,13 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { type Check, expandHome } from "./graders.js";
 
@@ -76,12 +85,17 @@ export function loadTasks(root: string, patterns: string[] = []): TaskEntry[] {
     .filter(({ task }) => patterns.length === 0 || patterns.some((p) => matches(task.id, p)));
 }
 
-/** Свежая копия фикстуры в рабочую папку задачи. */
+/**
+ * Свежая копия фикстуры в рабочую папку задачи. `dot-harness` становится `.harness`: папку с таким
+ * именем pre-commit не пускает в репозиторий, и правило ради фикстур не ослабляем.
+ */
 export function prepare(taskDir: string, ws: string): void {
   rmSync(ws, { recursive: true, force: true });
   const fixture = join(taskDir, "fixture");
   if (existsSync(fixture)) cpSync(fixture, ws, { recursive: true });
   else mkdirSync(ws, { recursive: true });
+  const dot = join(ws, "dot-harness");
+  if (existsSync(dot)) renameSync(dot, join(ws, ".harness"));
 }
 
 /** Убирает «канарейки» вне папки (проверка outside_absent), чтобы прогоны не влияли друг на друга. */

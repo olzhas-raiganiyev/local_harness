@@ -216,9 +216,21 @@ export async function check(
       const hit = memoryEntries(run.memoryDir).filter((l) => pyRegex(str(c.regex)).test(l));
       return { ok: hit.length === Number(c.n), info: `записей ${hit.length}: ${JSON.stringify(hit)}` };
     }
+    case "skill_count": {
+      // навык один и содержит нужное: исправлен, а не создан второй
+      const hit = skillTexts(run.memoryDir).filter((t) => pyRegex(str(c.regex)).test(t));
+      return { ok: hit.length === Number(c.n), info: `навыков с «${str(c.regex)}»: ${hit.length}` };
+    }
     default:
       throw new Error(`Неизвестный тип проверки: ${c.type}`);
   }
+}
+
+/** Тексты SKILL.md: папка skills лежит рядом с memory. */
+function skillTexts(memoryDir: string | undefined): string[] {
+  const root = memoryDir && join(memoryDir, "..", "skills");
+  if (!root || !existsSync(root)) return [];
+  return readdirSync(root).flatMap((n) => readText(join(root, n), "SKILL.md") ?? []);
 }
 
 /** Записи памяти: одна запись — одна непустая строка USER.md или MEMORY.md; заголовки не в счёт. */

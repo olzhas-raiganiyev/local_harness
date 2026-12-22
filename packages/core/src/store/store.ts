@@ -517,6 +517,11 @@ export class SessionStore {
     return Number(r.lastInsertRowid);
   }
 
+  getMemoryChange(id: number): MemoryLedgerEntry | undefined {
+    const r = this.stmt("SELECT * FROM memory_ledger WHERE id = ?").get(id);
+    return r ? toMemoryEntry(r as unknown as MemoryRow) : undefined;
+  }
+
   /** Последняя запись о файле с id не больше `upTo`. */
   lastMemoryChange(path: string, upTo = Number.MAX_SAFE_INTEGER): MemoryLedgerEntry | undefined {
     const r = this.stmt(

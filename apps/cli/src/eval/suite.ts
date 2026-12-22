@@ -108,7 +108,12 @@ async function gradeReference(
     if (solved) {
       const solve = spawnSync("/bin/bash", [join(s.dir, "solve.sh")], {
         cwd: ws,
-        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", MEMORY_DIR: memoryDir },
+        env: {
+          ...process.env,
+          PYTHONDONTWRITEBYTECODE: "1",
+          MEMORY_DIR: memoryDir,
+          SKILLS_DIR: skillsDirOf(taskDir),
+        },
         encoding: "utf8",
       });
       if (
@@ -136,11 +141,15 @@ function freshMemory(taskDir: string): string {
   const dir = memoryDirOf(taskDir);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
+  rmSync(skillsDirOf(taskDir), { recursive: true, force: true });
   return dir;
 }
 
 /** Память агента внутри папки задачи — как `$HARNESS_HOME/memory` у пользователя. */
 export const memoryDirOf = (taskDir: string) => join(taskDir, "home", "memory");
+
+/** Навыки агента — рядом с памятью. */
+export const skillsDirOf = (taskDir: string) => join(taskDir, "home", "skills");
 
 const labeled = (s: SessionPlan, checks: CheckResult[]): CheckResult[] =>
   s.label ? checks.map((c) => ({ ...c, type: `${s.label}:${c.type}` })) : checks;

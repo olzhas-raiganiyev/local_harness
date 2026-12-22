@@ -161,7 +161,7 @@
       "id": "P3-05",
       "phase": 3,
       "name": "Навыки SKILL.md: skill_view и skill_manage",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-06",

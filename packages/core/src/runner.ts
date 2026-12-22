@@ -57,6 +57,20 @@ import {
   type QuestionHandler,
 } from "./modes.js";
 import { SESSION_SEARCH, SESSION_SEARCH_HINT, sessionSearch, sessionSearchSchema } from "./session-search.js";
+import {
+  knownSkills,
+  renderSkills,
+  renderSkillsUpdate,
+  SKILL_MANAGE,
+  SKILL_VIEW,
+  SKILLS_HINT,
+  type Skill,
+  SkillStore,
+  type SkillsOptions,
+  skillManageSchema,
+  skillRefs,
+  skillViewSchema,
+} from "./skills.js";
 import { type FileDiff, MUTATING_TOOLS, type Snapshots } from "./snapshots.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
 import {
@@ -160,6 +174,8 @@ export interface RunnerOptions {
   memory?: MemoryOptions;
   /** Инструмент session_search: поиск по прошлым тредам (P3-04). По умолчанию выключен. */
   sessionSearch?: boolean;
+  /** Навыки SKILL.md: список в префиксе, skill_view и skill_manage (P3-05). По умолчанию выключены. */
+  skills?: SkillsOptions;
 }
 
 export interface RewindResult {
@@ -209,6 +225,7 @@ export class Runner {
   private readonly opts: RunnerOptions;
   private readonly maxSteps: number;
   private readonly memory: MemoryStore | undefined;
+  private readonly skills: SkillStore | undefined;
   private readonly workers = new Map<string, Promise<void>>();
   private readonly active = new Map<string, TurnRun>();
   private readonly sessionAllowed = new Map<string, Set<string>>();
@@ -224,6 +241,7 @@ export class Runner {
     this.model = opts.model;
     this.tools = opts.tools;
     this.memory = opts.memory ? new MemoryStore(opts.memory, opts.store) : undefined;
+    this.skills = opts.skills ? new SkillStore(opts.skills, opts.store) : undefined;
     this.maxSteps = Math.max(1, opts.maxSteps ?? 25);
   }
 
@@ -358,15 +376,17 @@ export class Runner {
   private async syncInstructions(thread: Thread, turnId: string): Promise<void> {
     let src: InstructionSource | undefined;
     let mem: MemoryFile[] | undefined;
+    let skills: Skill[] | undefined;
     try {
       src = await this.opts.instructions?.(thread);
       // субагент ищет по коду: память о пользователе ему не нужна
       if (this.memory && !thread.parent) mem = this.memory.readAll();
+      if (this.skills && !thread.parent) skills = this.skills.list(thread.cwd);
     } catch (e) {
       this.opts.onError?.(e);
       return;
     }
-    if (!src && !mem) return;
+    if (!src && !mem && !skills) return;
     const history = this.store.history(thread.id);
     let last: Extract<Item, { type: "instructions" }> | undefined;
     for (const { item } of history) if (item.type === "instructions") last = item;
@@ -379,15 +399,17 @@ export class Runner {
       type: "instructions" as const,
       files,
       ...(mem ? { memory: memoryRefs(mem) } : {}),
+      ...(skills ? { skills: skillRefs(skills) } : {}),
     };
     if (!last) {
-      const text = renderSnapshot(src ?? { files: [], environment: "" }, mem);
+      const text = renderSnapshot(src ?? { files: [], environment: "" }, mem, skills && renderSkills(skills));
       this.store.recordItem({ ...base, kind: "snapshot", text }, 0);
       return;
     }
     const text = [
       src ? renderUpdate(last.files, src.files) : null,
       mem ? renderMemoryUpdate(knownMemory(history), mem) : null,
+      skills ? renderSkillsUpdate(knownSkills(history), skills) : null,
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -505,7 +527,8 @@ export class Runner {
       : base +
         (this.opts.subagents ? SUBAGENT_HINT : "") +
         (this.opts.memory ? memoryHint(this.opts.memory) : "") +
-        (this.opts.sessionSearch ? SESSION_SEARCH_HINT : "");
+        (this.opts.sessionSearch ? SESSION_SEARCH_HINT : "") +
+        (this.skills ? SKILLS_HINT : "");
 
     let messages: ChatMessage[] = buildMessages(system, this.store.history(thread.id));
     messages = await this.compact(run, step, system, schemas, messages);
@@ -697,6 +720,31 @@ export class Runner {
       }
       return;
     }
+    if ((item.tool === SKILL_VIEW || item.tool === SKILL_MANAGE) && this.skills) {
+      this.store.updateItem({ ...item, status: "running" });
+      try {
+        const r =
+          item.tool === SKILL_VIEW
+            ? this.skills.view(check.args, thread.cwd)
+            : this.skills.manage(check.args, thread.cwd, { threadId: thread.id, turnId, itemId: item.id });
+        this.store.completeItem({
+          ...item,
+          status: r.isError ? "failed" : "completed",
+          content: r.content,
+          ...(r.skill
+            ? {
+                metadata: {
+                  skillFile: r.skill,
+                  ...(r.change !== undefined ? { memoryChange: r.change } : {}),
+                },
+              }
+            : {}),
+        });
+      } catch (e) {
+        fail(`Навык недоступен: ${describeError(e)}`);
+      }
+      return;
+    }
     if (item.tool === MEMORY && this.memory) {
       this.store.updateItem({ ...item, status: "running" });
       try {
@@ -808,6 +856,7 @@ export class Runner {
     if (this.opts.subagents) s = [...s, taskSchema];
     if (this.memory) s = [...s, memorySchema];
     if (this.opts.sessionSearch) s = [...s, sessionSearchSchema];
+    if (this.skills) s = [...s, skillViewSchema, skillManageSchema];
     return this.opts.askUser ? [...s, askUserSchema] : s;
   }
 

@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { defaultSandbox, type HarnessOptions, openHarness, type StepInfo } from "@harness/core";
 import { commonConfig, type Env, type Io, parseEffort, parsePositiveInt, UsageError } from "./config.js";
-import { memoryDirOf, runSuite, selfTest } from "./eval/suite.js";
+import { memoryDirOf, runSuite, selfTest, skillsDirOf } from "./eval/suite.js";
 import { findRepoRoot, loadTasks } from "./eval/tasks.js";
 
 export const EVAL_HELP = `harness eval [маски задач…] [опции]
@@ -10,12 +10,13 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
   --self-test          проверить грейдеры: эталон проходит, без решения — падает (модель не нужна)
   --set <имя>          набор: v1 — evals/tasks (24 простые), v2 — evals/tasks-v2 (12 длинных, 10–30 шагов),
                        v3 — evals/tasks-v3 (30+ шагов, проверка компакции),
-                       memory — evals/tasks-memory (несколько сессий подряд с общей памятью)
+                       memory — evals/tasks-memory (несколько сессий подряд с общей памятью),
+                       skills — evals/tasks-skills (то же, проверяются навыки SKILL.md)
   --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow);
                        по умолчанию окно — context_length загруженной модели
   --no-compact         без компакции (базовая линия для сравнения)
   --explore            дать модели инструмент task (субагент explore, P2-08); в отчёте — пик субагента
-  --memory             дать модели память (memory и session_search) в любом наборе: своя пустая у каждой
+  --memory             дать модели память (memory, session_search) и навыки в любом наборе: своя пустая у каждой
                        задачи; в наборе memory включена всегда
   --no-memory          набор memory без памяти (базовая линия)
   --holdout            задачи из evals/holdout (отложенный набор)
@@ -35,6 +36,7 @@ export const SETS: Record<string, string> = {
   v2: "tasks-v2",
   v3: "tasks-v3",
   memory: "tasks-memory",
+  skills: "tasks-skills",
 };
 
 export interface EvalDeps {
@@ -124,7 +126,9 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     ...(contextWindow ? { contextWindow } : {}),
     ...(values["no-compact"] ? { compaction: false } : {}),
     ...(values.explore ? { subagents: true } : {}),
-    ...(memory ? { memory: { dir: memoryDirOf(dir) }, sessionSearch: true } : {}),
+    ...(memory
+      ? { memory: { dir: memoryDirOf(dir) }, sessionSearch: true, skills: { dir: skillsDirOf(dir) } }
+      : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
     ...deps.harness,
   });
