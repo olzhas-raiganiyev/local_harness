@@ -68,6 +68,8 @@ function itemChars(item: Item): number {
       return item.text.length;
     case "toolCall":
       return item.arguments.length + (item.content?.length ?? 0) + 40;
+    case "nudge":
+      return item.text.length;
     case "instructions":
       return item.kind === "update" ? item.text.length : 0;
     default:

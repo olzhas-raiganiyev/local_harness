@@ -19,6 +19,7 @@ export type { MemoryLedger } from "./ledger-file.js";
 export * from "./memory.js";
 export * from "./memory-scan.js";
 export * from "./modes.js";
+export * from "./nudges.js";
 export * from "./runner.js";
 export * from "./server/daemon.js";
 export * from "./server/rpc-server.js";

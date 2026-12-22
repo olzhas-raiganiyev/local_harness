@@ -56,6 +56,14 @@ import {
   PLAN_HIDDEN_TOOLS,
   type QuestionHandler,
 } from "./modes.js";
+import {
+  FLUSH_TOOLS,
+  memoryNudgeDue,
+  NUDGE_TEXT,
+  type NudgeKind,
+  type NudgeOptions,
+  skillNudgeDue,
+} from "./nudges.js";
 import { SESSION_SEARCH, SESSION_SEARCH_HINT, sessionSearch, sessionSearchSchema } from "./session-search.js";
 import {
   knownSkills,
@@ -88,6 +96,9 @@ import type { ApprovalHandler, PermissionCheck, ToolContext, ToolHost, ToolInvoc
 
 type ToolCallItem = Extract<Item, { type: "toolCall" }>;
 type TextItem = Extract<Item, { type: "agentMessage" | "reasoning" }>;
+
+/** Запас на запись памяти и одного навыка. */
+const FLUSH_MAX_TOKENS = 2_000;
 
 export const FINAL_STEP_NOTE =
   "Лимит шагов исчерпан. Инструменты больше недоступны. Кратко подведи итог: что сделано, что не успел, что делать дальше.";
@@ -176,6 +187,8 @@ export interface RunnerOptions {
   sessionSearch?: boolean;
   /** Навыки SKILL.md: список в префиксе, skill_view и skill_manage (P3-05). По умолчанию выключены. */
   skills?: SkillsOptions;
+  /** Пинки «есть ли что запомнить?» (P3-06). По умолчанию выключены. */
+  nudges?: NudgeOptions;
 }
 
 export interface RewindResult {
@@ -347,11 +360,18 @@ export class Runner {
     try {
       await this.syncInstructions(thread, turn.id);
       this.syncMode(run);
+      const nudges = thread.parent ? undefined : this.opts.nudges;
+      if (nudges && this.memory && memoryNudgeDue(this.store.history(thread.id), nudges.memoryTurns))
+        this.nudge(run, "memory", 0);
       for (let step = 1; ; step++) {
         const consumed = this.store.consumeInbox(turn.id, step);
         const first = consumed.find((i) => i.type === "userMessage");
         // субагент только читает — снимки ему не нужны
         if (step === 1 && first && !thread.parent) await this.snapshot(run, step, first.id, "turn");
+        // на последнем шаге инструментов уже нет
+        if (nudges && this.skills && step > 1 && step < run.maxSteps) {
+          if (skillNudgeDue(this.store.history(thread.id), nudges.skillCalls)) this.nudge(run, "skill", step);
+        }
         const outcome = await this.modelStep(run, step);
         if (run.ac.signal.aborted) {
           this.store.finishTurn(turn.id, "interrupted");
@@ -414,6 +434,76 @@ export class Runner {
       .filter(Boolean)
       .join("\n\n");
     if (text) this.store.recordItem({ ...base, kind: "update", text }, 0);
+  }
+
+  private nudge(run: TurnRun, kind: NudgeKind, step: number): void {
+    this.store.recordItem(
+      {
+        id: newId("itm"),
+        threadId: run.thread.id,
+        turnId: run.turnId,
+        createdAt: new Date().toISOString(),
+        type: "nudge",
+        kind,
+        text: NUDGE_TEXT[kind],
+      },
+      step,
+    );
+  }
+
+  /**
+   * Перед резюме (P3-06): отдельный запрос «сохрани важное» с тем же префиксом. Исполняются только
+   * memory и skill_manage; нечего сохранять — в истории не остаётся ничего. Ошибка ход не валит.
+   */
+  private async flushMemory(
+    run: TurnRun,
+    step: number,
+    schemas: ToolSchema[],
+    messages: ChatMessage[],
+  ): Promise<void> {
+    const { thread, turnId } = run;
+    if (!this.opts.nudges?.beforeCompaction || thread.parent) return;
+    if (!schemas.some((s) => FLUSH_TOOLS.has(s.name))) return;
+    let calls: ToolCall[] = [];
+    try {
+      const res = await this.model.chat(
+        {
+          model: thread.model,
+          messages: [...messages, { role: "user", content: NUDGE_TEXT.compaction }],
+          tools: schemas,
+          toolChoice: "auto",
+          ...(this.opts.reasoningEffort ? { reasoningEffort: this.opts.reasoningEffort } : {}),
+          maxTokens: FLUSH_MAX_TOKENS,
+        },
+        { signal: run.ac.signal },
+      );
+      calls = res.toolCalls.filter((c) => FLUSH_TOOLS.has(c.name));
+    } catch (e) {
+      if (run.ac.signal.aborted || isAbort(e)) throw e;
+      this.opts.onError?.(e);
+      return;
+    }
+    if (!calls.length) return;
+    this.nudge(run, "compaction", step);
+    const items = this.toolItems(thread.id, turnId, calls);
+    this.store.startItems(items, step);
+    for (const item of items) await this.executeCall(run, item, step, schemas);
+  }
+
+  private toolItems(threadId: string, turnId: string, calls: ToolCall[], repaired = false): ToolCallItem[] {
+    const at = new Date().toISOString();
+    return calls.map((c) => ({
+      id: newId("itm"),
+      threadId,
+      turnId,
+      createdAt: at,
+      type: "toolCall",
+      callId: c.id || newId("call"),
+      tool: c.name,
+      arguments: c.arguments,
+      status: "pending",
+      ...(repaired ? { repaired: true } : {}),
+    }));
   }
 
   private estimate(run: TurnRun, messages: ChatMessage[], tools: ToolSchema[]): number {
@@ -490,6 +580,8 @@ export class Runner {
     const now = this.store.history(thread.id);
     const keepFrom = chooseKeepFrom(now, t.tail * charsPerToken, lastBoundary(now));
     if (!keepFrom) return messages;
+    // граница выбрана до этого шага: последние результаты, которых модель ещё не видела, остаются
+    await this.flushMemory(run, step, schemas, messages);
     let text = "";
     try {
       const res = await this.model.chat(
@@ -591,19 +683,7 @@ export class Runner {
     }
     if (calls.length === 0) return "done";
 
-    const at = new Date().toISOString();
-    const items: ToolCallItem[] = calls.map((c) => ({
-      id: newId("itm"),
-      threadId: thread.id,
-      turnId,
-      createdAt: at,
-      type: "toolCall",
-      callId: c.id || newId("call"),
-      tool: c.name,
-      arguments: c.arguments,
-      status: "pending",
-      ...(repaired ? { repaired: true } : {}),
-    }));
+    const items = this.toolItems(thread.id, turnId, calls, repaired);
     this.store.startItems(items, step);
 
     for (const item of items) {

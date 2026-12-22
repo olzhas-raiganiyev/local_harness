@@ -109,6 +109,7 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
         }
         break;
       }
+      case "nudge":
       case "modeSwitch": {
         flush();
         messages.push({ role: "user", content: item.text });
@@ -130,8 +131,12 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
         else group.calls.push(item);
         break;
       }
+      case "compaction":
+        // вызовы шага «сохрани важное» и обычного шага с тем же номером — разные сообщения
+        flush();
+        break;
       default:
-        // reasoning, fileChange, approvalRequest, compaction: в промпт не идут
+        // reasoning, fileChange, approvalRequest: в промпт не идут
         break;
     }
   }

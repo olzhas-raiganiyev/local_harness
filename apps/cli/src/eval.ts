@@ -1,6 +1,12 @@
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { defaultSandbox, type HarnessOptions, openHarness, type StepInfo } from "@harness/core";
+import {
+  DEFAULT_NUDGES,
+  defaultSandbox,
+  type HarnessOptions,
+  openHarness,
+  type StepInfo,
+} from "@harness/core";
 import { commonConfig, type Env, type Io, parseEffort, parsePositiveInt, UsageError } from "./config.js";
 import { memoryDirOf, runSuite, selfTest, skillsDirOf } from "./eval/suite.js";
 import { findRepoRoot, loadTasks } from "./eval/tasks.js";
@@ -19,6 +25,7 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
   --memory             дать модели память (memory, session_search) и навыки в любом наборе: своя пустая у каждой
                        задачи; в наборе memory включена всегда
   --no-memory          набор memory без памяти (базовая линия)
+  --no-nudges          память и навыки без пинков (P3-06), для сравнения
   --holdout            задачи из evals/holdout (отложенный набор)
   --model <ключ>       модель (по умолчанию — загруженная в LM Studio)
   --effort <уровень>   none | minimal | low | medium | high | xhigh
@@ -70,6 +77,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       explore: { type: "boolean" },
       memory: { type: "boolean" },
       "no-memory": { type: "boolean" },
+      "no-nudges": { type: "boolean" },
       parallel: { type: "string" },
       "tasks-dir": { type: "string" },
       "base-url": { type: "string" },
@@ -127,7 +135,12 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     ...(values["no-compact"] ? { compaction: false } : {}),
     ...(values.explore ? { subagents: true } : {}),
     ...(memory
-      ? { memory: { dir: memoryDirOf(dir) }, sessionSearch: true, skills: { dir: skillsDirOf(dir) } }
+      ? {
+          memory: { dir: memoryDirOf(dir) },
+          sessionSearch: true,
+          skills: { dir: skillsDirOf(dir) },
+          ...(values["no-nudges"] ? {} : { nudges: DEFAULT_NUDGES }),
+        }
       : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
     ...deps.harness,

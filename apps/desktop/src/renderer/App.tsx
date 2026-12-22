@@ -504,6 +504,8 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
       if (i.tool === "ask_user") return <AskCard item={i} view={view} store={store} />;
       if (i.tool === "task") return <TaskCard iv={iv} item={i} />;
       return <ToolCard iv={iv} item={i} />;
+    case "nudge":
+      return null; // служебное сообщение модели; что она сохранила, видно по вызову
     case "modeSwitch":
       return <div className="divider">режим: {i.mode === "plan" ? "📋 план" : "🔨 сборка"}</div>;
     case "fileChange":

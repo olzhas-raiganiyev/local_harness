@@ -4,6 +4,7 @@ import {
   type HarnessOptions,
   harnessHome,
   loadMemoryOptions,
+  loadNudgeOptions,
   loadSkillsOptions,
   openHarness,
 } from "@harness/core";
@@ -81,6 +82,7 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
     memory,
     sessionSearch: memory !== false,
     skills: loadSkillsOptions(home),
+    nudges: loadNudgeOptions(home),
     ...deps.harness,
   });
   const { io } = deps;
