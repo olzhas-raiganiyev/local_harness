@@ -71,6 +71,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   }
   const approvals = new ApprovalBroker();
   const questions = new QuestionBroker();
+  const memory = loadMemoryOptions(opts.home);
   const harness = await openHarness({
     baseUrl: opts.baseUrl,
     ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
@@ -80,7 +81,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     requestApproval: approvals.request,
     askUser: questions.request,
     subagents: true,
-    memory: loadMemoryOptions(opts.home),
+    memory,
+    sessionSearch: memory !== false,
     ...opts.harness,
   });
   const server = new RpcServer(harness, approvals, questions);

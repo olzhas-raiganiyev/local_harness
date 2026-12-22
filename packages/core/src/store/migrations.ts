@@ -92,6 +92,62 @@ const MIGRATIONS: string[] = [
   CREATE TRIGGER memory_ledger_no_delete BEFORE DELETE ON memory_ledger
     BEGIN SELECT RAISE(ABORT, 'memory_ledger: только дозапись'); END;
   `,
+  // P3-04: поиск по прошлым сессиям. Индекс ведут триггеры на items, поэтому откат треда и ветки
+  // не расходятся с ним. Субагенты, рассуждения и вывод самого поиска не индексируются.
+  `
+  CREATE TABLE search_docs (
+    id        INTEGER PRIMARY KEY,
+    item_id   TEXT NOT NULL UNIQUE,
+    thread_id TEXT NOT NULL,
+    turn_id   TEXT NOT NULL,
+    text      TEXT NOT NULL
+  );
+  CREATE VIRTUAL TABLE search_fts USING fts5(text, content='search_docs', content_rowid='id', tokenize='trigram');
+
+  CREATE TRIGGER search_docs_added AFTER INSERT ON search_docs BEGIN
+    INSERT INTO search_fts (rowid, text) VALUES (NEW.id, NEW.text);
+  END;
+  CREATE TRIGGER search_docs_removed AFTER DELETE ON search_docs BEGIN
+    INSERT INTO search_fts (search_fts, rowid, text) VALUES ('delete', OLD.id, OLD.text);
+  END;
+
+  CREATE TRIGGER items_search_insert AFTER INSERT ON items
+    WHEN NEW.done = 1 AND NEW.type IN ('userMessage', 'agentMessage', 'toolCall') AND (SELECT parent FROM threads WHERE id = NEW.thread_id) IS NULL
+  BEGIN
+    INSERT INTO search_docs (item_id, thread_id, turn_id, text)
+      SELECT id, thread_id, turn_id, replace(replace(text, 'ё', 'е'), 'Ё', 'Е') FROM (
+        SELECT NEW.id AS id, NEW.thread_id AS thread_id, NEW.turn_id AS turn_id, CASE NEW.type
+      WHEN 'toolCall' THEN CASE WHEN json_extract(NEW.data, '$.tool') = 'session_search' THEN NULL
+        ELSE substr(json_extract(NEW.data, '$.content'), 1, 2000) END
+      ELSE substr(json_extract(NEW.data, '$.text'), 1, 20000) END AS text
+        
+      ) WHERE text <> '';
+  END;
+  CREATE TRIGGER items_search_done AFTER UPDATE OF done ON items
+    WHEN OLD.done = 0 AND NEW.done = 1 AND NEW.type IN ('userMessage', 'agentMessage', 'toolCall') AND (SELECT parent FROM threads WHERE id = NEW.thread_id) IS NULL
+  BEGIN
+    INSERT INTO search_docs (item_id, thread_id, turn_id, text)
+      SELECT id, thread_id, turn_id, replace(replace(text, 'ё', 'е'), 'Ё', 'Е') FROM (
+        SELECT NEW.id AS id, NEW.thread_id AS thread_id, NEW.turn_id AS turn_id, CASE NEW.type
+      WHEN 'toolCall' THEN CASE WHEN json_extract(NEW.data, '$.tool') = 'session_search' THEN NULL
+        ELSE substr(json_extract(NEW.data, '$.content'), 1, 2000) END
+      ELSE substr(json_extract(NEW.data, '$.text'), 1, 20000) END AS text
+        
+      ) WHERE text <> '';
+  END;
+  CREATE TRIGGER items_search_delete AFTER DELETE ON items BEGIN
+    DELETE FROM search_docs WHERE item_id = OLD.id;
+  END;
+
+  INSERT INTO search_docs (item_id, thread_id, turn_id, text)
+      SELECT id, thread_id, turn_id, replace(replace(text, 'ё', 'е'), 'Ё', 'Е') FROM (
+        SELECT i.id AS id, i.thread_id AS thread_id, i.turn_id AS turn_id, CASE i.type
+      WHEN 'toolCall' THEN CASE WHEN json_extract(i.data, '$.tool') = 'session_search' THEN NULL
+        ELSE substr(json_extract(i.data, '$.content'), 1, 2000) END
+      ELSE substr(json_extract(i.data, '$.text'), 1, 20000) END AS text
+        FROM items i WHERE i.done = 1 AND i.type IN ('userMessage', 'agentMessage', 'toolCall') AND (SELECT parent FROM threads WHERE id = i.thread_id) IS NULL ORDER BY i.rowid
+      ) WHERE text <> '';
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

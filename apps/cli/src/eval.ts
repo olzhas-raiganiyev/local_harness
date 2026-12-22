@@ -15,7 +15,7 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
                        по умолчанию окно — context_length загруженной модели
   --no-compact         без компакции (базовая линия для сравнения)
   --explore            дать модели инструмент task (субагент explore, P2-08); в отчёте — пик субагента
-  --memory             дать модели память (инструмент memory, P3-02) в любом наборе: своя пустая у каждой
+  --memory             дать модели память (memory и session_search) в любом наборе: своя пустая у каждой
                        задачи; в наборе memory включена всегда
   --no-memory          набор memory без памяти (базовая линия)
   --holdout            задачи из evals/holdout (отложенный набор)
@@ -124,7 +124,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     ...(contextWindow ? { contextWindow } : {}),
     ...(values["no-compact"] ? { compaction: false } : {}),
     ...(values.explore ? { subagents: true } : {}),
-    ...(memory ? { memory: { dir: memoryDirOf(dir) } } : {}),
+    ...(memory ? { memory: { dir: memoryDirOf(dir) }, sessionSearch: true } : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
     ...deps.harness,
   });

@@ -155,7 +155,7 @@
       "id": "P3-04",
       "phase": 3,
       "name": "FTS5 по сессиям и session_search",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-05",

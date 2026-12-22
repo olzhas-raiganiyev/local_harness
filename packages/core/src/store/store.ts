@@ -83,6 +83,21 @@ export interface MemoryLedgerEntry extends MemoryChange {
   at: string;
 }
 
+/** Ход прошлой сессии, найденный поиском (P3-04). */
+export interface SearchTurn {
+  threadId: string;
+  turnId: string;
+  title: string;
+  cwd: string;
+  /** Когда был найденный элемент. */
+  at: string;
+  question?: string;
+  /** Последнее сообщение агента в ходе. */
+  answer?: string;
+  /** Самое похожее место хода. */
+  hit: { itemId: string; type: Item["type"]; text: string; tool?: string };
+}
+
 interface TurnRow {
   id: string;
   thread_id: string;
@@ -526,6 +541,61 @@ export class SessionStore {
       )
       .all(...paths, limit);
     return (rows as unknown as MemoryRow[]).map(toMemoryEntry);
+  }
+
+  // ───────────────────────── поиск по сессиям (P3-04) ─────────────────────────
+
+  /**
+   * Ходы других тредов, где есть хотя бы одно из слов (подстрока от трёх символов), похожие — первыми.
+   * Субагентов в индексе нет; архив — только по флагу.
+   */
+  searchTurns(
+    terms: string[],
+    opts: { exceptThread?: string; archived?: boolean; limit?: number } = {},
+  ): SearchTurn[] {
+    if (!terms.length) return [];
+    const match = terms.map((t) => `"${t.replaceAll('"', '""')}"`).join(" OR ");
+    const rows = this.stmt(
+      `SELECT d.item_id, d.turn_id FROM search_fts
+         JOIN search_docs d ON d.id = search_fts.rowid
+         JOIN threads t ON t.id = d.thread_id
+       WHERE search_fts MATCH ? AND d.thread_id <> ? AND (t.archived = 0 OR ?)
+       ORDER BY bm25(search_fts), d.id DESC LIMIT 200`,
+    ).all(match, opts.exceptThread ?? "", opts.archived ? 1 : 0) as Array<{
+      item_id: string;
+      turn_id: string;
+    }>;
+    const best = new Map<string, string>();
+    for (const r of rows) if (!best.has(r.turn_id)) best.set(r.turn_id, r.item_id);
+    return [...best].slice(0, opts.limit ?? 5).flatMap(([turnId, itemId]) => {
+      const item = this.getItem(itemId)?.item;
+      const thread = item && this.getThread(item.threadId);
+      if (!item || !thread) return [];
+      const text = (type: string, order: "ASC" | "DESC") => {
+        const r = this.stmt(
+          `SELECT data FROM items WHERE thread_id = ? AND turn_id = ? AND type = ? AND done = 1 ORDER BY ord ${order} LIMIT 1`,
+        ).get(thread.id, turnId, type) as { data: string } | undefined;
+        return r && (JSON.parse(r.data) as { text: string }).text;
+      };
+      const question = text("userMessage", "ASC");
+      const answer = text("agentMessage", "DESC");
+      const hit =
+        item.type === "toolCall"
+          ? { itemId, type: item.type, text: item.content ?? "", tool: item.tool }
+          : { itemId, type: item.type, text: "text" in item ? item.text : "" };
+      return [
+        {
+          threadId: thread.id,
+          turnId,
+          title: thread.title,
+          cwd: thread.cwd,
+          at: item.createdAt,
+          ...(question ? { question } : {}),
+          ...(answer ? { answer } : {}),
+          hit,
+        },
+      ];
+    });
   }
 
   // ───────────────────────── Rewind и fork (P2-05) ─────────────────────────

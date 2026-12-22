@@ -56,6 +56,7 @@ import {
   PLAN_HIDDEN_TOOLS,
   type QuestionHandler,
 } from "./modes.js";
+import { SESSION_SEARCH, SESSION_SEARCH_HINT, sessionSearch, sessionSearchSchema } from "./session-search.js";
 import { type FileDiff, MUTATING_TOOLS, type Snapshots } from "./snapshots.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
 import {
@@ -157,6 +158,8 @@ export interface RunnerOptions {
   subagents?: boolean;
   /** Память между сессиями: снимок в префиксе и инструмент memory (P3-02). По умолчанию выключена. */
   memory?: MemoryOptions;
+  /** Инструмент session_search: поиск по прошлым тредам (P3-04). По умолчанию выключен. */
+  sessionSearch?: boolean;
 }
 
 export interface RewindResult {
@@ -501,7 +504,8 @@ export class Runner {
       ? exploreSystemPrompt(thread.cwd)
       : base +
         (this.opts.subagents ? SUBAGENT_HINT : "") +
-        (this.opts.memory ? memoryHint(this.opts.memory) : "");
+        (this.opts.memory ? memoryHint(this.opts.memory) : "") +
+        (this.opts.sessionSearch ? SESSION_SEARCH_HINT : "");
 
     let messages: ChatMessage[] = buildMessages(system, this.store.history(thread.id));
     messages = await this.compact(run, step, system, schemas, messages);
@@ -676,6 +680,23 @@ export class Runner {
       await this.runTask(run, item, check.args);
       return;
     }
+    if (item.tool === SESSION_SEARCH && this.opts.sessionSearch) {
+      this.store.updateItem({ ...item, status: "running" });
+      try {
+        const r = sessionSearch(check.args, (terms, limit, archived) =>
+          this.store.searchTurns(terms, { exceptThread: thread.id, archived, limit }),
+        );
+        this.store.completeItem({
+          ...item,
+          status: r.isError ? "failed" : "completed",
+          content: r.content,
+          metadata: { hits: r.hits },
+        });
+      } catch (e) {
+        fail(`Поиск не удался: ${describeError(e)}`);
+      }
+      return;
+    }
     if (item.tool === MEMORY && this.memory) {
       this.store.updateItem({ ...item, status: "running" });
       try {
@@ -786,6 +807,7 @@ export class Runner {
     if (run.mode === "plan") s = s.filter((x) => !PLAN_HIDDEN_TOOLS.has(x.name));
     if (this.opts.subagents) s = [...s, taskSchema];
     if (this.memory) s = [...s, memorySchema];
+    if (this.opts.sessionSearch) s = [...s, sessionSearchSchema];
     return this.opts.askUser ? [...s, askUserSchema] : s;
   }
 

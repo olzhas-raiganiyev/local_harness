@@ -65,12 +65,14 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
   const cfg = commonConfig(values, deps.env);
   const cwd = resolve(deps.cwd, values.cwd ?? ".");
 
+  const memory = loadMemoryOptions(harnessHome(deps.env as NodeJS.ProcessEnv));
   const h = await openHarness({
     ...cfg,
     ...(values.model ? { model: values.model } : {}),
     ...(effort ? { reasoningEffort: effort } : {}),
     ...(maxSteps ? { maxSteps } : {}),
-    memory: loadMemoryOptions(harnessHome(deps.env as NodeJS.ProcessEnv)),
+    memory,
+    sessionSearch: memory !== false,
     ...deps.harness,
   });
   const { io } = deps;

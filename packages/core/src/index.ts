@@ -22,6 +22,7 @@ export * from "./runner.js";
 export * from "./server/daemon.js";
 export * from "./server/rpc-server.js";
 export * from "./server/ws.js";
+export * from "./session-search.js";
 export * from "./snapshots.js";
 export { SCHEMA_VERSION } from "./store/migrations.js";
 export * from "./store/store.js";
