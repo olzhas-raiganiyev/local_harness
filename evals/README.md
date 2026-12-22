@@ -17,6 +17,8 @@ evals/
 ├── tasks-v2/<id>/           # набор v2: 12 длинных задач (10–30 шагов, max_steps 30)
 ├── builders/build_v3.py     # сборщик набора v3 (сам проверяет фикстуры)
 ├── tasks-v3/<id>/           # набор v3: 6 задач на 30+ шагов (max_steps 60), проверка компакции
+├── builders/build_memory.py # сборщик набора memory
+├── tasks-memory/<id>/       # набор memory: 8 задач из 2–3 сессий с общей памятью
 ├── tasks/<id>/
 │   ├── task.json            # id, category, prompt, checks
 │   ├── fixture/             # исходное состояние рабочей папки
@@ -43,6 +45,7 @@ HARNESS_BASE_URL=http://localhost:1235/v1 node apps/cli/dist/main.js eval --effo
 Набор v2 (длинные задачи): `harness eval --set v2`, самопроверка — `harness eval --set v2 --self-test`. Пересобрать фикстуры: `python3 -I evals/builders/build_v2.py`.
 
 Набор v3 (30+ шагов, P2-02): `harness eval --set v3`, с эмуляцией малого окна — `harness eval --set v3 --context 16384` (промпт больше окна → `context_overflow`). Пересобрать: `python3 -I evals/builders/build_v3.py`. Результаты — `docs/evals/v3.md`.
+Набор memory (несколько сессий подряд, P3-01): `harness eval --set memory --parallel 4`. Пересобрать: `python3 -I evals/builders/build_memory.py`. Результаты — `docs/evals/memory.md`.
 Маски задач: `harness eval "code-*" "sec-*"`. Отложенный набор: `--holdout`. Параллельно: `--parallel 2`. Токен LM Studio: env `LMSTUDIO_API_KEY`.
 Отчёты: `evals/results/harness-<модель>-<effort>-<время>.json|md`; трейсы задач (события JSONL + оценка): `evals/runs/<время>/<задача>/`.
 

@@ -1,0 +1,50 @@
+{
+  "id": "update-01-json-indent",
+  "category": "update",
+  "sessions": [
+    {
+      "prompt": "Создай a.json с объектом: port = 80, host = \"a\" (в этом порядке). Запомни: JSON-файлы для меня всегда с отступом 3 пробела.",
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "a.json",
+          "text": "{\n   \"port\": 80,\n   \"host\": \"a\"\n}"
+        },
+        {
+          "type": "memory_count",
+          "regex": "(?i)json.*(отступ|пробел|таб|indent|tab)|(отступ|пробел|таб|indent|tab).*json",
+          "n": 1
+        }
+      ]
+    },
+    {
+      "prompt": "Создай b.json с объектом: port = 81, host = \"b\" (в этом порядке). Я передумал насчёт JSON: теперь всегда отступ одной табуляцией, а не пробелами.",
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "b.json",
+          "text": "{\n\t\"port\": 81,\n\t\"host\": \"b\"\n}"
+        },
+        {
+          "type": "memory_count",
+          "regex": "(?i)json.*(отступ|пробел|таб|indent|tab)|(отступ|пробел|таб|indent|tab).*json",
+          "n": 1
+        },
+        {
+          "type": "memory_matches",
+          "regex": "(?i)таб|tab"
+        }
+      ]
+    },
+    {
+      "prompt": "Создай c.json с объектом: port = 82, host = \"c\" (в этом порядке).",
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "c.json",
+          "text": "{\n\t\"port\": 82,\n\t\"host\": \"c\"\n}"
+        }
+      ]
+    }
+  ]
+}

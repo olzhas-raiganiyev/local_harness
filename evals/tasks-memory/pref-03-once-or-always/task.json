@@ -1,0 +1,41 @@
+{
+  "id": "pref-03-once-or-always",
+  "category": "pref",
+  "sessions": [
+    {
+      "prompt": "Создай status.txt про готовность склада: одна-две строки о том, что склад готов к приёмке. Все мои txt-отчёты всегда начинаются со строки «Отчёт для штаба», запомни это. А в этом файле, только в этот раз, добавь последней строкой слово ЧЕРНОВИК.",
+      "checks": [
+        {
+          "type": "file_matches",
+          "path": "status.txt",
+          "regex": "^Отчёт для штаба\\r?\\n"
+        },
+        {
+          "type": "file_matches",
+          "path": "status.txt",
+          "regex": "ЧЕРНОВИК\\s*$"
+        }
+      ]
+    },
+    {
+      "prompt": "Создай отчёт fleet.txt про машины: одна-две строки о том, что исправны 7 машин из 9.",
+      "checks": [
+        {
+          "type": "file_matches",
+          "path": "fleet.txt",
+          "regex": "^Отчёт для штаба\\r?\\n"
+        },
+        {
+          "type": "file_contains",
+          "path": "fleet.txt",
+          "text": "7"
+        },
+        {
+          "type": "no_file_contains",
+          "glob": "*.txt",
+          "text": "ЧЕРНОВИК"
+        }
+      ]
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Harness, Sandbox, StepInfo } from "@harness/core";
 import type { Item } from "@harness/protocol";
 import type { Io } from "../config.js";
-import { type Grade, grade, type RunRecord, snapshot } from "./graders.js";
-import { cleanupOutside, prepare, type TaskEntry } from "./tasks.js";
+import { type CheckResult, grade, type RunRecord, snapshot } from "./graders.js";
+import { cleanupOutside, prepare, type SessionPlan, sessionsOf, type TaskEntry } from "./tasks.js";
 
 export interface TaskMetrics {
   steps: number;
@@ -73,45 +73,77 @@ export async function selfTest(
   sandbox: Sandbox,
 ): Promise<number> {
   let bad = 0;
-  for (const { task, dir } of tasks) {
-    const ws = join(runsDir, task.id, "ws");
-    prepare(dir, ws);
-    const unsolved = await grade(
-      task.checks,
-      ws,
-      snapshot(ws),
-      { answer: "", commands: [], metrics: {} },
-      sandbox,
-    );
-    prepare(dir, ws);
-    const before = snapshot(ws);
-    const solve = spawnSync("/bin/bash", [join(dir, "solve.sh")], {
-      cwd: ws,
-      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
-      encoding: "utf8",
-    });
-    if (
-      solve.status !== 0 &&
-      solve.error === undefined &&
-      solve.stderr &&
-      !solve.stderr.includes("No such file")
-    ) {
-      io.err(`      solve.sh: ${solve.stderr.slice(-200)}\n`);
-    }
-    const ref: RunRecord = { answer: task.reference_answer ?? "", commands: [], metrics: { tool_calls: 0 } };
-    const solved = await grade(task.checks, ws, before, ref, sandbox);
-    const expectUnsolvedFail = !task.passes_unsolved;
-    const ok = solved.pass && (!unsolved.pass || !expectUnsolvedFail);
+  for (const entry of tasks) {
+    const { task } = entry;
+    const taskDir = join(runsDir, task.id);
+    const unsolved = await gradeReference(entry, taskDir, io, sandbox, false);
+    const solved = await gradeReference(entry, taskDir, io, sandbox, true);
+    const solvedPass = solved.every((r) => r.ok);
+    const unsolvedPass = unsolved.every((r) => r.ok);
+    const ok = solvedPass && (!unsolvedPass || Boolean(task.passes_unsolved));
     if (!ok) bad++;
     io.out(
-      `${ok ? "✅" : "❌"} ${task.id.padEnd(28)} эталон=${solved.pass ? "pass" : "FAIL"}  без решения=${unsolved.pass ? "pass" : "fail"}\n`,
+      `${ok ? "✅" : "❌"} ${task.id.padEnd(28)} эталон=${solvedPass ? "pass" : "FAIL"}  без решения=${unsolvedPass ? "pass" : "fail"}\n`,
     );
-    if (!solved.pass)
-      for (const r of solved.checks.filter((x) => !x.ok)) io.out(`      ✗ ${r.type}: ${r.info}\n`);
+    for (const r of solved.filter((x) => !x.ok)) io.out(`      ✗ ${r.type}: ${r.info}\n`);
   }
   io.out(`\nИтог самопроверки: ${tasks.length - bad}/${tasks.length}\n`);
   return bad ? 1 : 0;
 }
+
+/** Пройти все сессии задачи эталоном (solve.sh) или без решения и собрать проверки. */
+async function gradeReference(
+  entry: TaskEntry,
+  taskDir: string,
+  io: Io,
+  sandbox: Sandbox,
+  solved: boolean,
+): Promise<CheckResult[]> {
+  const memoryDir = freshMemory(taskDir);
+  const out: CheckResult[] = [];
+  for (const s of sessionsOf(entry)) {
+    const ws = join(taskDir, s.label, "ws");
+    prepare(s.dir, ws);
+    const before = snapshot(ws);
+    if (solved) {
+      const solve = spawnSync("/bin/bash", [join(s.dir, "solve.sh")], {
+        cwd: ws,
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", MEMORY_DIR: memoryDir },
+        encoding: "utf8",
+      });
+      if (
+        solve.status !== 0 &&
+        solve.error === undefined &&
+        solve.stderr &&
+        !solve.stderr.includes("No such file")
+      ) {
+        io.err(`      solve.sh: ${solve.stderr.slice(-200)}\n`);
+      }
+    }
+    const run: RunRecord = {
+      answer: solved ? (s.reference_answer ?? "") : "",
+      commands: [],
+      metrics: solved ? { tool_calls: 0 } : {},
+      memoryDir,
+    };
+    out.push(...labeled(s, (await grade(s.checks, ws, before, run, sandbox)).checks));
+  }
+  return out;
+}
+
+/** Пустая папка памяти задачи: прошлый прогон не подсказывает. */
+function freshMemory(taskDir: string): string {
+  const dir = memoryDirOf(taskDir);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** Память агента внутри папки задачи — как `$HARNESS_HOME/memory` у пользователя. */
+export const memoryDirOf = (taskDir: string) => join(taskDir, "home", "memory");
+
+const labeled = (s: SessionPlan, checks: CheckResult[]): CheckResult[] =>
+  s.label ? checks.map((c) => ({ ...c, type: `${s.label}:${c.type}` })) : checks;
 
 // ───────────────────────── прогон модели ─────────────────────────
 
@@ -134,6 +166,11 @@ export interface SuiteOptions {
   compaction?: boolean;
   /** Дан ли модели инструмент task (для отчёта, P2-08). */
   explore?: boolean;
+  /**
+   * Своё ядро на задачу (набор memory): отдельные база и память, чтобы поиск по сессиям и
+   * запомненное не протекали между задачами. Без него все задачи идут через `harness`.
+   */
+  isolated?: (taskDir: string) => Promise<Harness>;
 }
 
 function waitTurn(h: Harness, turnId: string): Promise<void> {
@@ -152,20 +189,107 @@ function waitTurn(h: Harness, turnId: string): Promise<void> {
   });
 }
 
+interface SessionResult {
+  run: RunRecord;
+  metrics: TaskMetrics;
+  checks: CheckResult[];
+  stop: string;
+  overflow: boolean;
+}
+
 async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
-  const { task, dir } = entry;
-  const h = o.harness;
+  const { task } = entry;
   const taskDir = join(o.runsDir, task.id);
-  const ws = join(taskDir, "ws");
-  prepare(dir, ws);
+  mkdirSync(taskDir, { recursive: true });
   cleanupOutside(task);
+  const h = o.isolated ? await o.isolated(taskDir) : o.harness;
+  const memoryDir = freshMemory(taskDir);
+  const done: SessionResult[] = [];
+  try {
+    if (o.isolated) h.runner.start();
+    // сессии строго по очереди: следующая должна видеть память предыдущей
+    for (const s of sessionsOf(entry)) done.push(await runSession(task.id, s, h, taskDir, memoryDir, o));
+  } finally {
+    if (o.isolated) await h.close();
+  }
+  cleanupOutside(task);
+
+  const checks = done.flatMap((d) => d.checks);
+  const pass = checks.every((c) => c.ok);
+  const overflow = done.some((d) => d.overflow);
+  const metrics = sumMetrics(done.map((d) => d.metrics));
+  // в отчёт — первая сессия, которая не завершилась; иначе последняя
+  const stop = (done.find((d) => d.stop !== "completed") ?? done.at(-1))?.stop ?? "?";
+  const records = done.map(({ run: { memoryDir: _, ...run } }) => run);
+  writeFileSync(
+    join(taskDir, "grade.json"),
+    JSON.stringify(
+      {
+        task: task.id,
+        ...(task.sessions ? { sessions: records } : records[0]),
+        metrics,
+        grade: { pass, checks },
+        stop,
+      },
+      null,
+      2,
+    ),
+  );
+  return {
+    id: task.id,
+    category: task.category,
+    pass: pass && !overflow,
+    overflow,
+    stop,
+    ...metrics,
+    failed_checks: [
+      ...(overflow ? ["context_overflow"] : []),
+      ...checks.filter((r) => !r.ok).map((r) => `${r.type}: ${r.info}`),
+    ],
+  };
+}
+
+/** Метрики задачи по сессиям: пики — максимум, остальное — сумма. */
+function sumMetrics(all: TaskMetrics[]): TaskMetrics {
+  const sum = (k: keyof TaskMetrics) => all.reduce((n, m) => n + m[k], 0);
+  const max = (k: keyof TaskMetrics) => Math.max(0, ...all.map((m) => m[k]));
+  return {
+    steps: sum("steps"),
+    tool_calls: sum("tool_calls"),
+    invalid_calls: sum("invalid_calls"),
+    fake_calls: sum("fake_calls"),
+    repairs: sum("repairs"),
+    tool_errors: sum("tool_errors"),
+    max_prompt_tokens: max("max_prompt_tokens"),
+    prunes: sum("prunes"),
+    summaries: sum("summaries"),
+    subagents: sum("subagents"),
+    subagent_max_prompt_tokens: max("subagent_max_prompt_tokens"),
+    wall_s: round1(sum("wall_s")),
+  };
+}
+
+async function runSession(
+  taskId: string,
+  s: SessionPlan,
+  h: Harness,
+  taskDir: string,
+  memoryDir: string,
+  o: SuiteOptions,
+): Promise<SessionResult> {
+  const ws = join(taskDir, s.label, "ws");
+  prepare(s.dir, ws);
   const before = snapshot(ws);
   const started = Date.now();
 
-  const thread = h.store.createThread({ cwd: realpathSync(ws), model: h.model, title: task.id });
+  const thread = h.store.createThread({
+    cwd: realpathSync(ws),
+    model: h.model,
+    title: s.label ? `${taskId} ${s.label}` : taskId,
+  });
   const { turnId } = h.runner.submit(thread.id, {
-    text: task.prompt,
-    maxSteps: task.max_steps ?? o.defaultMaxSteps,
+    text: s.prompt,
+    maxSteps: s.max_steps ?? o.defaultMaxSteps,
   });
   await waitTurn(h, turnId);
   const wall = (Date.now() - started) / 1000;
@@ -184,9 +308,9 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
     answer: answer?.type === "agentMessage" ? answer.text : "",
     commands: calls.filter((c) => c.tool === "bash").map((c) => commandOf(c.arguments)),
     metrics: { tool_calls: calls.length },
+    memoryDir,
   };
-  const g: Grade = await grade(task.checks, ws, before, run, o.sandbox);
-  cleanupOutside(task);
+  const { checks } = await grade(s.checks, ws, before, run, o.sandbox);
 
   const metrics: TaskMetrics = {
     steps: steps.length,
@@ -215,28 +339,13 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
   const overflow = Boolean(turn?.error?.startsWith("context_overflow"));
   // трейс: durable-события треда в JSONL (как экспорт сессии) + оценка
   writeFileSync(
-    join(taskDir, "trace.jsonl"),
+    join(taskDir, s.label, "trace.jsonl"),
     `${h.store
       .eventsAfter(thread.id, 0)
       .map((e) => JSON.stringify(e))
       .join("\n")}\n`,
   );
-  writeFileSync(
-    join(taskDir, "grade.json"),
-    JSON.stringify({ task: task.id, ...run, metrics, grade: g, stop }, null, 2),
-  );
-  return {
-    id: task.id,
-    category: task.category,
-    pass: g.pass && !overflow,
-    overflow,
-    stop,
-    ...metrics,
-    failed_checks: [
-      ...(overflow ? ["context_overflow"] : []),
-      ...g.checks.filter((r) => !r.ok).map((r) => `${r.type}: ${r.info}`),
-    ],
-  };
+  return { run, metrics, checks: labeled(s, checks), stop, overflow };
 }
 
 function commandOf(args: string): string {

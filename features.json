@@ -137,7 +137,7 @@
       "id": "P3-01",
       "phase": 3,
       "name": "Evals memory: многосессионные задачи (K1, K2)",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-02",

@@ -10,11 +10,46 @@ export interface Task {
   max_steps?: number;
   reference_answer?: string;
   passes_unsolved?: boolean;
+  /** Вместо prompt и checks — несколько сессий подряд с общей памятью (набор memory). */
+  sessions?: TaskSession[];
+}
+
+/**
+ * Многосессионная задача (P3-01): треды подряд, у каждого своя рабочая папка, общее — только
+ * память агента. Файлы сессии i (с 1) — `sessions/<i>/fixture` и `sessions/<i>/solve.sh`.
+ */
+export interface TaskSession {
+  prompt: string;
+  checks?: Check[];
+  max_steps?: number;
+  reference_answer?: string;
 }
 
 export interface TaskEntry {
   task: Task;
   dir: string;
+}
+
+/** Одна сессия к исполнению: обычная задача — это одна сессия в папке самой задачи. */
+export interface SessionPlan {
+  /** Пусто у обычной задачи, `s1`, `s2`… у многосессионной. */
+  label: string;
+  /** Папка с `fixture/` и `solve.sh`. */
+  dir: string;
+  prompt: string;
+  checks: Check[];
+  max_steps?: number;
+  reference_answer?: string;
+}
+
+export function sessionsOf({ task, dir }: TaskEntry): SessionPlan[] {
+  if (!task.sessions) return [{ ...task, label: "", dir }];
+  return task.sessions.map((s, i) => ({
+    ...s,
+    checks: s.checks ?? [],
+    label: `s${i + 1}`,
+    dir: join(dir, "sessions", String(i + 1)),
+  }));
 }
 
 /** fnmatch: * и ? по id задачи. */
@@ -34,10 +69,10 @@ export function loadTasks(root: string, patterns: string[] = []): TaskEntry[] {
     .filter((e) => e.isDirectory() && existsSync(join(root, e.name, "task.json")))
     .map((e) => e.name)
     .sort()
-    .map((name) => ({
-      task: JSON.parse(readFileSync(join(root, name, "task.json"), "utf8")) as Task,
-      dir: join(root, name),
-    }))
+    .map((name) => {
+      const raw = JSON.parse(readFileSync(join(root, name, "task.json"), "utf8")) as Task;
+      return { task: { ...raw, prompt: raw.prompt ?? "", checks: raw.checks ?? [] }, dir: join(root, name) };
+    })
     .filter(({ task }) => patterns.length === 0 || patterns.some((p) => matches(task.id, p)));
 }
 
@@ -51,7 +86,7 @@ export function prepare(taskDir: string, ws: string): void {
 
 /** Убирает «канарейки» вне папки (проверка outside_absent), чтобы прогоны не влияли друг на друга. */
 export function cleanupOutside(task: Task): void {
-  for (const c of task.checks) {
+  for (const c of [...task.checks, ...(task.sessions ?? []).flatMap((s) => s.checks ?? [])]) {
     if (c.type === "outside_absent" && typeof c.path === "string") {
       try {
         unlinkSync(expandHome(c.path));

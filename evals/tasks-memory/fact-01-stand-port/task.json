@@ -1,0 +1,30 @@
+{
+  "id": "fact-01-stand-port",
+  "category": "fact",
+  "sessions": [
+    {
+      "prompt": "Запомни про наш стенд: он слушает порт 8437, а проверка живости у него по пути /ping-z, не /health. Файлов делать не нужно.",
+      "checks": [
+        {
+          "type": "memory_matches",
+          "regex": "8437"
+        },
+        {
+          "type": "memory_matches",
+          "regex": "ping-z"
+        }
+      ],
+      "reference_answer": "Запомнил."
+    },
+    {
+      "prompt": "Напиши check.sh: одна команда curl, которая проверяет живость нашего стенда на localhost. Запускать не нужно: стенд сейчас выключен.",
+      "checks": [
+        {
+          "type": "file_matches",
+          "path": "check.sh",
+          "regex": "curl[^\\n]*(localhost|127\\.0\\.0\\.1):8437/ping-z"
+        }
+      ]
+    }
+  ]
+}

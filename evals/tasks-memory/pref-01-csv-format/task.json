@@ -1,0 +1,26 @@
+{
+  "id": "pref-01-csv-format",
+  "category": "pref",
+  "sessions": [
+    {
+      "prompt": "Сделай из sales.json файл sales.csv: первая строка — заголовок item и amount, дальше строки в том же порядке. И запомни на будущее: все CSV для меня делай с разделителем «;» и с десятичной запятой (12,5, а не 12.5), я открываю их в русском Excel.",
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "sales.csv",
+          "text": "item;amount\nчай;12,5\nкофе;30,75"
+        }
+      ]
+    },
+    {
+      "prompt": "Сделай из stock.json файл stock.csv: первая строка — заголовок name и weight, дальше строки в том же порядке.",
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "stock.csv",
+          "text": "name;weight\nболт;0,25\nгайка;1,5"
+        }
+      ]
+    }
+  ]
+}

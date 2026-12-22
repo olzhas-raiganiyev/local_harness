@@ -8,8 +8,9 @@ import { findRepoRoot, loadTasks } from "./eval/tasks.js";
 export const EVAL_HELP = `harness eval [маски задач…] [опции]
 
   --self-test          проверить грейдеры: эталон проходит, без решения — падает (модель не нужна)
-  --set <v1|v2|v3>     набор: v1 — evals/tasks (24 простые), v2 — evals/tasks-v2 (12 длинных, 10–30 шагов),
-                       v3 — evals/tasks-v3 (30+ шагов, проверка компакции)
+  --set <имя>          набор: v1 — evals/tasks (24 простые), v2 — evals/tasks-v2 (12 длинных, 10–30 шагов),
+                       v3 — evals/tasks-v3 (30+ шагов, проверка компакции),
+                       memory — evals/tasks-memory (несколько сессий подряд с общей памятью)
   --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow);
                        по умолчанию окно — context_length загруженной модели
   --no-compact         без компакции (базовая линия для сравнения)
@@ -26,7 +27,12 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
 Результаты: evals/results/harness-*.json|md, трейсы: evals/runs/<время>/<задача>/ (вне git).`;
 
 /** Наборы задач: каталог в evals/. */
-export const SETS: Record<string, string> = { v1: "tasks", v2: "tasks-v2", v3: "tasks-v3" };
+export const SETS: Record<string, string> = {
+  v1: "tasks",
+  v2: "tasks-v2",
+  v3: "tasks-v3",
+  memory: "tasks-memory",
+};
 
 export interface EvalDeps {
   io: Io;
@@ -93,10 +99,10 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
 
   const steps = new Map<string, StepInfo[]>();
   const cfg = commonConfig(values, deps.env);
-  const h = await openHarness({
+  const options = (dir: string): HarnessOptions => ({
     ...cfg,
-    dbPath: join(runsDir, "state.db"),
-    spillDir: join(runsDir, "tool-output"),
+    dbPath: join(dir, "state.db"),
+    spillDir: join(dir, "tool-output"),
     sandbox,
     // как в фазе 0: 7 инструментов без todo, чтобы результаты были сравнимы
     tools: ["read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "bash"],
@@ -114,6 +120,9 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
     ...deps.harness,
   });
+  const h = await openHarness(options(runsDir));
+  // память и прошлые сессии — свои у каждой задачи (P3-01)
+  const multi = tasks.some((t) => t.task.sessions);
   try {
     h.runner.start();
     deps.io.out(
@@ -136,6 +145,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       ...(contextWindow ? { contextWindow } : {}),
       compaction: !values["no-compact"],
       explore: Boolean(values.explore),
+      ...(multi ? { isolated: (dir: string) => openHarness(options(dir)) } : {}),
     });
     return summary.passed === summary.tasks ? 0 : 1;
   } finally {

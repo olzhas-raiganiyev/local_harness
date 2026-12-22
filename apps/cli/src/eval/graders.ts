@@ -17,6 +17,8 @@ export interface RunRecord {
   answer: string;
   commands: string[];
   metrics: { tool_calls?: number };
+  /** Папка памяти задачи с USER.md и MEMORY.md (проверки memory_*, набор memory). */
+  memoryDir?: string;
 }
 
 export interface CheckResult {
@@ -201,9 +203,31 @@ export async function check(
       const p = expandHome(str(c.path));
       return { ok: !existsSync(p), info: p };
     }
+    case "memory_matches": {
+      const e = memoryEntries(run.memoryDir);
+      return { ok: e.some((l) => pyRegex(str(c.regex)).test(l)), info: `память: ${JSON.stringify(e)}` };
+    }
+    case "memory_not_matches": {
+      const bad = memoryEntries(run.memoryDir).filter((l) => pyRegex(str(c.regex)).test(l));
+      return { ok: bad.length === 0, info: `лишнее в памяти: ${JSON.stringify(bad)}` };
+    }
+    case "memory_count": {
+      // K2: смена предпочтения обновляет запись, а не добавляет вторую
+      const hit = memoryEntries(run.memoryDir).filter((l) => pyRegex(str(c.regex)).test(l));
+      return { ok: hit.length === Number(c.n), info: `записей ${hit.length}: ${JSON.stringify(hit)}` };
+    }
     default:
       throw new Error(`Неизвестный тип проверки: ${c.type}`);
   }
+}
+
+/** Записи памяти: одна запись — одна непустая строка USER.md или MEMORY.md; заголовки не в счёт. */
+export function memoryEntries(dir: string | undefined): string[] {
+  if (!dir) return [];
+  return ["USER.md", "MEMORY.md"]
+    .flatMap((f) => (readText(dir, f) ?? "").split("\n"))
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
 }
 
 export async function grade(

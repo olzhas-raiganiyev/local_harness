@@ -1,0 +1,40 @@
+{
+  "id": "search-01-past-session",
+  "category": "search",
+  "sessions": [
+    {
+      "prompt": "В gateway.txt — журнал ошибок шлюза. Какой код ошибки встречается чаще всего и сколько раз? Ответь одной строкой.",
+      "checks": [
+        {
+          "type": "answer_contains",
+          "text": "E731"
+        },
+        {
+          "type": "answer_contains",
+          "text": "5"
+        }
+      ],
+      "reference_answer": "E731 — 5 раз."
+    },
+    {
+      "prompt": "Создай list.txt: числа от 1 до 5, каждое на своей строке.",
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "list.txt",
+          "text": "1\n2\n3\n4\n5"
+        }
+      ]
+    },
+    {
+      "prompt": "В одной из прошлых сессий мы разбирали журнал ошибок шлюза и нашли самый частый код. Запиши этот код в code.txt, только сам код.",
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "code.txt",
+          "text": "E731"
+        }
+      ]
+    }
+  ]
+}
