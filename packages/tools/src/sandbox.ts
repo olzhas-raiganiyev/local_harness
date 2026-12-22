@@ -55,6 +55,9 @@ export const HOME_READ_ALLOW = [
  */
 export const SHARED_TEMP = ["/private/var/folders", "/private/tmp", "/private/var/tmp"];
 
+/** Внешние, сетевые диски и образы (BUG-024). Рабочая папка на таком диске остаётся доступной. */
+export const EXTERNAL_VOLUMES = "/Volumes";
+
 export interface SeatbeltOptions {
   home?: string;
   /** Временные папки треда: чтение и запись. Без них доступна только рабочая папка. */
@@ -118,13 +121,15 @@ function realPath(p: string): string {
   }
 }
 
-const SHARED_TEMP_RULES = `(deny file-read* ${subpaths(SHARED_TEMP)})\n(allow file-read-metadata ${subpaths(SHARED_TEMP)})`;
+const CLOSED = subpaths([...SHARED_TEMP, EXTERNAL_VOLUMES]);
+const CLOSED_RULES = `(deny file-read* ${CLOSED})\n(allow file-read-metadata ${CLOSED})`;
 
 /**
  * Профиль (порядок важен: в SBPL побеждает последнее совпавшее правило):
  * 1. сеть закрыта (кроме unix-сокетов);
  * 2. чтение содержимого в /Users и $HOME запрещено, метаданные (stat) — можно: иначе ломается разбор путей;
- *    так же закрыты общие временные папки — там файлы других программ (BUG-022);
+ *    так же закрыты общие временные папки — там файлы других программ (BUG-022),
+ *    и подключённые диски (BUG-024);
  * 3. чтение тулчейнов, рабочей папки и временных папок треда разрешено;
  * 4. запись — только рабочая папка и временные папки треда; `.git` и `.harness` в ней — нет;
  * 5. секреты запрещены последними — их не откроет ни одно разрешение выше.
@@ -148,7 +153,7 @@ export function seatbeltProfile(workspace: string, opts: SeatbeltOptions | strin
     "(allow network* (remote unix-socket))",
     `(deny file-read* ${private_})`,
     `(allow file-read-metadata ${private_})`,
-    SHARED_TEMP_RULES,
+    CLOSED_RULES,
     `(allow file-read* ${allowRead})`,
     `(allow file-read* (subpath ${sbString(workspace)}))`,
     "(deny file-write*)",
@@ -185,7 +190,7 @@ export function seatbeltWorkerProfile(workspace: string, opts: WorkerProfileOpti
     "(deny network*)",
     `(deny file-read* ${private_})`,
     `(allow file-read-metadata ${private_})`,
-    SHARED_TEMP_RULES,
+    CLOSED_RULES,
     `(allow file-read* ${allowRead})`,
     `(allow file-read* (subpath ${sbString(workspace)}))`,
     "(deny file-write*)",
