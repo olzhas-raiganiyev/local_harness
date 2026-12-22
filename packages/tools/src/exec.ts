@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import type { Sandbox } from "./sandbox.js";
+import { agentTemp, agentTempEnv } from "./temp.js";
 
 const MAX_CAPTURE = 2 * 1024 * 1024;
 
@@ -19,6 +20,8 @@ export interface CommandOptions {
   cwd: string;
   sandbox: Sandbox;
   timeoutMs: number;
+  /** Чья временная папка: id треда. Без него — своя на рабочую папку. */
+  tempKey?: string;
   signal?: AbortSignal;
   onOutput?: (chunk: string) => void;
 }
@@ -28,7 +31,8 @@ export interface CommandOptions {
  * stdout и stderr вперемешку, минимальное окружение. Общий код для инструмента bash и грейдеров evals.
  */
 export async function runCommand(opts: CommandOptions): Promise<CommandResult> {
-  const { file, args } = opts.sandbox.wrap(opts.command, opts.cwd);
+  const temp = agentTemp(opts.tempKey ?? `cwd:${opts.cwd}`);
+  const { file, args } = opts.sandbox.wrap(opts.command, opts.cwd, temp);
   const started = Date.now();
   const child = spawn(file, args, {
     cwd: opts.cwd,
@@ -39,7 +43,7 @@ export async function runCommand(opts: CommandOptions): Promise<CommandResult> {
       HOME: homedir(),
       LANG: "en_US.UTF-8",
       LC_ALL: "en_US.UTF-8",
-      TMPDIR: process.env.TMPDIR ?? tmpdir(),
+      ...agentTempEnv(temp),
       PYTHONDONTWRITEBYTECODE: "1",
       TERM: "dumb",
       NO_COLOR: "1",

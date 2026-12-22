@@ -30,6 +30,7 @@ export const bash = defineTool({
       cwd: env.ws.root,
       sandbox: env.sandbox,
       timeoutMs: timeout,
+      tempKey: env.threadId,
       signal: env.signal,
       onOutput: env.onOutput,
     });

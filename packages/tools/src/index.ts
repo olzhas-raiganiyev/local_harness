@@ -4,6 +4,7 @@ export * from "./exec.js";
 export * from "./host.js";
 export * from "./permissions.js";
 export * from "./sandbox.js";
+export * from "./temp.js";
 export * from "./truncate.js";
 export * from "./types.js";
 export { FILE_TOOL_NAMES } from "./worker/file-tools.js";

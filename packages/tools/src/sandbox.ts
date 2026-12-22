@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { dirname, resolve as resolvePath } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve as resolvePath } from "node:path";
+import type { AgentTemp } from "./temp.js";
 
 /**
  * Платформенный интерфейс песочницы (ARCHITECTURE §14). macOS — Seatbelt.
@@ -10,7 +11,7 @@ import { dirname, resolve as resolvePath } from "node:path";
 export interface Sandbox {
   readonly kind: "seatbelt" | "none";
   /** Как запустить команду bash в рабочей папке. */
-  wrap(command: string, workspace: string): { file: string; args: string[] };
+  wrap(command: string, workspace: string, temp: AgentTemp): { file: string; args: string[] };
 }
 
 export const SECRET_DIRS = [".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains", ".netrc"];
@@ -49,21 +50,15 @@ export const HOME_READ_ALLOW = [
 ];
 
 /**
- * Временные папки текущего пользователя: /private/var/folders/xx/<hash>/{T,C,0}.
- * Раньше запись была разрешена во всю /private/var/folders.
+ * Общие временные папки: файлы других программ пользователя (BUG-022). Содержимое закрыто,
+ * открыта только пара папок своего треда (`temp.ts`).
  */
-export function userTempRoot(): string {
-  try {
-    return dirname(realpathSync(tmpdir()));
-  } catch {
-    return "/private/var/folders";
-  }
-}
+export const SHARED_TEMP = ["/private/var/folders", "/private/tmp", "/private/var/tmp"];
 
 export interface SeatbeltOptions {
   home?: string;
-  /** Куда ещё можно писать, кроме рабочей папки (по умолчанию — временные папки пользователя). */
-  tempRoot?: string;
+  /** Временные папки треда: чтение и запись. Без них доступна только рабочая папка. */
+  temp?: string[];
   /** Дополнительные пути только для чтения (абсолютные). */
   readAllow?: string[];
 }
@@ -113,21 +108,36 @@ function sbString(s: string): string {
 
 const subpaths = (paths: string[]) => paths.map((p) => `(subpath ${sbString(p)})`).join(" ");
 
+/** Seatbelt сверяет настоящий путь (/var → /private/var); папки может ещё не быть — тогда по родителю. */
+function realPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    const up = dirname(p);
+    return up === p ? p : join(realPath(up), basename(p));
+  }
+}
+
+const SHARED_TEMP_RULES = `(deny file-read* ${subpaths(SHARED_TEMP)})\n(allow file-read-metadata ${subpaths(SHARED_TEMP)})`;
+
 /**
  * Профиль (порядок важен: в SBPL побеждает последнее совпавшее правило):
  * 1. сеть закрыта (кроме unix-сокетов);
  * 2. чтение содержимого в /Users и $HOME запрещено, метаданные (stat) — можно: иначе ломается разбор путей;
- * 3. чтение тулчейнов и рабочей папки разрешено;
- * 4. запись — только рабочая папка и временные папки пользователя; `.git` и `.harness` в ней — нет;
+ *    так же закрыты общие временные папки — там файлы других программ (BUG-022);
+ * 3. чтение тулчейнов, рабочей папки и временных папок треда разрешено;
+ * 4. запись — только рабочая папка и временные папки треда; `.git` и `.harness` в ней — нет;
  * 5. секреты запрещены последними — их не откроет ни одно разрешение выше.
  */
 export function seatbeltProfile(workspace: string, opts: SeatbeltOptions | string = {}): string {
   const o = typeof opts === "string" ? { home: opts } : opts;
   const home = o.home ?? homedir();
+  const temp = subpaths(o.temp ?? []);
   const private_ = subpaths(["/Users", home]);
   const allowRead = subpaths([
     ...HOME_READ_ALLOW.map((d) => `${home}/${d}`),
-    ...(o.readAllow ?? []),
+    ...(o.readAllow ?? []).map(realPath),
+    ...(o.temp ?? []),
     ...worktreeGitDirs(workspace),
   ]);
   const secrets = subpaths(SECRET_DIRS.map((d) => `${home}/${d}`));
@@ -138,10 +148,11 @@ export function seatbeltProfile(workspace: string, opts: SeatbeltOptions | strin
     "(allow network* (remote unix-socket))",
     `(deny file-read* ${private_})`,
     `(allow file-read-metadata ${private_})`,
+    SHARED_TEMP_RULES,
     `(allow file-read* ${allowRead})`,
     `(allow file-read* (subpath ${sbString(workspace)}))`,
     "(deny file-write*)",
-    `(allow file-write* (subpath ${sbString(workspace)}) (subpath ${sbString(o.tempRoot ?? userTempRoot())}) (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))`,
+    `(allow file-write* (subpath ${sbString(workspace)}) ${temp} (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))`,
     protectedWrites(workspace),
     `(deny file-read* file-write* ${secrets})`,
     "",
@@ -163,7 +174,7 @@ export function seatbeltWorkerProfile(workspace: string, opts: WorkerProfileOpti
   const private_ = subpaths(["/Users", home]);
   const allowRead = subpaths([
     ...HOME_READ_ALLOW.map((d) => `${home}/${d}`),
-    ...(opts.readAllow ?? []),
+    ...(opts.readAllow ?? []).map(realPath),
     ...opts.runtimeRead,
     ...worktreeGitDirs(workspace),
   ]);
@@ -174,6 +185,7 @@ export function seatbeltWorkerProfile(workspace: string, opts: WorkerProfileOpti
     "(deny network*)",
     `(deny file-read* ${private_})`,
     `(allow file-read-metadata ${private_})`,
+    SHARED_TEMP_RULES,
     `(allow file-read* ${allowRead})`,
     `(allow file-read* (subpath ${sbString(workspace)}))`,
     "(deny file-write*)",
@@ -185,11 +197,18 @@ export function seatbeltWorkerProfile(workspace: string, opts: WorkerProfileOpti
 }
 
 export function seatbeltSandbox(opts: SeatbeltOptions | string = {}): Sandbox {
+  const o = typeof opts === "string" ? { home: opts } : opts;
   return {
     kind: "seatbelt",
-    wrap: (command, workspace) => ({
+    wrap: (command, workspace, temp) => ({
       file: "/usr/bin/sandbox-exec",
-      args: ["-p", seatbeltProfile(workspace, opts), "/bin/bash", "-c", command],
+      args: [
+        "-p",
+        seatbeltProfile(workspace, { ...o, temp: [...(o.temp ?? []), temp.temp, temp.cache] }),
+        "/bin/bash",
+        "-c",
+        command,
+      ],
     }),
   };
 }
