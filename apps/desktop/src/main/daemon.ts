@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -78,7 +78,10 @@ export async function ensureDaemon(
   const { cli, node } = launch;
   if (!existsSync(cli)) throw new Error(`Не найден CLI харнесса: ${cli}. Собери проект: pnpm build`);
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  const log = openSync(join(home, "daemon.log"), "a");
+  const logPath = join(home, "daemon.log");
+  // в ошибку — только то, что написал этот запуск: старые попытки не повторяются
+  const logStart = existsSync(logPath) ? statSync(logPath).size : 0;
+  const log = openSync(logPath, "a");
   const child = spawn(node, [cli, "daemon"], {
     detached: true,
     stdio: ["ignore", log, log],
@@ -100,8 +103,15 @@ export async function ensureDaemon(
     if (exitCode !== null) break;
     await new Promise((r) => setTimeout(r, 200));
   }
-  const tail = existsSync(join(home, "daemon.log"))
-    ? readFileSync(join(home, "daemon.log"), "utf8").trim().split("\n").slice(-3).join("\n")
-    : "";
+  const tail = existsSync(logPath) ? logTail(readFileSync(logPath).subarray(logStart).toString("utf8")) : "";
   throw new Error(`Демон не запустился${exitCode !== null ? ` (код ${exitCode})` : ""}. ${tail}`);
+}
+
+/** Последние строки лога без повторов (CLI печатает одну и ту же ошибку дважды). */
+export function logTail(text: string, max = 3): string {
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return [...new Set(lines)].slice(-max).join("\n");
 }

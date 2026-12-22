@@ -4,6 +4,8 @@
  * Состояние вне React: терминал треда переживает переключение тредов и закрытие панели.
  */
 
+import { ipcErrorMessage } from "./errors.js";
+
 export type TerminalEvent =
   { type: "data"; id: string; data: string } | { type: "exit"; id: string; code: number; signal?: number };
 
@@ -98,10 +100,7 @@ export class TerminalManager {
       this.early.delete(r.id);
     } catch (e) {
       if (this.entries.get(threadId) !== entry) return;
-      const error =
-        e instanceof Error
-          ? e.message.replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, "")
-          : String(e);
+      const error = ipcErrorMessage(e);
       entry.state = { status: "error", cwd, error };
       screen.write(`\x1b[31m${error}\x1b[0m\r\n`);
       this.changed();

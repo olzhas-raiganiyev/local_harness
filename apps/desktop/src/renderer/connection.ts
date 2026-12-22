@@ -7,6 +7,7 @@ import {
   type Thread,
   type TurnMode,
 } from "@harness/protocol";
+import { ipcErrorMessage } from "./errors.js";
 import {
   type ApprovalRequest,
   addApproval,
@@ -108,7 +109,7 @@ export class HarnessStore {
         return;
       } catch (e) {
         this.attempt++;
-        this.set({ status: this.attempt > 1 ? "reconnecting" : "connecting", error: (e as Error).message });
+        this.set({ status: this.attempt > 1 ? "reconnecting" : "connecting", error: ipcErrorMessage(e) });
         await new Promise((r) => setTimeout(r, Math.min(5000, 500 * 2 ** this.attempt)));
       }
     }
