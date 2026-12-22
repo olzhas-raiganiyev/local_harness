@@ -50,6 +50,18 @@ HARNESS_BASE_URL=http://localhost:1234/v1 node apps/cli/dist/main.js run "Най
 HARNESS_BASE_URL=http://localhost:1234/v1 pnpm --filter @harness/desktop start
 ```
 
+Приложение для Mac (`Local Harness.app`, D-059): собрать, адрес LM Studio записать один раз в `~/.harness/config.json` — приложение из Dock не видит переменных окружения терминала:
+
+```bash
+pnpm --filter @harness/desktop package
+```
+
+```bash
+echo '{"baseUrl": "http://localhost:1234/v1"}' > ~/.harness/config.json
+```
+
+Готовое приложение — `apps/desktop/release/mac-arm64/Local Harness.app`; перетащи его в «Программы». Node и монорепо ему не нужны: демон запускается встроенным в приложение Node.
+
 Прогон набора evals:
 
 ```bash

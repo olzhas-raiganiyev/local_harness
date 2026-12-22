@@ -16,7 +16,7 @@ export const RUN_HELP = `harness run "<задача>" [опции]
   --plan               то же, что --mode plan
   --worktree           новый тред в своём git worktree и ветке harness/… (основная папка не меняется);
                        слить или удалить — из desktop (кнопки треда) или git вручную
-  --base-url <url>     сервер модели (или HARNESS_BASE_URL)
+  --base-url <url>     сервер модели (или HARNESS_BASE_URL, или baseUrl в config.json)
   --db <путь>          база сессий (по умолчанию $HARNESS_HOME/state.db)
   --json               события JSONL в stdout вместо текста
 

@@ -13,7 +13,7 @@ export const DAEMON_HELP = `harness daemon [опции]   — фоновый с�
   --port <n>                 порт (по умолчанию свободный)
   --approval <ask-bash|auto> спрашивать ли одобрение перед bash (по умолчанию ask-bash)
   --model <ключ>             модель (по умолчанию — загруженная в LM Studio)
-  --base-url <url>           сервер модели (или HARNESS_BASE_URL)
+  --base-url <url>           сервер модели (или HARNESS_BASE_URL, или baseUrl в config.json)
   --status                   показать, запущен ли демон
 
 Адрес и одноразовый тикет — в $HARNESS_HOME/daemon.json (права 600).`;

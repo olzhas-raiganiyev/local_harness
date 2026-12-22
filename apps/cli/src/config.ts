@@ -1,7 +1,26 @@
-import { statePath } from "@harness/core";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { harnessHome, statePath } from "@harness/core";
 
-/** LM Studio по умолчанию слушает :1234; свой порт — через --base-url или HARNESS_BASE_URL (D-012). */
+/**
+ * LM Studio по умолчанию слушает :1234; свой порт — через --base-url, HARNESS_BASE_URL (D-012)
+ * или поле `baseUrl` в $HARNESS_HOME/config.json: приложение из Dock не видит переменных
+ * окружения терминала (D-059).
+ */
 export const DEFAULT_BASE_URL = "http://localhost:1234/v1";
+
+/** `baseUrl` из глобального config.json; битый файл или не строка — как будто нет. */
+export function configBaseUrl(env: Env): string | undefined {
+  try {
+    const v: unknown = JSON.parse(
+      readFileSync(join(harnessHome(env as NodeJS.ProcessEnv), "config.json"), "utf8"),
+    );
+    const url = v && typeof v === "object" ? (v as { baseUrl?: unknown }).baseUrl : undefined;
+    return typeof url === "string" && url.trim() ? url.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export interface Env {
   [key: string]: string | undefined;
@@ -16,7 +35,10 @@ export interface CommonConfig {
 export function commonConfig(flags: { "base-url"?: string; db?: string }, env: Env): CommonConfig {
   const apiKey = env.LMSTUDIO_API_KEY;
   return {
-    baseUrl: (flags["base-url"] ?? env.HARNESS_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, ""),
+    baseUrl: (flags["base-url"] ?? env.HARNESS_BASE_URL ?? configBaseUrl(env) ?? DEFAULT_BASE_URL).replace(
+      /\/+$/,
+      "",
+    ),
     ...(apiKey ? { apiKey } : {}),
     dbPath: flags.db ?? statePath(env as NodeJS.ProcessEnv),
   };

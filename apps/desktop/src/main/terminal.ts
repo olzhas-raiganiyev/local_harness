@@ -82,7 +82,11 @@ let helperChecked = false;
 export function ensureSpawnHelper(): void {
   if (helperChecked || process.platform === "win32") return;
   helperChecked = true;
-  const root = dirname(createRequire(import.meta.url).resolve("node-pty/package.json"));
+  // в собранном .app пакет лежит в app.asar, а бинарники — в app.asar.unpacked (как ищет сам node-pty)
+  const root = dirname(createRequire(import.meta.url).resolve("node-pty/package.json")).replace(
+    /\bapp\.asar(?=\/|$)/,
+    "app.asar.unpacked",
+  );
   const candidates = [
     join(root, "build", "Release", "spawn-helper"),
     join(root, "build", "Debug", "spawn-helper"),
@@ -93,7 +97,11 @@ export function ensureSpawnHelper(): void {
     try {
       accessSync(p, constants.X_OK);
     } catch {
-      chmodSync(p, 0o755);
+      try {
+        chmodSync(p, 0o755);
+      } catch {
+        // только для чтения (чужая установка) — spawn сам скажет понятную ошибку
+      }
     }
   }
 }

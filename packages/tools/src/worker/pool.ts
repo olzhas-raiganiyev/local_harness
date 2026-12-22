@@ -149,6 +149,8 @@ export class FileWorkerPool {
       PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
       HOME: homedir(),
       LANG: "en_US.UTF-8",
+      // в собранном приложении process.execPath — бинарник Electron: без этого он откроет окно (D-059)
+      ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
       ...(this.opts.probe ? { HARNESS_WORKER_PROBE: "1" } : {}),
     };
     const child = this.opts.seatbelt

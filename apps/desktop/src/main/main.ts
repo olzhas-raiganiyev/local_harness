@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, shell, webContents } from "electron";
-import { ensureDaemon } from "./daemon.js";
+import { devLaunch, ensureDaemon, packagedLaunch } from "./daemon.js";
 import { type OpenRequest, TerminalHost } from "./terminal.js";
 
 // Терминал (P2-10): shell'ы живут здесь, рендереру уходят только байты по каналу harness:term
@@ -15,7 +15,7 @@ function createWindow(): BrowserWindow {
     height: 800,
     minWidth: 720,
     minHeight: 480,
-    title: "local_harness",
+    title: "Local Harness",
     webPreferences: {
       preload: join(import.meta.dirname, "../../src/main/preload.cjs"),
       contextIsolation: true,
@@ -41,7 +41,9 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
-ipcMain.handle("harness:connection", () => ensureDaemon());
+// собранный .app запускает демон своим Node (Electron в режиме node), из монорепо — системным
+const launch = app.isPackaged ? packagedLaunch(process.resourcesPath, process.execPath) : devLaunch();
+ipcMain.handle("harness:connection", () => ensureDaemon(launch));
 ipcMain.handle("harness:pickFolder", async (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   const opts = {

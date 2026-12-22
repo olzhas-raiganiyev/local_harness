@@ -44,19 +44,49 @@ export function cliPath(): string {
   return process.env.HARNESS_CLI ?? resolve(import.meta.dirname, "../../../cli/dist/main.js");
 }
 
-export async function ensureDaemon(timeoutMs = 15_000): Promise<DaemonConn> {
+/** Чем запускать демон. По умолчанию — системный node и CLI из монорепо (разработка). */
+export interface DaemonLaunch {
+  cli: string;
+  node: string;
+  /** Добавить к окружению: в собранном приложении — ELECTRON_RUN_AS_NODE (D-059). */
+  env?: Record<string, string>;
+}
+
+export function devLaunch(): DaemonLaunch {
+  return { cli: cliPath(), node: process.env.HARNESS_NODE ?? "node" };
+}
+
+/**
+ * Собранное приложение: CLI-бандл в Resources/cli, а node — сам бинарник Electron в режиме node
+ * (D-059). Пользователю не нужен ни node 26, ни монорепо.
+ */
+export function packagedLaunch(resourcesPath: string, execPath: string): DaemonLaunch {
+  return {
+    cli: process.env.HARNESS_CLI ?? join(resourcesPath, "cli", "harness.mjs"),
+    node: execPath,
+    env: { ELECTRON_RUN_AS_NODE: "1" },
+  };
+}
+
+export async function ensureDaemon(
+  launch: DaemonLaunch = devLaunch(),
+  timeoutMs = 15_000,
+): Promise<DaemonConn> {
   const home = harnessHome();
   const running = readDaemon(home);
   if (running) return running;
-  const cli = cliPath();
+  const { cli, node } = launch;
   if (!existsSync(cli)) throw new Error(`Не найден CLI харнесса: ${cli}. Собери проект: pnpm build`);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const log = openSync(join(home, "daemon.log"), "a");
-  const node = process.env.HARNESS_NODE ?? "node";
   const child = spawn(node, [cli, "daemon"], {
     detached: true,
     stdio: ["ignore", log, log],
-    env: { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? "/usr/bin:/bin"}` },
+    env: {
+      ...process.env,
+      ...launch.env,
+      PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? "/usr/bin:/bin"}`,
+    },
   });
   let exitCode: number | null = null;
   child.on("exit", (c) => {

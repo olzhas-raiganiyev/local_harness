@@ -20,7 +20,7 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
   --max-steps <n>      лимит шагов на задачу (по умолчанию 15, как в фазе 0)
   --parallel <n>       задач одновременно (по умолчанию 1; у LM Studio есть слоты parallel)
   --tasks-dir <папка>  своя папка задач
-  --base-url <url>     сервер модели (или HARNESS_BASE_URL)
+  --base-url <url>     сервер модели (или HARNESS_BASE_URL, или baseUrl в config.json)
 
 Пример: harness eval "code-*" "sec-*" --effort none
 Результаты: evals/results/harness-*.json|md, трейсы: evals/runs/<время>/<задача>/ (вне git).`;

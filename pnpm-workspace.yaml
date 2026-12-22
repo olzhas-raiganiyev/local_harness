@@ -4,3 +4,5 @@ packages:
 allowBuilds:
   electron: true
   node-pty: true
+  # установщик для Windows (тянется electron-builder), на macOS не нужен
+  electron-winstaller: false

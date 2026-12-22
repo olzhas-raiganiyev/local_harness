@@ -252,7 +252,7 @@ async function resolveLoadedModel(baseUrl: string, apiKey?: string): Promise<str
     if (e instanceof HarnessConfigError) throw e;
     const why = e instanceof ModelError ? `${e.kind}: ${e.message}` : (e as Error).message;
     throw new HarnessConfigError(
-      `Не удалось связаться с моделью по ${baseUrl} (${why}). Проверь, что сервер LM Studio запущен, и задай HARNESS_BASE_URL.`,
+      `Не удалось связаться с моделью по ${baseUrl} (${why}). Проверь, что сервер LM Studio запущен, и задай адрес: HARNESS_BASE_URL или "baseUrl" в ~/.harness/config.json.`,
     );
   }
 }

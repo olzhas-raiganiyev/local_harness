@@ -2,6 +2,19 @@
 
 > Что изменилось, новое сверху. Одна запись на коммит или пуш.
 
+## 2026-12-22 — сборка `Local Harness.app`
+
+**Добавлено**
+- `pnpm --filter @harness/desktop package` → `apps/desktop/release/mac-arm64/Local Harness.app` (electron-builder, ad-hoc подпись, значок `>_`). Скрипт `apps/desktop/scripts/package.mjs` (D-059)
+- Демон в приложении: CLI и ядро — бандл `Resources/cli/harness.mjs`, воркер Seatbelt — `Resources/cli/main.js`; запускаются бинарником приложения в режиме node (`ELECTRON_RUN_AS_NODE`). Системный node 26 и монорепо приложению не нужны
+- Адрес LM Studio можно один раз записать в `~/.harness/config.json` (`"baseUrl"`): приложение из Dock не видит переменных окружения терминала. Порядок: `--base-url` → `HARNESS_BASE_URL` → `config.json` → `:1234`. Текст ошибки связи подсказывает оба способа
+- node-pty в `.app`: распакован рядом с asar, у `spawn-helper` бит исполнения ставится при сборке; `ensureSpawnHelper` ищет его в `app.asar.unpacked`
+- Окно называется «Local Harness»
+- BUG-020: под `pnpm run` electron-builder искал `node-addon-api` у node-pty — package.json пакета в stage чистится от зависимостей сборки
+- Тесты: 4 на `baseUrl` из `config.json` (мутация «без чтения файла» валит 2), 2 на запуск демона из `.app` и из монорепо; `pnpm check` — 281 тест
+
+**Проверено вживую** в собранном `.app` с окружением как из Finder: демон стартует бинарником приложения и берёт адрес из `config.json`; ход агента — `read_file` и `write_file` в воркере Seatbelt, `bash` после одобрения; терминал (zsh, git, кириллица); в Dock один значок; без адреса — понятная ошибка, после записи `config.json` окно само выходит в «онлайн»; после выхода процессов не остаётся.
+
 ## 2026-12-22 — фаза 2 завершена: прогоны P2-03 и P2-04, BUG-019
 
 **Прогоны** (qwen3.8-27b, reasoning none)

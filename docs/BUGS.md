@@ -6,6 +6,7 @@
 
 | ID | Дата | Кратко | Статус |
 |---|---|---|---|
+| BUG-020 | 2026-12-22 | Сборка `.app` падала под `pnpm run`: electron-builder искал `node-addon-api` | ✅ исправлен |
 | BUG-019 | 2026-12-21 | Задачи eval получали AGENTS.md и git самого харнесса (с P2-01) | ✅ исправлен |
 | BUG-018 | 2026-12-21 | node-pty: любой запуск shell падал с `posix_spawnp failed` | ✅ исправлен |
 | BUG-017 | 2026-12-21 | Модель копировала заглушку сжатых аргументов в новые вызовы `bash` | ✅ исправлен (ждёт перепрогона v3) |
@@ -25,6 +26,20 @@
 | BUG-003 | 2026-12-20 | `.gitignore` прятал фикстуры задач (`*.log`, `build/`) | ✅ исправлен |
 | BUG-002 | 2026-12-20 | `reasoning_effort: "off"` → HTTP 400 в LM Studio | ✅ обойдён |
 | BUG-001 | 2026-12-20 | Комментарии в конце строки ломали `.gitignore` | ✅ исправлен |
+
+---
+
+## BUG-020 — сборка `.app` падала под `pnpm run`: electron-builder искал `node-addon-api`
+
+| Поле | Значение |
+|---|---|
+| Дата | 2026-12-22 |
+| Где | `apps/desktop/scripts/package.mjs` (D-059) |
+| Симптом | `node scripts/package.mjs` собирал приложение, а `pnpm --filter @harness/desktop package` падал: `Production dependency node-addon-api not found for package node-pty` |
+| Причина | electron-builder сам выбирает, чем собирать дерево зависимостей, по окружению: под `pnpm run` — через pnpm и обход папок, а они читают `dependencies` из package.json node-pty. Там `node-addon-api` — заголовки для компиляции из исходников, в stage его нет и во время работы он не нужен (бинарники готовые, N-API) |
+| Решение | В копии node-pty в stage из package.json убираются `dependencies`, `devDependencies` и `scripts`. Проверено: сборка проходит и через `node`, и через `pnpm run` |
+| Профилактика | В stage кладём только то, что нужно во время работы, и package.json пакетов чистим от зависимостей сборки. Собирать нужно штатной командой (`pnpm … package`), а не только прямым вызовом скрипта |
+| Коммит | этот коммит |
 
 ---
 
