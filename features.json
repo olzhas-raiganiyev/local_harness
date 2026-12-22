@@ -136,13 +136,43 @@
     {
       "id": "P3-01",
       "phase": 3,
-      "name": "FTS5 + session_search, USER.md/MEMORY.md, инструмент memory",
+      "name": "Evals memory: многосессионные задачи (K1, K2)",
       "passes": false
     },
     {
       "id": "P3-02",
       "phase": 3,
-      "name": "SKILL.md + skill_manage, пинки, вкладка «Память» с ledger",
+      "name": "Горячая память USER.md/MEMORY.md и инструмент memory",
+      "passes": false
+    },
+    {
+      "id": "P3-03",
+      "phase": 3,
+      "name": "Журнал памяти memory_ledger, откат, сканер записи",
+      "passes": false
+    },
+    {
+      "id": "P3-04",
+      "phase": 3,
+      "name": "FTS5 по сессиям и session_search",
+      "passes": false
+    },
+    {
+      "id": "P3-05",
+      "phase": 3,
+      "name": "Навыки SKILL.md: skill_view и skill_manage",
+      "passes": false
+    },
+    {
+      "id": "P3-06",
+      "phase": 3,
+      "name": "Пинки и сброс памяти перед компакцией",
+      "passes": false
+    },
+    {
+      "id": "P3-07",
+      "phase": 3,
+      "name": "Вкладка «Память и навыки» в UI",
       "passes": false
     },
     {
