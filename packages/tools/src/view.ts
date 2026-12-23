@@ -75,24 +75,27 @@ export async function viewDocument(raw: string, first: number, o: ViewOptions): 
 
     let page = source;
     let firstOnly = false;
+    let why = "";
     if (ext !== ".pdf") {
       const pdf = join(temp.temp, "source.pdf");
       const soffice = o.soffice === undefined ? (existsSync(SOFFICE) ? SOFFICE : null) : o.soffice;
+      // сокет LibreOffice — в текущей (своей) папке: /tmp закрыт, а полный путь длиннее предела в 104 байта (BUG-031)
       if (soffice)
         await run(
-          `HOME="$TMPDIR" ${shellQuote(soffice)} -env:UserInstallation="file://$TMPDIR/profile" --headless --norestore --convert-to pdf --outdir "$TMPDIR" ${shellQuote(source)}`,
+          `HOME="$TMPDIR" OSL_SOCKET_PATH=. ${shellQuote(soffice)} -env:UserInstallation="file://$TMPDIR/profile" --headless --norestore --convert-to pdf --outdir "$TMPDIR" ${shellQuote(source)}`,
           CONVERT_MS,
           [soffice.includes(".app/") ? soffice.replace(/\.app\/.*$/, ".app") : dirname(soffice)],
         );
       if (existsSync(pdf)) page = pdf;
       else {
         firstOnly = true;
+        why = soffice ? "LibreOffice не смог открыть файл" : "Без LibreOffice";
         page = await quickLook(source, temp.temp, o.signal);
       }
     }
     if (firstOnly && first > 1)
       throw new ToolError(
-        "Без LibreOffice видна только первая страница. Остальное проверь по тексту: read_file без view.",
+        `${why}: видна только первая страница. Остальное проверь по тексту: read_file без view.`,
       );
 
     const answer = join(temp.temp, "answer.json");
@@ -111,7 +114,7 @@ export async function viewDocument(raw: string, first: number, o: ViewOptions): 
     const last = first + images.length - 1;
     const pages = images.length > 1 ? `страницы ${first}–${last}` : `страница ${first}`;
     const head = firstOnly
-      ? `[${basename(path)}: первая страница, вид приблизительный: рамки таблиц, шрифты и размеры могут отличаться от Word, Excel и PowerPoint, по ним файл не правь. Остальные страницы без LibreOffice не показать]`
+      ? `[${basename(path)}: первая страница, вид приблизительный: рамки таблиц, шрифты и размеры могут отличаться от Word, Excel и PowerPoint, по ним файл не правь. ${why}: остальные страницы не показать]`
       : `[${basename(path)}: ${pages} из ${total}]`;
     const more = total && last < total ? `\n… Дальше: view: true, offset=${last + 1}` : "";
     return {
