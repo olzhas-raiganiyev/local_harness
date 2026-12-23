@@ -30,7 +30,7 @@
 
 | В исследовании | Предлагаю | Почему |
 |---|---|---|
-| PyMuPDF | `pypdfium2` + `pdfplumber` | PyMuPDF — AGPL или платная лицензия, наш репозиторий Apache-2.0 |
+| PyMuPDF | `pypdfium2` (`pdfplumber` — если не хватит, D-071) | PyMuPDF — AGPL или платная лицензия, наш репозиторий Apache-2.0 |
 | Docling или MarkItDown | свой тонкий слой на `python-docx`, `openpyxl`, `python-pptx`; MarkItDown — запасной | нужны номера страниц, листов и слайдов; Docling тяжелее |
 | Сайдкар как MCP-сервер | воркер, как у файловых инструментов (D-050) | решение 1 ниже |
 

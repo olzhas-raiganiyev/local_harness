@@ -7,6 +7,8 @@ export interface ToolEnv extends ToolContext {
   ws: Workspace;
   sandbox: Sandbox;
   bashTimeoutMs: number;
+  /** Python-окружение для документов (P4-02); без него read_file объясняет, как установить. */
+  documentsEnv?: string;
 }
 
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {

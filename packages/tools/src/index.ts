@@ -1,5 +1,6 @@
 export * from "./define.js";
 export * from "./diff.js";
+export * from "./documents.js";
 export * from "./exec.js";
 export * from "./host.js";
 export * from "./permissions.js";

@@ -67,6 +67,8 @@ export interface ToolHostOptions {
    * Seatbelt; иначе в процессе хоста.
    */
   fileWorker?: boolean;
+  /** Папка Python-окружения для чтения документов (P4-02); его может ещё не быть. */
+  documentsEnv?: string;
 }
 
 export interface ToolHostHandle extends ToolHostLike {
@@ -88,11 +90,12 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
   const limit = opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT;
   const bashTimeoutMs = opts.bashTimeoutMs ?? 120_000;
   const useWorker = opts.fileWorker ?? sandbox.kind === "seatbelt";
+  const documents = opts.documentsEnv ? { documentsEnv: opts.documentsEnv } : {};
   let pool: FileWorkerPool | null = null;
   const workers = () =>
     (pool ??= new FileWorkerPool({
       seatbelt: sandbox.kind === "seatbelt",
-      ...(opts.spillDir ? { readAllow: [opts.spillDir] } : {}),
+      readAllow: [opts.spillDir, opts.documentsEnv].filter((p) => p !== undefined),
     }));
 
   const host: ToolHostHandle = {
@@ -122,12 +125,13 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
               args: parsed.data,
               cwd: ctx.cwd,
               readRoots: opts.spillDir ? [opts.spillDir] : [],
+              ...documents,
             },
             ctx.signal,
           );
         } else {
           const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
-          outcome = await def.run(parsed.data, { ...ctx, ws, sandbox, bashTimeoutMs });
+          outcome = await def.run(parsed.data, { ...ctx, ws, sandbox, bashTimeoutMs, ...documents });
         }
       } catch (e) {
         if (ctx.signal.aborted) throw e;

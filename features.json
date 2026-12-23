@@ -179,7 +179,7 @@
       "id": "P4-01",
       "phase": 4,
       "name": "Evals docs: 15 документных задач",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-02",

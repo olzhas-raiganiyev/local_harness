@@ -116,6 +116,8 @@ export interface HarnessOptions {
   nudges?: NudgeOptions | false;
   /** Где создавать git worktree тредов (P2-09); по умолчанию `worktrees/` рядом с базой. */
   worktreesDir?: string;
+  /** Python-окружение для чтения документов (P4-02); по умолчанию `$HARNESS_HOME/python`. */
+  documentsEnv?: string;
   /** Режим одобрений (база правил): auto — без вопросов, ask-bash — спрашивать перед bash. */
   approval?: ApprovalMode;
   /**
@@ -189,6 +191,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       ...(opts.tools ? { enabled: opts.tools } : {}),
       ...(spillDir ? { spillDir } : {}),
       ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
+      documentsEnv: opts.documentsEnv ?? join(defaultHarnessHome(), "python"),
       permissions: (cwd: string) =>
         loadRules(cwd, {
           home: permissionHome,

@@ -11,6 +11,7 @@ export interface WorkerRequest {
   args: Record<string, unknown>;
   cwd: string;
   readRoots?: string[];
+  documentsEnv?: string;
 }
 
 interface Pending {

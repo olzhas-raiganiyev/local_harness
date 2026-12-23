@@ -1,6 +1,7 @@
 import { open, stat } from "node:fs/promises";
 import { z } from "zod";
 import { defineTool } from "../define.js";
+import { isDocument, oldOfficeHint, readDocument } from "../documents.js";
 import { ToolError } from "../types.js";
 
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -9,7 +10,8 @@ const MAX_LINE = 500;
 export const readFile = defineTool({
   name: "read_file",
   description:
-    "Прочитать текстовый файл. Возвращает строки с номерами; длинный файл читай частями через offset/limit. " +
+    "Прочитать файл: текст, PDF, Word (docx), Excel (xlsx), PowerPoint (pptx). Возвращает строки с номерами; " +
+    "длинный файл читай частями через offset/limit. " +
     'Пример: {"path": "/ws/src/app.py"}. Пример с диапазоном: {"path": "/ws/src/app.py", "offset": 201, "limit": 100}',
   params: z
     .object({
@@ -24,6 +26,14 @@ export const readFile = defineTool({
     const st = await stat(path).catch(() => null);
     if (!st) throw new ToolError(`Файл не найден: ${args.path}. Найди его через glob или list_dir.`);
     if (st.isDirectory()) throw new ToolError(`${args.path} — папка. Используй list_dir.`);
+    if (isDocument(path))
+      return readDocument(
+        { path, shown: env.ws.show(path), size: st.size, mtimeMs: st.mtimeMs },
+        args,
+        env.documentsEnv,
+      );
+    const old = oldOfficeHint(path);
+    if (old) throw new ToolError(old);
     if (st.size > MAX_BYTES)
       throw new ToolError(`Файл слишком большой (${st.size} байт). Ищи нужное через grep.`);
     const fh = await open(path, "r");

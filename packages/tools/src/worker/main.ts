@@ -17,6 +17,7 @@ interface Request {
   args: Record<string, unknown>;
   cwd: string;
   readRoots?: string[];
+  documentsEnv?: string;
   /** Только при HARNESS_WORKER_PROBE=1 (тесты K3): запись в обход проверок путей. */
   probe?: { write: string };
 }
@@ -53,6 +54,7 @@ async function handle(req: Request): Promise<void> {
       ws,
       sandbox: noSandbox,
       bashTimeoutMs: 0,
+      ...(req.documentsEnv ? { documentsEnv: req.documentsEnv } : {}),
     });
     send({ id: req.id, outcome });
   } catch (e) {

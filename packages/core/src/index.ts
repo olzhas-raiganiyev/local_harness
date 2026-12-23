@@ -10,7 +10,19 @@ export type {
   ReasoningEffort,
   StreamEvent,
 } from "@harness/model";
-export { CORE_TOOL_NAMES, defaultSandbox, noSandbox, runCommand, type Sandbox } from "@harness/tools";
+export {
+  CORE_TOOL_NAMES,
+  defaultSandbox,
+  documentsEnvState,
+  documentsProject,
+  ENV_MARK,
+  type EnvState,
+  envPython,
+  lockHash,
+  noSandbox,
+  runCommand,
+  type Sandbox,
+} from "@harness/tools";
 export * from "./harness.js";
 export * from "./history.js";
 export * from "./ids.js";
