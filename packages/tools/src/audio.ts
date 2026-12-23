@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { documentsProject, envPython, PAGE_CHARS, shellQuote, wrapLine } from "./documents.js";
 import { runCommand } from "./exec.js";
@@ -67,6 +67,8 @@ export interface AudioOptions {
   threadId: string;
   onOutput: (chunk: string) => void;
   documentsEnv?: string;
+  /** false — модель не видит картинок: у видео остаётся только звук. */
+  vision?: boolean;
   /** Где хранить расшифровки. */
   dir: string;
 }
@@ -99,20 +101,24 @@ export function transcriptLines(segments: [number, string][]): string[] {
   return out;
 }
 
+/** Путь в рабочей папке и ключ хранения — хэш содержимого. */
+export async function mediaFile(raw: string, o: AudioOptions): Promise<{ path: string; key: string }> {
+  const path = await o.ws.resolve(raw, "read");
+  const st = await stat(path).catch(() => null);
+  if (!st?.isFile()) throw new ToolError(`Файл не найден: ${raw}. Найди его через glob или list_dir.`);
+  if (st.size > MAX_FILE) throw new ToolError(`Файл слишком большой: ${st.size} байт, предел ${MAX_FILE}.`);
+  const hash = createHash("sha256").update(`${VERSION}\0`);
+  await pipeline(createReadStream(path), hash, { signal: o.signal });
+  return { path, key: hash.digest("hex").slice(0, 32) };
+}
+
 export async function readAudio(
   raw: string,
   range: { offset: number; limit: number },
   o: AudioOptions,
 ): Promise<ToolOutcome> {
-  const path = await o.ws.resolve(raw, "read");
-  const st = await stat(path).catch(() => null);
-  if (!st?.isFile()) throw new ToolError(`Файл не найден: ${raw}. Найди его через glob или list_dir.`);
-  if (st.size > MAX_FILE) throw new ToolError(`Файл слишком большой: ${st.size} байт, предел ${MAX_FILE}.`);
-
-  const hash = createHash("sha256").update(`${VERSION}\0`);
-  await pipeline(createReadStream(path), hash, { signal: o.signal });
-  const key = hash.digest("hex").slice(0, 32);
-  const t = await oneAtATime(o.signal, () => transcript(path, join(o.dir, `${key}.json`), o));
+  const { path, key } = await mediaFile(raw, o);
+  const t = await oneAtATime(o.signal, () => transcript(path, key, o));
 
   const shown = o.ws.show(path);
   const lines = transcriptLines(t.segments);
@@ -151,7 +157,7 @@ export async function readAudio(
 
 /** Модель занимает ~3 ГБ: записи расшифровываем по одной. */
 let queue: Promise<unknown> = Promise.resolve();
-async function oneAtATime<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+export async function oneAtATime<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
   const turn = queue.then(() => {
     signal.throwIfAborted();
     return run();
@@ -160,55 +166,79 @@ async function oneAtATime<T>(signal: AbortSignal, run: () => Promise<T>): Promis
   return turn;
 }
 
-async function transcript(path: string, file: string, o: AudioOptions): Promise<Transcript> {
+/** Расшифровка: сохранённая или новая. mute: "ok" — у видео без звука она пустая, а не ошибка. */
+export async function transcript(
+  path: string,
+  key: string,
+  o: AudioOptions,
+  mute: "ok" | "error" = "error",
+): Promise<Transcript> {
+  return stored<Transcript>(join(o.dir, `${key}.json`), async () => {
+    const env = o.documentsEnv;
+    const model = env && existsSync(envPython(env)) ? whisperModel(env) : null;
+    if (!env || !model)
+      throw new ToolError(
+        "Расшифровка звука не установлена. Попроси пользователя выполнить в терминале: harness docs install --audio",
+      );
+    // веса в кэше Hugging Face — ссылка на файл в общей папке: открываем только его
+    const weights = ["config.json", "weights.safetensors"].map((f) => realpathSync(join(model, f)));
+    const t = await mediaScript<Transcript & { mute?: boolean }>("transcribe.py", path, [model], o, [
+      model,
+      ...weights,
+    ]);
+    if (t.mute && mute === "ok") return { duration: 0, language: null, segments: [] };
+    if (t.error !== undefined) throw new ToolError(t.error);
+    return t;
+  });
+}
+
+/** Ответ из файла, а если его нет — от make; сохраняется целиком или никак. */
+export async function stored<T>(file: string, make: () => Promise<T>): Promise<T> {
   try {
-    return JSON.parse(await readFile(file, "utf8")) as Transcript;
+    return JSON.parse(await readFile(file, "utf8")) as T;
   } catch {
-    // ещё не распознавали
+    // ещё не готово
   }
-  const env = o.documentsEnv;
-  const model = env && existsSync(envPython(env)) ? whisperModel(env) : null;
-  if (!env || !model)
-    throw new ToolError(
-      "Расшифровка звука не установлена. Попроси пользователя выполнить в терминале: harness docs install --audio",
-    );
+  const value = await make();
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${randomBytes(4).toString("hex")}`;
+  await writeFile(tmp, JSON.stringify(value), { mode: 0o600 });
+  await rename(tmp, file);
+  return value;
+}
+
+/** Скрипт с ffmpeg в песочнице без сети: рабочая папка только для чтения, своя временная папка потом удаляется. */
+export async function mediaScript<T>(
+  name: string,
+  path: string,
+  args: string[],
+  o: AudioOptions,
+  readAllow: string[] = [],
+): Promise<T & { error?: string }> {
+  const env = o.documentsEnv ?? "";
   const ffmpeg = findFfmpeg();
   if (!ffmpeg)
     throw new ToolError(
-      "Для звука нужен ffmpeg. Попроси пользователя выполнить в терминале: brew install ffmpeg",
+      "Для звука и видео нужен ffmpeg. Попроси пользователя выполнить в терминале: brew install ffmpeg",
     );
-
-  const key = `audio:${randomUUID()}`;
+  const key = `media:${randomUUID()}`;
   const temp = agentTemp(key);
   try {
     const answer = join(temp.temp, "answer.json");
-    const script = join(documentsProject(), "transcribe.py");
+    const script = join(documentsProject(), name);
     const r = await runCommand({
-      command: [envPython(env), "-I", "-B", script, path, ffmpeg, model, answer].map(shellQuote).join(" "),
+      command: [envPython(env), "-I", "-B", script, path, ffmpeg, ...args, answer].map(shellQuote).join(" "),
       cwd: temp.temp,
       sandbox: o.sandbox,
       timeoutMs: TIMEOUT_MS,
       tempKey: key,
       signal: o.signal,
       onOutput: o.onOutput,
-      // веса в кэше Hugging Face — ссылка на файл в общей папке: открываем только его
-      readAllow: [
-        o.ws.root,
-        env,
-        documentsProject(),
-        model,
-        ...["config.json", "weights.safetensors"].map((f) => realpathSync(join(model, f))),
-      ],
+      readAllow: [o.ws.root, env, documentsProject(), ...readAllow],
     });
     o.signal.throwIfAborted();
-    if (r.timedOut) throw new ToolError("Запись не распознана за час. Раздели её на части через ffmpeg.");
-    const t = await readAnswer<Transcript>(answer, r.output, "распознать запись");
-    if (t.error !== undefined) throw new ToolError(t.error);
-    await mkdir(o.dir, { recursive: true, mode: 0o700 });
-    const tmp = `${file}.${randomBytes(4).toString("hex")}`;
-    await writeFile(tmp, JSON.stringify(t), { mode: 0o600 });
-    await rename(tmp, file);
-    return t;
+    if (r.timedOut) throw new ToolError("Запись не обработана за час. Раздели её на части через ffmpeg.");
+    return await readAnswer<T>(answer, r.output, "прочитать запись");
   } finally {
     rmSync(temp.temp, { recursive: true, force: true });
     rmSync(temp.cache, { recursive: true, force: true });
@@ -216,7 +246,7 @@ async function transcript(path: string, file: string, o: AudioOptions): Promise<
 }
 
 /** Текст для команды cp агента. Имя могла занять ссылка агента: удаляем её и создаём файл заново. */
-async function plainCopy(t: Transcript, key: string, threadId: string): Promise<string> {
+export async function plainCopy(t: Transcript, key: string, threadId: string): Promise<string> {
   const name = `transcript-${key.slice(0, 8)}.txt`;
   const file = join(agentTemp(threadId).temp, name);
   await rm(file, { recursive: true, force: true });

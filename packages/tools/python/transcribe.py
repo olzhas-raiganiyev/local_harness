@@ -28,6 +28,10 @@ class Refused(Exception):
     """Запись не прочитать; текст видит модель."""
 
 
+class Mute(Refused):
+    """Звуковой дорожки нет: для видео это не ошибка."""
+
+
 def decode(path, ffmpeg):
     """Первая звуковая дорожка → моно 16 кГц на диске: часы записи не занимают память."""
     raw = os.path.join(os.environ["TMPDIR"], "audio.pcm")
@@ -38,7 +42,7 @@ def decode(path, ffmpeg):
     )
     if not os.path.exists(raw) or os.path.getsize(raw) < 2 * FRAME:
         if "matches no streams" in r.stderr:
-            raise Refused("В файле нет звуковой дорожки.")
+            raise Mute("В файле нет звуковой дорожки.")
         raise Refused("Файл повреждён или это не звукозапись.")
     return raw
 
@@ -134,6 +138,6 @@ if __name__ == "__main__":
     try:
         result = transcribe(source, ffmpeg, model)
     except Refused as e:
-        result = {"error": str(e)}
+        result = {"error": str(e), "mute": isinstance(e, Mute)}
     with open(answer, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False)

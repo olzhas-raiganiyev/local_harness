@@ -136,6 +136,7 @@ for (const f of [
   "read_document.py",
   "docs_kit.py",
   "transcribe.py",
+  "video_frames.py",
   "fetch_whisper.py",
   "pyproject.toml",
   "uv.lock",

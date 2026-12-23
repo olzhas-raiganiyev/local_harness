@@ -9,6 +9,7 @@ export * from "./sandbox.js";
 export * from "./temp.js";
 export * from "./truncate.js";
 export * from "./types.js";
+export * from "./video.js";
 export * from "./view.js";
 export { FILE_TOOL_NAMES } from "./worker/file-tools.js";
 export * from "./worker/pool.js";

@@ -33,6 +33,7 @@ import {
   type ToolInvocation,
   type ToolOutcome,
 } from "./types.js";
+import { isVideo, readVideo } from "./video.js";
 import { viewDocument } from "./view.js";
 import { FILE_TOOL_NAMES } from "./worker/file-tools.js";
 import { FileWorkerPool } from "./worker/pool.js";
@@ -147,17 +148,18 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
             ...documents,
             ...(opts.soffice !== undefined ? { soffice: opts.soffice } : {}),
           });
-        } else if (def.name === "read_file" && isAudio(String(parsed.data.path))) {
+        } else if (def.name === "read_file" && isMedia(String(parsed.data.path))) {
           const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
           const range = { offset: Number(parsed.data.offset), limit: Number(parsed.data.limit) };
-          outcome = await readAudio(String(parsed.data.path), range, {
+          const path = String(parsed.data.path);
+          outcome = await (isVideo(path) ? readVideo : readAudio)(path, range, {
             ws,
             sandbox,
             signal: ctx.signal,
             threadId: ctx.threadId,
             onOutput: ctx.onOutput,
             dir: opts.transcriptDir ?? join(tmpdir(), "harness-transcripts"),
-            ...(opts.documentsEnv ? { documentsEnv: opts.documentsEnv } : {}),
+            ...documents,
           });
         } else if (useWorker && FILE_TOOL_NAMES.has(def.name)) {
           outcome = await workers().run(
@@ -203,6 +205,8 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
   } else if (opts.approval) host.approval = opts.approval;
   return host;
 }
+
+const isMedia = (path: string) => isAudio(path) || isVideo(path);
 
 /** Ключ пула — realpath папки: /var и /private/var — один воркер. */
 function rootOf(cwd: string): string {
