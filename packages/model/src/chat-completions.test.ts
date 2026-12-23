@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sse, startServer } from "./__tests__/server.js";
 import { ChatCompletionsClient, toWireMessages } from "./chat-completions.js";
 import { ModelError } from "./errors.js";
@@ -126,6 +126,30 @@ describe("ChatCompletionsClient", () => {
     const err = await new ChatCompletionsClient({ baseUrl: s.url }).chat(req).catch((e) => e);
     expect(err).toBeInstanceOf(ModelError);
     expect(err.kind).toBe("stream_interrupted");
+  });
+
+  it("предел тишины задаёт timeoutMs, а не встроенные 300 с Node; причина видна в ошибке (BUG-027)", async () => {
+    const chunk = (text: string) =>
+      `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`;
+    const s = await startServer((_r, _b, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(chunk("до"));
+      setTimeout(() => res.end(chunk("после")), 2500);
+    });
+    close = s.close;
+    // общий предел ответа (AbortSignal) не должен сработать раньше предела тишины
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
+    try {
+      const [short, long] = await Promise.all([
+        new ChatCompletionsClient({ baseUrl: s.url, timeoutMs: 1000 }).chat(req).catch((e) => e),
+        new ChatCompletionsClient({ baseUrl: s.url, timeoutMs: 60_000 }).chat(req),
+      ]);
+      expect(short).toMatchObject({ kind: "stream_interrupted" });
+      expect(short.message).toContain("Body Timeout");
+      expect(long.content).toBe("допосле");
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it("отмена через AbortSignal", async () => {

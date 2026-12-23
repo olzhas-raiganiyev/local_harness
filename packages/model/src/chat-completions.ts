@@ -1,3 +1,4 @@
+import { Agent, fetch as undiciFetch } from "undici";
 import { isRetryableStatus, ModelError } from "./errors.js";
 import { readSseData } from "./sse.js";
 import type {
@@ -16,7 +17,10 @@ export interface ChatCompletionsOptions {
   baseUrl: string;
   /** Токен LM Studio (Bearer). Не хранить в конфиге — Keychain/env. */
   apiKey?: string;
-  /** Ожидание первого байта ответа. Локальный prefill бывает долгим: по умолчанию 30 мин. */
+  /**
+   * Предел ожидания: и первого байта (долгий prefill), и тишины внутри стрима — сервер молчит, пока
+   * модель пишет длинный вызов инструмента (BUG-027). По умолчанию 30 мин.
+   */
   timeoutMs?: number;
   /** Повторы при сетевых ошибках, 429 и 5xx (только до начала ответа). По умолчанию 4. */
   maxRetries?: number;
@@ -26,6 +30,13 @@ export interface ChatCompletionsOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** fetch без скрытых 300 секунд Node на заголовки и на тишину между кусками ответа (BUG-027). */
+function patientFetch(timeoutMs: number): typeof fetch {
+  const dispatcher = new Agent({ headersTimeout: timeoutMs, bodyTimeout: timeoutMs });
+  return ((url: string, init: object) =>
+    undiciFetch(url, { ...init, dispatcher })) as unknown as typeof fetch;
+}
 
 /** Перевод внутренних сообщений в формат OpenAI Chat Completions. */
 export function toWireMessages(messages: ChatMessage[]): Record<string, unknown>[] {
@@ -114,7 +125,7 @@ export class ChatCompletionsClient implements ModelClient {
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxRetries = opts.maxRetries ?? 4;
     this.retryBaseMs = opts.retryBaseMs ?? 500;
-    this.fetchImpl = opts.fetch ?? fetch;
+    this.fetchImpl = opts.fetch ?? patientFetch(this.timeoutMs);
   }
 
   async chat(req: ChatRequest, opts: CallOptions = {}): Promise<ChatResult> {
@@ -195,7 +206,7 @@ export class ChatCompletionsClient implements ModelClient {
     } catch (e) {
       if (e instanceof ModelError) throw e;
       if (opts.signal?.aborted) throw new ModelError("aborted", "Запрос отменён");
-      throw new ModelError("stream_interrupted", `Стрим оборвался: ${(e as Error).message}`, {
+      throw new ModelError("stream_interrupted", `Стрим оборвался: ${reason(e)}`, {
         retryable: true,
       });
     }
@@ -247,6 +258,12 @@ export class ChatCompletionsClient implements ModelClient {
     }
     throw lastError ?? new ModelError("network", "Неизвестная ошибка соединения");
   }
+}
+
+/** undici пишет в message только «terminated», настоящая причина — в cause. */
+function reason(e: unknown): string {
+  const { message, cause } = e as Error;
+  return cause instanceof Error ? `${message} (${cause.message})` : message;
 }
 
 function extractMessage(text: string): string {
