@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ToolSchema } from "@harness/model";
 import { compactionView } from "./history.js";
 import { type MemoryLedger, readRaw, undoChange, writeLedgered } from "./ledger-file.js";
@@ -13,6 +14,7 @@ import type { HistoryEntry, MemoryLedgerEntry } from "./store/store.js";
  * (agentskills.io). В префиксе треда — только «имя: описание», тело модель открывает сама.
  * Свои навыки (`~/.harness/skills`) агент пишет через skill_manage, навыки проекта
  * (`<папка>/.harness/skills`) только читает: `.harness` закрыта для записи песочницей.
+ * Встроенные (docx, xlsx, pptx, pdf; P4-04, D-073) лежат рядом с пакетом, тоже только чтение.
  */
 
 export const SKILL_VIEW = "skill_view";
@@ -33,7 +35,22 @@ const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export interface SkillsOptions {
   /** Папка своих навыков; агент пишет только сюда. */
   dir: string;
+  /** Папка встроенных навыков; без неё — только свои и проектные. */
+  builtin?: string;
 }
+
+/** Встроенные навыки: рядом с пакетом, а в собранном приложении — рядом с бандлом. */
+export function builtinSkillsDir(): string {
+  for (const rel of ["../skills/", "./skills/"]) {
+    const dir = fileURLToPath(new URL(rel, import.meta.url));
+    if (existsSync(join(dir, "docx", FILE))) return resolve(dir);
+  }
+  throw new Error("Нет встроенных навыков (skills/docx/SKILL.md)");
+}
+
+/** Добавить встроенные навыки: демон, `harness run` и evals. */
+export const withBuiltinSkills = (o: SkillsOptions | false): SkillsOptions | false =>
+  o && { ...o, builtin: builtinSkillsDir() };
 
 /** Настройки из `config.json`: `{"skills": {"enabled": false}}`. */
 export function loadSkillsOptions(home: string): SkillsOptions | false {
@@ -53,7 +70,7 @@ export interface Skill {
   description: string;
   /** Абсолютный путь SKILL.md. */
   path: string;
-  source: "user" | "project";
+  source: "user" | "builtin" | "project";
   /** SHA-256 строки списка: правка тела дельту в открытых тредах не создаёт. */
   sha256: string;
 }
@@ -124,18 +141,24 @@ function contained(path: string, root: string): string | null {
 
 export class SkillStore {
   readonly dir: string;
+  private readonly builtin: string | undefined;
   private readonly ledger: MemoryLedger | undefined;
 
   constructor(opts: SkillsOptions, ledger?: MemoryLedger) {
     this.dir = opts.dir;
+    this.builtin = opts.builtin;
     this.ledger = ledger;
   }
 
-  /** Свои навыки и навыки проекта по имени. Одно имя — действует свой: чужой репозиторий его не подменит. */
+  /**
+   * Навыки по имени. Одно имя — действует свой, затем встроенный, затем проектный: чужой репозиторий
+   * не подменит ни тот, ни другой.
+   */
   list(cwd: string): Skill[] {
     const found = new Map<string, Skill>();
     for (const s of [
       ...this.scan(this.dir, this.dir, "user"),
+      ...(this.builtin ? this.scan(this.builtin, this.builtin, "builtin") : []),
       ...this.scan(join(cwd, ".harness", "skills"), cwd, "project"),
     ])
       if (!found.has(s.name)) found.set(s.name, s);
@@ -205,6 +228,10 @@ export class SkillStore {
 
     if (args.action === "create") {
       if (own !== null) return fail(`Навык ${name} уже есть: открой его (skill_view) и поправь через patch.`);
+      if (existing?.source === "builtin")
+        return fail(
+          `Навык ${name} встроенный. Дополнение сохрани под другим именем, например ${name}-notes.`,
+        );
       const description = String(args.description ?? "")
         .replace(/\s+/g, " ")
         .trim();
@@ -228,7 +255,9 @@ export class SkillStore {
       return fail(`Неизвестное действие «${String(args.action)}»: create или patch.`);
     if (own === null)
       return fail(
-        existing ? `Навык ${name} принадлежит проекту, его можно только читать.` : this.unknown(name, cwd),
+        existing
+          ? `Навык ${name} ${existing.source === "builtin" ? "встроенный" : "принадлежит проекту"}, его можно только читать.`
+          : this.unknown(name, cwd),
       );
     const from = String(args.old_text ?? "");
     const to = String(args.new_text ?? "");

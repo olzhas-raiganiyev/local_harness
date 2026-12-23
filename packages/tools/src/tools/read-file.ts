@@ -13,12 +13,14 @@ export const readFile = defineTool({
     "Прочитать файл: текст, PDF, Word (docx), Excel (xlsx), PowerPoint (pptx), картинку (png, jpg, heic). " +
     "Возвращает строки с номерами, картинку и скан — изображением; " +
     "длинный файл читай частями через offset/limit. " +
+    "view: true — страницы PDF, Word, Excel и PowerPoint картинками: проверить, как выглядит документ. " +
     'Пример: {"path": "/ws/src/app.py"}. Пример с диапазоном: {"path": "/ws/src/app.py", "offset": 201, "limit": 100}',
   params: z
     .object({
       path: z.string().describe("Абсолютный путь к файлу"),
       offset: z.number().int().min(1).default(1).describe("С какой строки (с 1)"),
       limit: z.number().int().min(1).max(2000).default(250).describe("Сколько строк"),
+      view: z.boolean().default(false).describe("Документ картинками; offset — с какой страницы"),
     })
     .strict(),
   example: { path: "/ws/src/app.py", offset: 1, limit: 250 },

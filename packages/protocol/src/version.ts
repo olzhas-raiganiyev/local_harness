@@ -1,2 +1,2 @@
 /** Версия протокола UI↔ядро. Меняется при несовместимых изменениях схем. */
-export const PROTOCOL_VERSION = "0.10.0";
+export const PROTOCOL_VERSION = "0.11.0";

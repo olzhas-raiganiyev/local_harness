@@ -5,7 +5,7 @@ import { PROTOCOL_VERSION } from "@harness/protocol";
 import { type ApprovalMode, type Harness, type HarnessOptions, openHarness } from "../harness.js";
 import { loadMemoryOptions } from "../memory.js";
 import { loadNudgeOptions } from "../nudges.js";
-import { loadSkillsOptions } from "../skills.js";
+import { loadSkillsOptions, withBuiltinSkills } from "../skills.js";
 import { ApprovalBroker, QuestionBroker, RpcServer } from "./rpc-server.js";
 import { listenWebSocket } from "./ws.js";
 
@@ -85,7 +85,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     subagents: true,
     memory,
     sessionSearch: memory !== false,
-    skills: loadSkillsOptions(opts.home),
+    skills: withBuiltinSkills(loadSkillsOptions(opts.home)),
     nudges: loadNudgeOptions(opts.home),
     ...opts.harness,
   });

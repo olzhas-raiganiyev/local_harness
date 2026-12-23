@@ -1,7 +1,7 @@
 [project]
 name = "harness-docs"
 version = "0.1.0"
-description = "Чтение документов для local_harness: docx, xlsx, pptx, pdf → текст"
+description = "Документы для local_harness: чтение, создание и правка docx, xlsx, pptx, pdf"
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -12,6 +12,7 @@ dependencies = [
   "pypdfium2==5.16.0",
   "python-docx==1.2.0",
   "python-pptx==1.0.2",
+  "reportlab==5.2.0",
 ]
 
 [tool.uv]

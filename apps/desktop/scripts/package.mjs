@@ -132,8 +132,10 @@ await bundle(cliEntry, "harness.mjs");
 step("resources/cli: бандл воркера песочницы (main.js)");
 await bundle(workerEntry, "main.js");
 // чтение документов: скрипт и lock-файл; само окружение ставит `harness docs install` (P4-02)
-for (const f of ["read_document.py", "pyproject.toml", "uv.lock"])
+for (const f of ["read_document.py", "docs_kit.py", "pyproject.toml", "uv.lock"])
   cpSync(join(repo, "packages/tools/python", f), join(res, "cli/python", f));
+// встроенные навыки docx, xlsx, pptx, pdf (P4-04)
+cpSync(join(repo, "packages/core/skills"), join(res, "cli/skills"), { recursive: true });
 writeFileSync(join(res, "cli/package.json"), `${JSON.stringify({ type: "module" }, null, 2)}\n`);
 
 // бандл должен запускаться тем же Node, что внутри Electron

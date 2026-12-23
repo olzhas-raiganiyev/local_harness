@@ -3,7 +3,7 @@
 Запуск: python -I -B read_document.py <файл>. Ответ — одна строка JSON:
 {"text", "kind", "count", "scans"} или {"error"} с объяснением для модели; scans — строки текста, на месте
 которых страница-скан. С ключом --images [страницы…] ответ — {"images": [{data, width, height, …}]}: сама
-картинка или страницы PDF, уменьшенные для модели. Процесс запускает воркер файловых
+картинка или страницы PDF, уменьшенные для модели. --view <с какой> <сколько> — страницы подряд и их общее число. Процесс запускает воркер файловых
 инструментов и передаёт ему свою песочницу: сети нет, писать вне рабочей папки нельзя.
 """
 import base64
@@ -374,6 +374,16 @@ def picture(path):
         return [encode(im, source=list(size), frames=frames)]
 
 
+def view(path, first, limit):
+    """Страницы подряд с номера first — для просмотра готового документа."""
+    if Path(path).suffix.lower() != ".pdf":
+        return {"images": picture(path), "total": None}
+    total = len(open_pdf(path))
+    if first > total:
+        raise Refused(f"В документе страниц: {total}, offset={first} за концом.")
+    return {"images": pages(path, range(first, min(total, first + limit - 1) + 1)), "total": total}
+
+
 def pages(path, numbers):
     doc = open_pdf(path)
     out = []
@@ -423,8 +433,12 @@ def main(path, images=None):
 
 if __name__ == "__main__":
     try:
-        flag = sys.argv[2:3] == ["--images"]
-        answer = main(sys.argv[1], sys.argv[3:] if flag else None)
+        if sys.argv[2:3] == ["--view"]:
+            resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
+            answer = view(sys.argv[1], int(sys.argv[3]), int(sys.argv[4]))
+        else:
+            flag = sys.argv[2:3] == ["--images"]
+            answer = main(sys.argv[1], sys.argv[3:] if flag else None)
     except Refused as e:
         answer = {"error": str(e)}
     except ImportError:  # окружение старее скрипта

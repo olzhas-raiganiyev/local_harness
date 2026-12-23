@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
+import { docpyEnv, documentsProject } from "./documents.js";
 import type { Sandbox } from "./sandbox.js";
 import { agentTemp, agentTempEnv } from "./temp.js";
 
@@ -22,6 +23,10 @@ export interface CommandOptions {
   timeoutMs: number;
   /** Чья временная папка: id треда. Без него — своя на рабочую папку. */
   tempKey?: string;
+  /** Python-окружение документов: в команде появляется `docpy` (P4-04). */
+  documentsEnv?: string;
+  /** Что ещё можно читать, кроме рабочей папки. */
+  readAllow?: string[];
   signal?: AbortSignal;
   onOutput?: (chunk: string) => void;
 }
@@ -32,7 +37,10 @@ export interface CommandOptions {
  */
 export async function runCommand(opts: CommandOptions): Promise<CommandResult> {
   const temp = agentTemp(opts.tempKey ?? `cwd:${opts.cwd}`);
-  const { file, args } = opts.sandbox.wrap(opts.command, opts.cwd, temp);
+  const { file, args } = opts.sandbox.wrap(opts.command, opts.cwd, temp, [
+    ...(opts.documentsEnv ? [opts.documentsEnv, documentsProject()] : []),
+    ...(opts.readAllow ?? []),
+  ]);
   const started = Date.now();
   const child = spawn(file, args, {
     cwd: opts.cwd,
@@ -44,6 +52,7 @@ export async function runCommand(opts: CommandOptions): Promise<CommandResult> {
       LANG: "en_US.UTF-8",
       LC_ALL: "en_US.UTF-8",
       ...agentTempEnv(temp),
+      ...(opts.documentsEnv ? docpyEnv(opts.documentsEnv) : {}),
       PYTHONDONTWRITEBYTECODE: "1",
       TERM: "dumb",
       NO_COLOR: "1",

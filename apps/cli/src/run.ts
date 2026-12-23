@@ -7,6 +7,7 @@ import {
   loadNudgeOptions,
   loadSkillsOptions,
   openHarness,
+  withBuiltinSkills,
 } from "@harness/core";
 import { commonConfig, type Env, type Io, parseEffort, parsePositiveInt, UsageError } from "./config.js";
 import { TerminalRenderer } from "./render.js";
@@ -81,7 +82,7 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
     ...(maxSteps ? { maxSteps } : {}),
     memory,
     sessionSearch: memory !== false,
-    skills: loadSkillsOptions(home),
+    skills: withBuiltinSkills(loadSkillsOptions(home)),
     nudges: loadNudgeOptions(home),
     ...deps.harness,
   });

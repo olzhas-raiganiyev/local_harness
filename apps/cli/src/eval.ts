@@ -6,6 +6,7 @@ import {
   type HarnessOptions,
   openHarness,
   type StepInfo,
+  withBuiltinSkills,
 } from "@harness/core";
 import { commonConfig, type Env, type Io, parseEffort, parsePositiveInt, UsageError } from "./config.js";
 import { memoryDirOf, runSuite, selfTest, skillsDirOf } from "./eval/suite.js";
@@ -140,7 +141,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       ? {
           memory: { dir: memoryDirOf(dir) },
           sessionSearch: true,
-          skills: { dir: skillsDirOf(dir) },
+          skills: withBuiltinSkills({ dir: skillsDirOf(dir) }),
           ...(values["no-nudges"] ? {} : { nudges: DEFAULT_NUDGES }),
         }
       : {}),

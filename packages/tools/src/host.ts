@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ApprovalAction } from "@harness/protocol";
 import { describeIssues, type ToolDef, toolSchema } from "./define.js";
-import { imageTokens } from "./documents.js";
+import { imageTokens, isDocument } from "./documents.js";
 import {
   checkPermission,
   type PermissionCheck,
@@ -32,6 +32,7 @@ import {
   type ToolInvocation,
   type ToolOutcome,
 } from "./types.js";
+import { viewDocument } from "./view.js";
 import { FILE_TOOL_NAMES } from "./worker/file-tools.js";
 import { FileWorkerPool } from "./worker/pool.js";
 import { Workspace } from "./workspace.js";
@@ -75,6 +76,8 @@ export interface ToolHostOptions {
   documentsEnv?: string;
   /** Видит ли модель картинки; false — read_file объяснит отказ. По умолчанию — да. */
   vision?: boolean;
+  /** Программа LibreOffice для просмотра Office-файлов (P4-04); null — не использовать. По умолчанию — ищем сами. */
+  soffice?: string | null;
   /** Куда складывать уменьшенные копии картинок (P4-03). По умолчанию — во временной папке. */
   imageDir?: string;
 }
@@ -129,7 +132,19 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
       }
       let outcome: ToolOutcome;
       try {
-        if (useWorker && FILE_TOOL_NAMES.has(def.name)) {
+        const view =
+          def.name === "read_file" && parsed.data.view === true && isDocument(String(parsed.data.path));
+        if (view) {
+          // не в воркере: конвертеру нужна своя временная папка, а Quick Look не запускается в чужой песочнице
+          const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
+          outcome = await viewDocument(String(parsed.data.path), Number(parsed.data.offset), {
+            ws,
+            sandbox,
+            signal: ctx.signal,
+            ...documents,
+            ...(opts.soffice !== undefined ? { soffice: opts.soffice } : {}),
+          });
+        } else if (useWorker && FILE_TOOL_NAMES.has(def.name)) {
           outcome = await workers().run(
             rootOf(ctx.cwd),
             {

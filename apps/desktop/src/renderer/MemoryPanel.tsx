@@ -137,7 +137,9 @@ export function MemoryPanel({ store, onClose }: { store: HarnessStore; onClose: 
               <details key={s.path} className="skill">
                 <summary>
                   <strong>{s.name}</strong>
-                  {s.source === "project" ? <span className="badge">проект</span> : null}{" "}
+                  {s.source === "user" ? null : (
+                    <span className="badge">{s.source === "project" ? "проект" : "встроенный"}</span>
+                  )}{" "}
                   <span className="muted">{s.description}</span>
                 </summary>
                 <div className="muted small path">{s.path}</div>

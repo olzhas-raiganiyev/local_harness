@@ -10,8 +10,13 @@ import type { AgentTemp } from "./temp.js";
  */
 export interface Sandbox {
   readonly kind: "seatbelt" | "none";
-  /** Как запустить команду bash в рабочей папке. */
-  wrap(command: string, workspace: string, temp: AgentTemp): { file: string; args: string[] };
+  /** Как запустить команду bash в рабочей папке; readAllow — что ещё можно читать этой команде. */
+  wrap(
+    command: string,
+    workspace: string,
+    temp: AgentTemp,
+    readAllow?: string[],
+  ): { file: string; args: string[] };
 }
 
 export const SECRET_DIRS = [".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains", ".netrc"];
@@ -205,11 +210,15 @@ export function seatbeltSandbox(opts: SeatbeltOptions | string = {}): Sandbox {
   const o = typeof opts === "string" ? { home: opts } : opts;
   return {
     kind: "seatbelt",
-    wrap: (command, workspace, temp) => ({
+    wrap: (command, workspace, temp, readAllow = []) => ({
       file: "/usr/bin/sandbox-exec",
       args: [
         "-p",
-        seatbeltProfile(workspace, { ...o, temp: [...(o.temp ?? []), temp.temp, temp.cache] }),
+        seatbeltProfile(workspace, {
+          ...o,
+          temp: [...(o.temp ?? []), temp.temp, temp.cache],
+          readAllow: [...(o.readAllow ?? []), ...readAllow],
+        }),
         "/bin/bash",
         "-c",
         command,

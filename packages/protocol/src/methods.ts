@@ -185,7 +185,7 @@ export const ClientRequests = {
     params: z.object({ id: z.number().int().positive() }),
     result: Empty,
   },
-  /** Навыки: свои и проекта `cwd`. */
+  /** Навыки: свои, встроенные и проекта `cwd`. */
   "skills/list": {
     params: z.object({ cwd: z.string().startsWith("/").optional() }),
     result: z.object({
@@ -195,7 +195,7 @@ export const ClientRequests = {
         z.object({
           name: z.string(),
           description: z.string(),
-          source: z.enum(["user", "project"]),
+          source: z.enum(["user", "builtin", "project"]),
           path: z.string().startsWith("/"),
           body: z.string(),
         }),

@@ -36,6 +36,22 @@ export function documentsProject(): string {
 
 export const envPython = (envDir: string) => join(envDir, "bin", "python");
 
+/** Строка для bash без подстановок. */
+export const shellQuote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+
+/**
+ * Команда `docpy` в bash (P4-04): Python с библиотеками документов и модулем `docs_kit`. Функция, а не папка
+ * в PATH: `python3` пользователя с его пакетами остаётся прежним.
+ */
+export function docpyEnv(envDir: string): Record<string, string> {
+  const python = shellQuote(envPython(envDir));
+  return {
+    "BASH_FUNC_docpy%%":
+      `() { if [ -x ${python} ]; then PYTHONPATH=${shellQuote(documentsProject())} ${python} "$@"; ` +
+      `else echo 'Работа с документами не установлена. Попроси пользователя выполнить в терминале: harness docs install' >&2; return 127; fi; }`,
+  };
+}
+
 export const lockHash = (project = documentsProject()) =>
   createHash("sha256")
     .update(readFileSync(join(project, "uv.lock")))
@@ -83,7 +99,7 @@ interface Answer {
   scans: [number, number][];
 }
 
-interface PageImage extends RawImage {
+export interface PageImage extends RawImage {
   /** Размер исходной картинки. */
   source?: [number, number];
   frames?: number;
@@ -133,14 +149,14 @@ function layout(answer: Answer): { answer: Answer; lines: string[]; scans: Map<n
   return { answer, lines, scans };
 }
 
-interface SourceFile {
+export interface SourceFile {
   path: string;
   shown: string;
   size: number;
   mtimeMs: number;
 }
 
-function checkSource(file: SourceFile, envDir: string | undefined, what: string): string {
+export function checkSource(file: SourceFile, envDir: string | undefined, what: string): string {
   if (!envDir || !existsSync(envPython(envDir)))
     throw new ToolError(
       `${what} не установлено. Попроси пользователя выполнить в терминале: harness docs install`,
@@ -150,7 +166,7 @@ function checkSource(file: SourceFile, envDir: string | undefined, what: string)
   return envDir;
 }
 
-const NO_VISION = "Текущая модель не видит картинок.";
+export const NO_VISION = "Текущая модель не видит картинок.";
 
 /** Картинка → модель (P4-03): уменьшенная копия в rawImages, в тексте — имя и размеры. */
 export async function readImage(

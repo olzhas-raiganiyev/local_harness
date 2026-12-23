@@ -14,11 +14,11 @@ import {
 } from "@harness/core";
 import { type Env, type Io, UsageError } from "./config.js";
 
-export const DOCS_HELP = `harness docs [команда]   — чтение PDF, Word, Excel и PowerPoint
+export const DOCS_HELP = `harness docs [команда]   — чтение и создание PDF, Word, Excel и PowerPoint
 
   harness docs            установлено ли
   harness docs install    установить или обновить окружение Python в $HARNESS_HOME/python
-                          (около 50 МБ с pypi.org; нужен uv, при необходимости он скачает Python 3.12)`;
+                          (около 60 МБ с pypi.org; нужен uv, при необходимости он скачает Python 3.12)`;
 
 const STATES: Record<EnvState, string> = {
   ready: "Чтение документов установлено",
