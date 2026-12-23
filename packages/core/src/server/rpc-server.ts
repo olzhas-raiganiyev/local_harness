@@ -12,6 +12,7 @@ import {
   parseClientParams,
   type ServerParams,
   ServerRequests,
+  type ThreadInfo,
   type Worktree,
 } from "@harness/protocol";
 import { AttachmentError } from "../attachments.js";
@@ -56,17 +57,25 @@ interface PendingApproval {
 export class ApprovalBroker {
   private readonly pending = new Map<string, PendingApproval>();
   private listener: ((req: ApprovalRequest) => void) | undefined;
+  private changed: ((threadId: string) => void) | undefined;
 
   readonly request = (req: ApprovalRequest, signal: AbortSignal): Promise<ApprovalDecision> =>
     new Promise((resolve) => {
       const done = (d: ApprovalDecision) => {
         if (!this.pending.delete(req.requestId)) return;
         resolve(d);
+        this.changed?.(req.threadId);
       };
       this.pending.set(req.requestId, { req, resolve: done });
       signal.addEventListener("abort", () => done("cancel"), { once: true });
       this.listener?.(req);
+      this.changed?.(req.threadId);
     });
+
+  /** Запрос появился или на него ответили. */
+  onChange(listener: ((threadId: string) => void) | undefined): void {
+    this.changed = listener;
+  }
 
   onRequest(listener: (req: ApprovalRequest) => void): void {
     this.listener = listener;
@@ -94,17 +103,25 @@ export class QuestionBroker {
     { req: QuestionRequest; resolve: (a: QuestionAnswer) => void }
   >();
   private listener: ((req: QuestionRequest) => void) | undefined;
+  private changed: ((threadId: string) => void) | undefined;
 
   readonly request = (req: QuestionRequest, signal: AbortSignal): Promise<QuestionAnswer> =>
     new Promise((resolve) => {
       const done = (a: QuestionAnswer) => {
         if (!this.pending.delete(req.requestId)) return;
         resolve(a);
+        this.changed?.(req.threadId);
       };
       this.pending.set(req.requestId, { req, resolve: done });
       signal.addEventListener("abort", () => done({ skipped: true }), { once: true });
       this.listener?.(req);
+      this.changed?.(req.threadId);
     });
+
+  /** Запрос появился или на него ответили. */
+  onChange(listener: ((threadId: string) => void) | undefined): void {
+    this.changed = listener;
+  }
 
   onRequest(listener: (req: QuestionRequest) => void): void {
     this.listener = listener;
@@ -208,6 +225,15 @@ export class RpcServer {
     });
     this.offs.push(harness.store.subscribe((e) => this.broadcast(e.threadId, "thread/event", e)));
     this.offs.push(harness.runner.onDelta((d: ItemDelta) => this.broadcast(d.threadId, "item/delta", d)));
+    const changed = (threadId: string) => this.infoChanged(threadId);
+    approvals.onChange(changed);
+    questions.onChange(changed);
+    this.offs.push(harness.runner.onContext(changed));
+    this.offs.push(
+      harness.store.subscribe((e) => {
+        if (e.type.startsWith("turn/")) changed(e.threadId);
+      }),
+    );
     approvals.onRequest((req) => {
       for (const c of this.connections) if (c.threads.has(req.threadId)) c.askApproval(req);
     });
@@ -228,12 +254,44 @@ export class RpcServer {
 
   close(): void {
     for (const off of this.offs) off();
+    this.approvals.onChange(undefined);
+    this.questions.onChange(undefined);
     for (const c of this.connections) c.transport.close();
     this.connections.clear();
   }
 
   private broadcast(threadId: string, method: string, params: DurableEvent | ItemDelta): void {
     for (const c of this.connections) if (c.threads.has(threadId)) c.notify(method, params);
+  }
+
+  /** Живые сведения о треде для списка: что с ним сейчас, как назвать, сколько занято контекста. */
+  private info(threadId: string): ThreadInfo {
+    const { store, runner } = this.h;
+    const turn = store.activeTurn(threadId);
+    const waits =
+      this.approvals.pendingFor(threadId).length > 0 || this.questions.pendingFor(threadId).length > 0;
+    const status = waits
+      ? "waiting"
+      : turn
+        ? "running"
+        : store.nextQueuedTurn(threadId)
+          ? "queued"
+          : ("idle" as const);
+    const preview = store.firstMessage(threadId);
+    const context = runner.contextOf(threadId);
+    return {
+      status,
+      ...(turn?.startedAt ? { since: turn.startedAt } : {}),
+      ...(preview ? { preview } : {}),
+      ...(context ? { context } : {}),
+    };
+  }
+
+  private infoChanged(threadId: string): void {
+    // треды субагентов в списке не показываются
+    if (this.connections.size === 0 || this.h.store.getThread(threadId)?.parent) return;
+    const info = this.info(threadId);
+    for (const c of this.connections) c.notify("thread/info", { threadId, info });
   }
 
   private subscribe(conn: Connection, threadId: string): void {
@@ -494,7 +552,8 @@ export class RpcServer {
       }
       case "thread/list": {
         const p = this.params(method, raw);
-        return { threads: store.listThreads(p.includeArchived ?? false) };
+        const threads = store.listThreads(p.includeArchived ?? false);
+        return { threads, info: Object.fromEntries(threads.map((t) => [t.id, this.info(t.id)])) };
       }
       case "thread/events": {
         // replay и подписка в одном синхронном шаге: ни одно событие не потеряется между ними

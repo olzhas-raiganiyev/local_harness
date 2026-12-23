@@ -6,7 +6,8 @@ export default defineConfig({
   root: "src/renderer",
   base: "./",
   plugins: [react()],
-  build: { outDir: "../../dist/renderer", emptyOutDir: true },
+  // шрифты — только файлами: data: в font-src политика страницы (CSP) не пропускает
+  build: { outDir: "../../dist/renderer", emptyOutDir: true, assetsInlineLimit: 0 },
   server: { host: "127.0.0.1", port: 5173, strictPort: true },
   preview: { host: "127.0.0.1", port: 4173, strictPort: true },
   // тесты — и рендерера, и main-процесса (терминал): корень пакета, а не src/renderer

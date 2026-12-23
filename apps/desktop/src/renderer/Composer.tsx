@@ -1,0 +1,298 @@
+import type { AgentMode, TurnMode } from "@harness/protocol";
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { addFiles } from "./attachments.js";
+import type { HarnessStore } from "./connection.js";
+import { ipcErrorMessage } from "./errors.js";
+import { FileChip } from "./Files.js";
+import { Icon } from "./icons.js";
+import { Menu, showError, showInfo } from "./ui.js";
+
+/** Недописанное сообщение каждого треда: переключение тредов его не теряет. */
+const drafts = new Map<string, { text: string; files: string[] }>();
+
+export function Composer({
+  draftKey,
+  busy,
+  disabled,
+  blocked,
+  store,
+  placeholder,
+  mode,
+  onMode,
+  onSend,
+  onStop,
+  options,
+  context,
+  tall = false,
+}: {
+  draftKey: string;
+  /** Агент работает: Enter — уточнить по ходу. */
+  busy: boolean;
+  disabled: boolean;
+  /** Почему отправить пока нельзя. */
+  blocked?: string | undefined;
+  store: HarnessStore;
+  placeholder: string;
+  mode: AgentMode;
+  onMode: (m: AgentMode) => void;
+  onSend: (text: string, mode: TurnMode, files: string[]) => Promise<void>;
+  onStop?: () => void;
+  options?: ReactNode;
+  context?: { used: number; window: number } | undefined;
+  tall?: boolean;
+}) {
+  const [text, setText] = useState(() => drafts.get(draftKey)?.text ?? "");
+  const [files, setFiles] = useState<string[]>(() => drafts.get(draftKey)?.files ?? []);
+  const [sending, setSending] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const bridge = window.harness?.files;
+  useEffect(() => {
+    drafts.set(draftKey, { text, files });
+  }, [draftKey, text, files]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: высота зависит от текста
+  useLayoutEffect(() => {
+    const a = area.current;
+    if (!a) return;
+    a.style.height = "auto";
+    a.style.height = `${a.scrollHeight}px`;
+  }, [text]);
+  useEffect(() => {
+    if (!disabled) area.current?.focus();
+  }, [disabled]);
+
+  const attach = useCallback((paths: string[]) => {
+    setFiles((have) => {
+      const r = addFiles(have, paths);
+      if (r.error) setTimeout(() => showError(r.error));
+      return r.files;
+    });
+  }, []);
+  /** Файл с диска — его путь; снимок экрана или картинка из браузера — байты во временный файл. */
+  const take = useCallback(
+    async (list: File[]) => {
+      if (!bridge) return;
+      try {
+        const paths: string[] = [];
+        for (const f of list)
+          paths.push(bridge.pathFor(f) || (await bridge.savePasted(f.type, await f.arrayBuffer())));
+        attach(paths);
+      } catch (e) {
+        showError(ipcErrorMessage(e));
+      }
+    },
+    [bridge, attach],
+  );
+  // перетаскивать можно в любое место окна; без отмены событий Chromium открыл бы файл вместо чата
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = disabled || !bridge ? "none" : "copy";
+      setDropping(!disabled && Boolean(bridge));
+    };
+    const leave = (e: DragEvent) => {
+      if (!e.relatedTarget) setDropping(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDropping(false);
+      if (!disabled) void take([...(e.dataTransfer?.files ?? [])]);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, [bridge, disabled, take]);
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const list = [...e.clipboardData.files];
+    if (!bridge || !list.length) return;
+    // Word и таблицы кладут рядом с текстом ещё и его картинку: тогда нужен текст
+    const onDisk = list.some((f) => bridge.pathFor(f));
+    if (!onDisk && e.clipboardData.getData("text/plain").trim()) return;
+    e.preventDefault();
+    void take(list);
+  };
+  // откат к сообщению возвращает его текст и файлы; экран нового треда чужой черновик не берёт
+  const draft = useSyncExternalStore(store.subscribe, () => store.getSnapshot().draft);
+  useEffect(() => {
+    if (draft === null || draftKey === "new") return;
+    const d = store.takeDraft();
+    if (d === null) return;
+    setText(d.text);
+    setFiles(d.files);
+  }, [draft, draftKey, store]);
+
+  const ready = Boolean(text.trim()) && !disabled && !blocked && !sending;
+  const send = async (how: TurnMode) => {
+    const t = text.trim();
+    if (!t || disabled || sending) return;
+    if (blocked) {
+      showInfo(blocked);
+      return;
+    }
+    const sent = files;
+    drafts.delete(draftKey);
+    setText("");
+    setFiles([]);
+    setSending(true); // копирование большого файла занимает время: второе сообщение не обгонит первое
+    try {
+      await onSend(t, how, sent);
+      if (busy && how === "steer") showInfo("Передал агенту: учтёт на следующем шаге");
+    } catch (e) {
+      setText((now) => now || t);
+      setFiles(sent);
+      showError(e);
+    } finally {
+      setSending(false);
+    }
+  };
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void send(busy ? "steer" : "queue");
+    }
+  };
+  return (
+    <div className={`composer${tall ? " tall" : ""}`}>
+      {dropping ? <div className="drop-hint">Отпусти, чтобы вложить файлы</div> : null}
+      {files.length ? (
+        <section className="file-chips" aria-label="Вложения">
+          {files.map((p) => (
+            <FileChip key={p} path={p} onRemove={() => setFiles((have) => have.filter((x) => x !== p))} />
+          ))}
+        </section>
+      ) : null}
+      <textarea
+        ref={area}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={onKey}
+        onPaste={onPaste}
+        placeholder={files.length ? "Что сделать с файлами?" : placeholder}
+        rows={1}
+        disabled={disabled}
+        aria-label="Сообщение агенту"
+      />
+      <div className="composer-row">
+        {bridge ? (
+          <button
+            type="button"
+            className="icon-btn"
+            disabled={disabled}
+            title="Вложить файлы: документы, картинки, звук, видео. Можно перетащить или вставить"
+            aria-label="Вложить файлы"
+            onClick={() => void bridge.pick().then(attach, showError)}
+          >
+            <Icon name="plus" size={18} />
+          </button>
+        ) : null}
+        {options}
+        <Menu
+          className="chip"
+          disabled={disabled}
+          title="Режим агента"
+          up={!tall}
+          items={[
+            {
+              key: "build",
+              label: "Сборка",
+              hint: "агент меняет файлы и запускает команды",
+              checked: mode === "build",
+              onSelect: () => onMode("build"),
+            },
+            {
+              key: "plan",
+              label: "План",
+              hint: "только изучает и пишет план",
+              checked: mode === "plan",
+              onSelect: () => onMode("plan"),
+            },
+          ]}
+        >
+          {mode === "plan" ? "План" : "Сборка"} <Icon name="down" size={12} />
+        </Menu>
+        <span className="spacer" />
+        {context ? <ContextRing {...context} /> : null}
+        {busy && text.trim() ? (
+          <button
+            type="button"
+            className="chip"
+            disabled={!ready}
+            title="Отправить, когда агент закончит"
+            onClick={() => void send("queue")}
+          >
+            В очередь
+          </button>
+        ) : null}
+        {!busy || text.trim() ? (
+          <button
+            type="button"
+            className="round-btn"
+            disabled={!ready}
+            title={busy ? "Уточнить по ходу — Enter" : (blocked ?? "Отправить — Enter")}
+            aria-label={busy ? "Уточнить по ходу" : "Отправить"}
+            onClick={() => void send(busy ? "steer" : "queue")}
+          >
+            <Icon name="up" size={17} width={1.8} />
+          </button>
+        ) : null}
+        {busy && onStop ? (
+          <button
+            type="button"
+            className="round-btn"
+            title="Остановить агента"
+            aria-label="Остановить"
+            onClick={onStop}
+          >
+            <Icon name="stop" />
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Сколько контекста занял последний шаг. */
+function ContextRing({ used, window }: { used: number; window: number }) {
+  const part = Math.min(1, used / window);
+  const pct = Math.max(1, Math.round(part * 100));
+  const length = 2 * Math.PI * 6;
+  const n = (x: number) => x.toLocaleString("ru");
+  return (
+    <span
+      className={`context${pct >= 90 ? " full" : ""}`}
+      title={`Контекст: ${n(used)} из ${n(window)} токенов. Когда места станет мало, агент сожмёт начало разговора сам`}
+    >
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" strokeWidth="2">
+        <circle className="spinner-track" cx="8" cy="8" r="6" />
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeDasharray={`${part * length} ${length}`}
+          transform="rotate(-90 8 8)"
+        />
+      </svg>
+      {pct} %
+    </span>
+  );
+}

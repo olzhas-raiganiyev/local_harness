@@ -1,11 +1,14 @@
 import type { Item, MemoryFileView } from "@harness/protocol";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { HarnessStore } from "./connection.js";
+import { when } from "./format.js";
+import { Icon } from "./icons.js";
 import { fill, logRow, memoryCard, usedChars } from "./memory.js";
+import { confirmAction, showError } from "./ui.js";
 
 type State = Awaited<ReturnType<HarnessStore["memoryState"]>>;
 
-/** «🧠 Запомнил: …» в ленте с кнопкой «Отменить» (P3-07). */
+/** «Запомнил: …» в ленте с кнопкой «Отменить» (P3-07). */
 export function MemoryCard({
   item,
   store,
@@ -17,7 +20,6 @@ export function MemoryCard({
   const change = card?.change;
   const rev = useSyncExternalStore(store.subscribe, () => store.getSnapshot().memoryRev);
   const [undone, setUndone] = useState<boolean | null>(null);
-  const [error, setError] = useState("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: rev — отменить могли и во вкладке
   useEffect(() => {
     if (change === undefined) return;
@@ -35,174 +37,177 @@ export function MemoryCard({
     try {
       await store.undoMemory(card.change);
       setUndone(true);
-      setError("");
     } catch (e) {
-      setError((e as Error).message);
+      showError(e);
     }
   };
   return (
     <div className={`memory-card${undone ? " undone" : ""}`}>
+      <Icon name="book" size={15} />
       <span className="memory-card-text">
-        {card.icon} <strong>{card.title}:</strong> <span className="memory-card-entry">{card.text}</span>
+        <strong>{card.title}:</strong> <span className="memory-card-entry">{card.text}</span>
       </span>
       {undone ? (
-        <span className="muted small">отменено</span>
+        <span className="muted">отменено</span>
       ) : (
-        <button type="button" disabled={undone === null} onClick={() => void undo()}>
-          Отменить
+        <button type="button" className="text-btn" disabled={undone === null} onClick={() => void undo()}>
+          <Icon name="undo" size={14} /> Отменить
         </button>
       )}
-      {error ? <div className="error small">{error}</div> : null}
     </div>
   );
 }
 
-/** Вкладка «Память и навыки»: файлы с правкой, навыки, журнал с откатом. */
-export function MemoryPanel({ store, onClose }: { store: HarnessStore; onClose: () => void }) {
+const TITLE = { user: "О тебе", memory: "О работе" } as const;
+const SOURCE = { user: "твой", project: "из проекта", builtin: "встроенный" } as const;
+/** Сколько строк журнала видно сразу. */
+const LOG_SHORT = 12;
+
+/** Страница «Память и навыки»: файлы с правкой, навыки, журнал с откатом. */
+export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (threadId: string) => void }) {
+  const rev = useSyncExternalStore(store.subscribe, () => store.getSnapshot().memoryRev);
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState("");
+  const [all, setAll] = useState(false);
   const load = useCallback(async () => {
     try {
       setState(await store.memoryState());
+      setError("");
     } catch (e) {
       setError((e as Error).message);
     }
   }, [store]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rev — агент записал новое, пока страница открыта
   useEffect(() => {
     void load();
-  }, [load]);
-  useEffect(() => {
-    // Esc в поле правки вкладку не закрывает: черновик не теряется
-    const onKey = (e: KeyboardEvent) =>
-      e.key === "Escape" && !(e.target instanceof HTMLTextAreaElement) && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [load, rev]);
   const act = async (fn: () => Promise<void>): Promise<boolean> => {
-    setError("");
     try {
       await fn();
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      showError(e);
       return false;
     } finally {
       await load();
     }
   };
-  const revert = (id: number) => {
-    if (
-      window.confirm(
-        `Вернуть USER.md и MEMORY.md к состоянию после правки ${id}?\n\nБолее поздние записи памяти пропадут из файлов, но останутся в журнале. Навыки не изменятся.`,
-      )
-    )
-      void act(() => store.revertMemory(id));
+  const revert = async (id: number) => {
+    const ok = await confirmAction({
+      title: `Вернуть память к правке ${id}?`,
+      text: "Более поздние записи пропадут из файлов USER.md и MEMORY.md, но останутся в журнале. Навыки не изменятся.",
+      ok: "Вернуть",
+      danger: true,
+    });
+    if (ok) await act(() => store.revertMemory(id));
   };
+  const rows = state?.log ?? [];
   return (
-    <aside className="review memory-panel" aria-label="Память и навыки">
-      <header className="review-head">
-        <strong>Память и навыки</strong>
-        <span className="spacer" />
-        <button type="button" onClick={() => void act(async () => {})}>
-          Обновить
-        </button>
-        <button type="button" onClick={onClose} aria-label="Закрыть">
-          ✕
-        </button>
-      </header>
-      {error ? <div className="error pad">{error}</div> : null}
-      {!state ? (
-        error ? null : (
-          <div className="muted pad">загрузка…</div>
-        )
-      ) : (
-        <div className="memory-body">
-          <section>
-            <h3>Память</h3>
+    <section className="page" aria-label="Память и навыки">
+      <div className="page-body">
+        <h1>Память и навыки</h1>
+        {error ? <p className="error">{error}</p> : null}
+        {!state && !error ? <p className="muted">Загружаю…</p> : null}
+        {state ? (
+          <>
             {state.memory.enabled ? (
-              state.memory.files.map((f) => (
-                <MemoryFile
-                  key={f.target}
-                  file={f}
-                  save={(t, b) => act(() => store.saveMemory(f.target, t, b))}
-                />
-              ))
+              <div className="memory-files">
+                {state.memory.files.map((f) => (
+                  <MemoryFile
+                    key={f.target}
+                    file={f}
+                    save={(t, b) => act(() => store.saveMemory(f.target, t, b))}
+                  />
+                ))}
+              </div>
             ) : (
               <p className="muted">Память выключена в config.json.</p>
             )}
-          </section>
-          <section>
-            <h3>Навыки</h3>
-            {state.skills.skills.map((s) => (
-              <details key={s.path} className="skill">
-                <summary>
-                  <strong>{s.name}</strong>
-                  {s.source === "user" ? null : (
-                    <span className="badge">{s.source === "project" ? "проект" : "встроенный"}</span>
-                  )}{" "}
-                  <span className="muted">{s.description}</span>
-                </summary>
-                <div className="muted small path">{s.path}</div>
-                <pre className="pre">{s.body}</pre>
-              </details>
-            ))}
-            {!state.skills.enabled ? (
-              <p className="muted">Навыки выключены в config.json.</p>
-            ) : state.skills.skills.length === 0 ? (
-              <p className="muted">Пока нет. Попроси агента: «сохрани этот порядок навыком».</p>
-            ) : null}
-          </section>
-          <section>
-            <h3>Журнал</h3>
-            {state.log.length === 0 ? <p className="muted">Правок ещё не было.</p> : null}
-            <ol className="memory-log">
-              {state.log.map(logRow).map((r) => (
-                <li key={r.id} className={r.undone ? "undone" : ""}>
-                  <div className="memory-log-head">
-                    <span>
-                      <span className="muted">{r.id}.</span> {r.where}: {r.what}
+            <section className="rows">
+              <h2>Навыки</h2>
+              {state.skills.skills.map((s) => (
+                <details key={s.path} className="skill">
+                  <summary>
+                    <span className="skill-name">{s.name}</span>
+                    <span className="skill-about">{s.description}</span>
+                    <span className="muted">{SOURCE[s.source]}</span>
+                  </summary>
+                  <p className="muted path">{s.path}</p>
+                  <pre>{s.body}</pre>
+                </details>
+              ))}
+              {!state.skills.enabled ? (
+                <p className="muted">Навыки выключены в config.json.</p>
+              ) : state.skills.skills.length === 0 ? (
+                <p className="muted">Пока нет. Попроси агента: «сохрани этот порядок навыком».</p>
+              ) : null}
+            </section>
+            <section className="rows">
+              <h2>Что агент запомнил</h2>
+              {rows.length === 0 ? (
+                <p className="muted">Записей пока нет. Скажи агенту «запомни…», и они появятся здесь.</p>
+              ) : null}
+              {(all ? rows : rows.slice(0, LOG_SHORT)).map((e) => {
+                const r = logRow(e);
+                return (
+                  <div key={r.id} className={`log-row${r.undone ? " undone" : ""}`}>
+                    <span className="log-when" title={`Правка ${r.id}`}>
+                      {when(e.at)}
                     </span>
-                    <span className="spacer" />
-                    {r.threadId ? (
-                      <button
-                        type="button"
-                        className="link"
-                        title="Открыть тред, где это записано"
-                        onClick={() => {
-                          onClose();
-                          void store.open(r.threadId as string);
-                        }}
-                      >
-                        {r.origin}
-                      </button>
-                    ) : (
-                      <span className="muted small">{r.origin}</span>
-                    )}
-                    {r.undone ? <span className="muted small">отменено</span> : null}
-                    {r.canUndo ? (
-                      <button type="button" onClick={() => void act(() => store.undoMemory(r.id))}>
-                        Отменить
-                      </button>
-                    ) : null}
+                    <div className="log-text">
+                      <p>
+                        {r.after ?? r.before ?? r.what}
+                        {r.after && r.before ? <span className="log-was">было: {r.before}</span> : null}
+                      </p>
+                      <p className="muted">
+                        {r.where}: {r.what} ·{" "}
+                        {r.threadId ? (
+                          <button
+                            type="button"
+                            className="link"
+                            title="Открыть тред, где это записано"
+                            onClick={() => onOpen(r.threadId as string)}
+                          >
+                            {r.origin}
+                          </button>
+                        ) : (
+                          r.origin
+                        )}
+                        {r.undone ? " · отменено" : ""}
+                      </p>
+                    </div>
                     {r.canRevert ? (
                       <button
                         type="button"
+                        className="text-btn"
                         title="Память — как сразу после этой правки"
-                        onClick={() => revert(r.id)}
+                        onClick={() => void revert(r.id)}
                       >
                         Вернуть сюда
                       </button>
                     ) : null}
+                    {r.canUndo ? (
+                      <button
+                        type="button"
+                        className="text-btn"
+                        onClick={() => void act(() => store.undoMemory(r.id))}
+                      >
+                        <Icon name="undo" size={14} /> {e.action === "add" ? "Забыть" : "Отменить"}
+                      </button>
+                    ) : null}
                   </div>
-                  {r.before ? <div className="log-text minus">− {r.before}</div> : null}
-                  {r.after ? <div className="log-text plus">+ {r.after}</div> : null}
-                </li>
-              ))}
-            </ol>
-          </section>
-        </div>
-      )}
-    </aside>
+                );
+              })}
+              {rows.length > LOG_SHORT && !all ? (
+                <button type="button" className="text-btn more" onClick={() => setAll(true)}>
+                  Показать ещё {rows.length - LOG_SHORT}
+                </button>
+              ) : null}
+            </section>
+          </>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
@@ -217,49 +222,67 @@ function MemoryFile({
   const [draft, setDraft] = useState<{ text: string; base: string } | null>(null);
   const used = draft ? usedChars(draft.text) : file.used;
   const over = used > file.limit;
+  const title = TITLE[file.target];
+  const lines = file.text.split(/\r?\n/).filter((l) => l.trim());
+  const n = (x: number) => x.toLocaleString("ru");
   return (
-    <div className="memory-file">
-      <div className="memory-log-head">
-        <strong>{file.title}</strong>
-        <span className="muted small">{file.path.split("/").at(-1)}</span>
-        <span className="spacer" />
-        <span className={`small ${over ? "error" : "muted"}`}>
-          {used} / {file.limit}
+    <section className="memory-file" aria-label={title}>
+      <header>
+        <h2>{title}</h2>
+        <span className="muted" title={file.path}>
+          {file.path.split("/").at(-1)}
         </span>
-      </div>
+        <span className="spacer" />
+        {draft ? null : (
+          <button
+            type="button"
+            className="edit-btn"
+            onClick={() => setDraft({ text: file.text, base: file.text })}
+          >
+            Править
+          </button>
+        )}
+      </header>
       <div className="meter">
         <div className={over ? "over" : ""} style={{ width: `${fill(used, file.limit)}%` }} />
       </div>
+      <p className={over ? "count error" : "count muted"}>
+        {n(used)} из {n(file.limit)} символов
+      </p>
       {draft ? (
         <>
           <textarea
+            // biome-ignore lint/a11y/noAutofocus: поле открыли кнопкой «Править», чтобы сразу писать
+            autoFocus
             value={draft.text}
             onChange={(e) => setDraft({ ...draft, text: e.target.value })}
             rows={Math.min(16, draft.text.split("\n").length + 2)}
-            aria-label={file.title}
+            aria-label={title}
           />
-          <div className="actions">
+          <div className="memory-actions">
             <button
               type="button"
-              className="primary"
+              className="btn btn-primary"
               disabled={over && used >= file.used}
               onClick={() => void save(draft.text, draft.base).then((ok) => ok && setDraft(null))}
             >
               Сохранить
             </button>
-            <button type="button" onClick={() => setDraft(null)}>
+            <button type="button" className="btn btn-quiet" onClick={() => setDraft(null)}>
               Отмена
             </button>
           </div>
         </>
+      ) : lines.length ? (
+        <ul>
+          {lines.map((l, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: строки файла без своих id
+            <li key={i}>{l.trim().replace(/^([-*]|#+)\s+/, "")}</li>
+          ))}
+        </ul>
       ) : (
-        <>
-          <pre className="pre memory-text">{file.text.trim() || "(пусто)"}</pre>
-          <button type="button" onClick={() => setDraft({ text: file.text, base: file.text })}>
-            Править
-          </button>
-        </>
+        <p className="muted">Пока пусто.</p>
       )}
-    </div>
+    </section>
   );
 }

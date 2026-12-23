@@ -55,6 +55,13 @@ mkdirSync(join(res, "cli"), { recursive: true });
 step("stage: main, preload, renderer");
 cpSync(join(desktop, "dist/main"), join(stage, "dist/main"), { recursive: true });
 cpSync(join(desktop, "dist/renderer"), join(stage, "dist/renderer"), { recursive: true });
+// лицензия OFL требует прикладывать свой текст к шрифтам
+for (const font of ["onest", "jetbrains-mono"]) {
+  cpSync(
+    join(desktop, `node_modules/@fontsource-variable/${font}/LICENSE`),
+    join(stage, `dist/renderer/licenses/${font}.txt`),
+  );
+}
 // main.ts ищет preload по пути ../../src/main/preload.cjs — сохраняем ту же раскладку
 mkdirSync(join(stage, "src/main"), { recursive: true });
 cpSync(join(desktop, "src/main/preload.cjs"), join(stage, "src/main/preload.cjs"));

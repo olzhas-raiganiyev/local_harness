@@ -5,17 +5,19 @@ import {
   type DurableEvent,
   RpcClient,
   type Thread,
+  type ThreadInfo,
   type TurnMode,
 } from "@harness/protocol";
 import type { FilesBridge } from "./attachments.js";
 import { ipcErrorMessage } from "./errors.js";
+import { titleFrom } from "./format.js";
 import {
   type ApprovalRequest,
-  addApproval,
-  addQuestion,
+  applyAsks,
   applyDelta,
   applyEvent,
   emptyView,
+  type PendingAsk,
   type QuestionRequest,
   removeApproval,
   removeQuestion,
@@ -52,6 +54,8 @@ export interface Snapshot {
   status: Status;
   error: string | null;
   threads: Thread[];
+  /** Что сейчас с каждым тредом: статус, подпись, заполнение контекста. */
+  info: Record<string, ThreadInfo>;
   currentId: string | null;
   views: Record<string, ThreadView>;
   /** Текст для поля ввода (после отката к сообщению — его текст). */
@@ -78,6 +82,7 @@ export class HarnessStore {
     status: "connecting",
     error: null,
     threads: [],
+    info: {},
     currentId: null,
     views: {},
     draft: null,
@@ -88,6 +93,7 @@ export class HarnessStore {
   private client: RpcClient | null = null;
   private readonly resolvers = new Map<string, (d: ApprovalDecision) => void>();
   private readonly answers = new Map<string, (a: Answer) => void>();
+  private readonly early = new Map<string, PendingAsk[]>();
   private attempt = 0;
   private stopped = false;
 
@@ -138,6 +144,12 @@ export class HarnessStore {
     );
     client.onNotification("thread/event", (e) => this.onEvent(e));
     client.onNotification("item/delta", (d) => this.setView(d.threadId, (v) => applyDelta(v, d)));
+    client.onNotification("thread/info", ({ threadId, info }) => {
+      const was = this.snap.info[threadId]?.status;
+      this.set({ info: { ...this.snap.info, [threadId]: info } });
+      // чужой тред ожил или закончил — меняется порядок списка
+      if (was !== info.status) void this.refreshThreads();
+    });
     client.onServerRequest("approval/request", (req) => this.onApproval(req));
     client.onServerRequest("question/ask", (req) => this.onQuestion(req));
     client.onClose(() => {
@@ -145,12 +157,13 @@ export class HarnessStore {
       this.client = null;
       this.resolvers.clear();
       this.answers.clear();
+      this.early.clear();
       this.set({ status: "reconnecting", error: "Связь с демоном потеряна" });
       void this.start();
     });
     this.client = client;
-    const { threads } = await client.request("thread/list", {});
-    this.set({ status: "online", error: null, threads });
+    const list = await client.request("thread/list", {});
+    this.set({ status: "online", error: null, threads: list.threads, info: list.info ?? {} });
     // догоняем открытые треды по replay
     for (const id of Object.keys(this.snap.views)) await this.sync(id);
   }
@@ -161,15 +174,22 @@ export class HarnessStore {
       void this.refreshThreads();
   }
 
+  /** Запрос во время догонки ждёт её конца: вида треда ещё нет или replay его сотрёт (BUG-032). */
+  private asked(threadId: string, ask: PendingAsk): void {
+    const early = this.early.get(threadId);
+    if (early) early.push(ask);
+    else this.setView(threadId, (v) => applyAsks(v, [ask], []));
+  }
+
   private onApproval(req: ApprovalRequest): Promise<{ decision: ApprovalDecision }> {
-    this.setView(req.threadId, (v) => addApproval(v, req));
+    this.asked(req.threadId, { approval: req });
     return new Promise((resolve) => {
       this.resolvers.set(req.requestId, (decision) => resolve({ decision }));
     });
   }
 
   private onQuestion(req: QuestionRequest): Promise<Answer> {
-    this.setView(req.threadId, (v) => addQuestion(v, req));
+    this.asked(req.threadId, { question: req });
     return new Promise((resolve) => {
       this.answers.set(req.requestId, resolve);
     });
@@ -208,19 +228,26 @@ export class HarnessStore {
 
   private async refreshThreads(): Promise<void> {
     if (!this.client) return;
-    const { threads } = await this.client.request("thread/list", {});
-    this.set({ threads });
+    const { threads, info } = await this.client.request("thread/list", {});
+    this.set({ threads, info: info ?? {} });
   }
 
   /** Подписка + replay пропущенного с последнего известного seq. */
   private async sync(id: string): Promise<void> {
     const c = this.client;
     if (!c) return;
-    const { thread } = await c.request("thread/resume", { threadId: id });
-    if (!this.snap.views[id]) this.set({ views: { ...this.snap.views, [id]: emptyView(thread) } });
-    const after = this.snap.views[id]?.lastSeq ?? 0;
-    const { events } = await c.request("thread/events", { threadId: id, after });
-    this.setView(id, (v) => events.reduce(applyEvent, v));
+    // висящие запросы сервер шлёт раньше ответа на thread/resume
+    const early = this.early.get(id) ?? [];
+    this.early.set(id, early);
+    try {
+      const { thread } = await c.request("thread/resume", { threadId: id });
+      if (!this.snap.views[id]) this.set({ views: { ...this.snap.views, [id]: emptyView(thread) } });
+      const after = this.snap.views[id]?.lastSeq ?? 0;
+      const { events } = await c.request("thread/events", { threadId: id, after });
+      this.setView(id, (v) => applyAsks(events.reduce(applyEvent, v), early.splice(0), events));
+    } finally {
+      if (this.early.get(id) === early) this.early.delete(id);
+    }
   }
 
   async open(id: string): Promise<void> {
@@ -228,16 +255,30 @@ export class HarnessStore {
     await this.sync(id);
   }
 
-  async newThread(cwd: string, opts: { worktree?: boolean } = {}): Promise<void> {
-    const c = this.need();
-    const { thread } = await c.request("thread/start", {
-      cwd,
-      title: cwd.split("/").filter(Boolean).pop() ?? cwd,
-      ...(opts.worktree ? { worktree: true } : {}),
+  /** Новый тред сразу с первым сообщением: пустые треды в списке не копятся, заголовок — из текста. */
+  async startThread(p: {
+    cwd: string;
+    text: string;
+    files: string[];
+    worktree: boolean;
+    mode: AgentMode;
+  }): Promise<void> {
+    const { thread } = await this.need().request("thread/start", {
+      cwd: p.cwd,
+      title: titleFrom(p.text),
+      ...(p.worktree ? { worktree: true } : {}),
     });
     this.set({ views: { ...this.snap.views, [thread.id]: emptyView(thread) }, currentId: thread.id });
-    await this.sync(thread.id);
-    await this.refreshThreads();
+    try {
+      await this.sync(thread.id);
+      if (p.mode === "plan") await this.setMode("plan");
+      await this.send(p.text, "queue", p.files);
+    } catch (e) {
+      this.set({ draft: p.text, draftFiles: p.files }); // тред уже открыт: текст вернётся в его поле
+      throw e;
+    } finally {
+      await this.refreshThreads();
+    }
   }
 
   async send(text: string, mode: TurnMode, attachments: string[] = []): Promise<void> {

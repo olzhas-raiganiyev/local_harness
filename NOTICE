@@ -16,6 +16,10 @@ ideas (not code, unless stated below) from the following projects:
   context compression.
   https://github.com/NousResearch/hermes-agent
 
+The desktop app bundles these fonts under the SIL Open Font License 1.1:
+Onest (https://github.com/simpals/onest) and JetBrains Mono
+(https://github.com/JetBrains/JetBrainsMono).
+
 Any code copied or ported from these projects will be listed here with
 its source path and license.
 

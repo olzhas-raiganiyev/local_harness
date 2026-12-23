@@ -16,12 +16,16 @@ export interface ItemView {
   stream: string;
   /** Живой вывод инструмента (toolOutput). */
   output: string;
+  /** Когда пришёл item/completed — для длительности шагов. */
+  doneAt?: string;
 }
 
 export interface TurnView {
   id: string;
   status: Turn["status"];
   error?: string;
+  /** Текст сообщения, пока ход ждёт в очереди: элемента у него ещё нет. */
+  text?: string;
 }
 
 export type ApprovalRequest = ServerParams<"approval/request">;
@@ -55,7 +59,8 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
       next.thread = { ...v.thread, archived: true };
       break;
     case "turn/queued":
-      if (!v.turns[e.turnId]) next.turns = { ...v.turns, [e.turnId]: { id: e.turnId, status: "queued" } };
+      if (!v.turns[e.turnId])
+        next.turns = { ...v.turns, [e.turnId]: { id: e.turnId, status: "queued", text: e.text } };
       break;
     case "turn/started":
       next.turns = { ...v.turns, [e.turnId]: { id: e.turnId, status: "running" } };
@@ -93,7 +98,7 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
       const prev = v.items[e.item.id];
       next.items = {
         ...v.items,
-        [e.item.id]: { item: e.item, done: true, stream: "", output: prev?.output ?? "" },
+        [e.item.id]: { item: e.item, done: true, stream: "", output: prev?.output ?? "", doneAt: e.at },
       };
       if (!prev) next.order = [...v.order, e.item.id];
       break;
@@ -172,3 +177,16 @@ export const DECISION_LABEL: Record<ApprovalDecision, string> = {
   decline: "Отказано",
   cancel: "Ход отменён",
 };
+
+/** Запрос агента к человеку: разрешение или вопрос. */
+export type PendingAsk = { approval: ApprovalRequest } | { question: QuestionRequest };
+
+/** Запросы, пришедшие во время догонки: ставятся после replay, кроме уже решённых в нём. */
+export function applyAsks(view: ThreadView, asks: PendingAsk[], events: DurableEvent[]): ThreadView {
+  return asks.reduce((v, ask) => {
+    if ("question" in ask) return v.items[ask.question.itemId]?.done ? v : addQuestion(v, ask.question);
+    const { requestId } = ask.approval;
+    const resolved = events.some((e) => e.type === "approval/resolved" && e.requestId === requestId);
+    return resolved ? v : addApproval(v, ask.approval);
+  }, view);
+}

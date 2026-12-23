@@ -1,5 +1,5 @@
 import { basename, join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, webContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell, webContents } from "electron";
 import { devLaunch, ensureDaemon, packagedLaunch } from "./daemon.js";
 import { canPreview, PasteStore } from "./files.js";
 import { type OpenRequest, TerminalHost } from "./terminal.js";
@@ -17,6 +17,10 @@ function createWindow(): BrowserWindow {
     minWidth: 720,
     minHeight: 480,
     title: "Local Harness",
+    // шапку рисует само окно; кнопки системы стоят над списком тредов
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 19, y: 19 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#12141D" : "#FFFFFF",
     webPreferences: {
       preload: join(import.meta.dirname, "../../src/main/preload.cjs"),
       contextIsolation: true,

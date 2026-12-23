@@ -46,6 +46,20 @@ export const Thread = z.object({
 });
 export type Thread = z.infer<typeof Thread>;
 
+/**
+ * Живые сведения о треде для списка (0.12.0): в журнал не пишутся. waiting — ход ждёт пользователя
+ * (одобрение или вопрос); since — когда начался идущий ход.
+ */
+export const ThreadInfo = z.object({
+  status: z.enum(["idle", "queued", "running", "waiting"]),
+  since: Timestamp.optional(),
+  /** Начало первого сообщения пользователя: у старых тредов заголовок — просто имя папки. */
+  preview: z.string().optional(),
+  /** Сколько токенов занял последний шаг и сколько всего помещается; до первого шага нет. */
+  context: z.object({ used: z.number().int().nonnegative(), window: z.number().int().positive() }).optional(),
+});
+export type ThreadInfo = z.infer<typeof ThreadInfo>;
+
 export const TurnStatus = z.enum(["queued", "running", "completed", "interrupted", "failed"]);
 export type TurnStatus = z.infer<typeof TurnStatus>;
 

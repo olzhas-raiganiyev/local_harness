@@ -241,7 +241,7 @@ LibreOffice 26.8 проверен в песочнице: около секунд
 
 ## 8. Протокол (реализован, ADR-0002)
 
-JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет из `~/.harness/daemon.json`). Версия протокола `0.11.0` (0.2.0 — элемент `instructions`, P2-01; 0.3.0 — `compaction.kind/keepFrom/pruned/prunedArgs`, P2-03; 0.4.0 — решение `acceptAlways`, P2-04; 0.5.0 — элемент `snapshot`, событие `thread/rewound`, метод `thread/rewind`, P2-05; 0.6.0 — элемент `revert`, методы `review/turn`, `review/revert`, P2-06; 0.7.0 — `Thread.mode`, элемент `modeSwitch`, `thread/setMode`, `thread/modeChanged`, `question/ask`, P2-07; 0.8.0 — `Thread.parent` (тред субагента), P2-08; 0.9.0 — `Thread.worktree`, `thread/start {worktree}`, `thread/worktree`, `thread/worktreeChanged`, P2-09; 0.10.0 — `instructions.skills`, P3-05, элемент `nudge`, P3-06, методы `memory/*`, `skills/list`, P3-07; 0.11.0 — `toolCall.images`, P4-03, источник навыка `builtin`, P4-04). Сервер — `RpcServer` в core, клиент — `RpcClient` в protocol (без Node и DOM, транспорт любой).
+JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет из `~/.harness/daemon.json`). Версия протокола `0.12.0` (0.2.0 — элемент `instructions`, P2-01; 0.3.0 — `compaction.kind/keepFrom/pruned/prunedArgs`, P2-03; 0.4.0 — решение `acceptAlways`, P2-04; 0.5.0 — элемент `snapshot`, событие `thread/rewound`, метод `thread/rewind`, P2-05; 0.6.0 — элемент `revert`, методы `review/turn`, `review/revert`, P2-06; 0.7.0 — `Thread.mode`, элемент `modeSwitch`, `thread/setMode`, `thread/modeChanged`, `question/ask`, P2-07; 0.8.0 — `Thread.parent` (тред субагента), P2-08; 0.9.0 — `Thread.worktree`, `thread/start {worktree}`, `thread/worktree`, `thread/worktreeChanged`, P2-09; 0.10.0 — `instructions.skills`, P3-05, элемент `nudge`, P3-06, методы `memory/*`, `skills/list`, P3-07; 0.11.0 — `toolCall.images`, P4-03, источник навыка `builtin`, P4-04; 0.12.0 — `ThreadInfo`: `thread/list.info`, уведомление `thread/info`, D-077). Сервер — `RpcServer` в core, клиент — `RpcClient` в protocol (без Node и DOM, транспорт любой).
 
 | Метод / событие | Направление | Тип |
 |---|---|---|
@@ -255,6 +255,7 @@ JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет из
 | `thread/events {after: seq}` → `{events, syncSeq}` | клиент → сервер | replay |
 | `thread/event` (с `seq`, пишется в журнал) | сервер → клиент | уведомление |
 | `item/delta` (без `seq`, не пишется) | сервер → клиент | уведомление |
+| `thread/info` (не пишется): статус треда `idle · queued · running · waiting`, начало хода, первое сообщение, заполнение контекста | сервер → **все** клиенты, даже без подписки на тред | уведомление (D-077) |
 | `approval/request` → `accept · acceptForSession · decline · cancel` | сервер → клиент | запрос, ход на паузе |
 
 Типы Item: `userMessage`, `agentMessage`, `reasoning`, `toolCall` (каналы `content`/`metadata`, флаг `repaired`), `fileChange`, `approvalRequest`, `compaction`, `instructions` (`snapshot` — замороженный контекст сессии, `update` — изменения инструкций; файлы с SHA-256).
@@ -373,6 +374,7 @@ JSON-RPC 2.0 по WebSocket (`127.0.0.1`, одноразовый тикет из
 | D-056 | 2026-12-21 | git worktree на тред: опция при создании (`thread/start {worktree: true}`, `harness run --worktree`) — `git worktree add -b harness/<транслит названия>-<id>` от HEAD в `worktrees/<репо>-<хэш>/` рядом с базой; cwd треда — в worktree с той же подпапкой (`Thread.worktree`, миграция 4). Все команды git — хост с конфигом пользователя (коммит при слиянии — от его имени, без соавторов). «Слить» — коммит изменений worktree, `merge` в текущую ветку основной папки (только если она чистая; конфликт — `merge --abort`, ничего не удаляется), затем worktree и ветка удаляются; «Удалить» — worktree и ветка; «Оставить» — ничего; все три архивируют тред. Песочница: основной `.git` для worktree — только чтение (bash и воркер; `git status` в worktree работает), запись запрещена даже из temp | принято (P2-09) |
 | D-057 | 2026-12-21 | Встроенный терминал: shell пользователя в node-pty в main-процессе Electron, не через демон и не через ядро (терминал принадлежит человеку, а не агенту: песочница и права агента к нему не относятся; слои не нарушаются). Login-shell (`$SHELL -l`, профиль даёт полный PATH) в папке треда, у треда с worktree — внутри worktree. IPC: `harness:term:open` (invoke) / `write` / `resize` / `close`, события одним каналом `harness:term`; сессия привязана к окну — чужое окно не пишет и не закрывает, закрытие или перезагрузка окна убивает его shell'ы. Вывод склеивается (8 мс / 64 КБ). node-pty 1.1.0 на N-API — пересборка под Electron не нужна; бит исполнения `spawn-helper` чинится при первом запуске (BUG-018). xterm.js — отдельный чанк, грузится при первом открытии | принято (P2-10) |
 | D-062 | 2026-12-22 | Временные папки агента: своя пара на тред, `T/harness-bash-<хэш id>` (`TMPDIR`) и `C/harness-bash-<хэш id>` (кэш clang), живут между вызовами треда; без треда (грейдеры) — на рабочую папку. Общие temp-папки на чтение и запись закрыты. Программы направляют `TMPDIR`, `xcrun_db`, `DIRHELPER_USER_DIR_SUFFIX` и функция bash `mktemp`; папка, которой не пользовались 3 дня, удаляется. Дополняет D-036 | принято (владелец) |
+| D-077 | 2026-12-24 | Окно переделано по макету «Тишина в цветах Полей», который выбрал владелец. Без UI-фреймворка: один CSS с переменными и `light-dark()`, свои значки, шрифты Onest и JetBrains Mono внутри приложения. Ход агента свёрнут в строку «Работал … · N шагов»: на виду вопрос, ответ и файлы. Разрешение и вопрос агента стоят над полем ввода, а не теряются в ленте. Статусы всех тредов — отдельное уведомление `thread/info` вне журнала: подписывать окно на каждый тред ради точки в списке дорого | принято |
 | D-076 | 2026-12-23 | Вложения: копия в папке демона, а не доступ к исходному пути — в песочницу не попадает чужая папка, а история не ломается, если оригинал удалят. Превью в приложении — Quick Look: без зависимостей и без LibreOffice (он нужен только агенту для `view: true`) | принято (P4-07) |
 | D-075 | 2026-12-23 | Видео: кадры по смене картинки, а не через равные промежутки — слайд не повторяется и не теряется; предел 30 на видео и 4 за вызов. Сравнение своё, на Pillow: фильтр `scene` в ffmpeg не замечает новую строку на слайде | принято (P4-06) |
 | D-074 | 2026-12-23 | Звук: `mlx-whisper` без `torch` (нужен ему только для конвертации весов) отдельной частью окружения `audio`: кому звук не нужен, не качает 2 ГБ. Процесс на запись вместо сервиса: память не держим рядом с моделью на 26 ГБ. Длинную тишину вырезаем сами по громкости, без отдельной VAD-модели | принято (P4-05) |
@@ -623,7 +625,7 @@ sequenceDiagram
   R->>D: WebSocket ?ticket=… · thread/list
   R->>D: turn/start
   D-)R: thread/event · item/delta
-  D->>R: approval/request → карточка с 4 кнопками
+  D->>R: approval/request → карточка над полем ввода
   Note over D: kill -9
   R->>M: переподключение → connection()
   M->>D: запустить заново (recover: running → failed)
@@ -638,9 +640,14 @@ sequenceDiagram
 | Клиент | `protocol/src/client.ts` | `RpcClient`, `connectWebSocket`: валидация ответов и уведомлений zod, ответы на `approval/request` |
 | Окно | `desktop/src/main/*` | поиск/запуск демона, выбор папки, `contextIsolation` + `sandbox` + CSP |
 | Терминал (P2-10) | `desktop/src/main/terminal.ts`, `renderer/terminal.ts`, `renderer/TerminalPanel.tsx` | `TerminalHost`: shell в node-pty, сессии по окнам, склейка вывода; `TerminalManager`: какой shell у какого треда, события до ответа `open`, перезапуск; панель xterm.js внизу окна (Ctrl+`), высота тянется и сохраняется (D-057) |
-| Память и навыки (P3-07) | `renderer/memory.ts`, `renderer/MemoryPanel.tsx` | карточки «🧠 Запомнил» / «🧩 Новый навык» с «Отменить»; вкладка: файлы с заполнением и правкой, навыки, журнал с тредом, «Отменить» и «Вернуть сюда» (D-068) |
+| Память и навыки (P3-07) | `renderer/memory.ts`, `renderer/MemoryPanel.tsx` | карточки «Запомнил» / «Новый навык» с «Отменить»; страница: файлы с заполнением и правкой, навыки, журнал с тредом, «Отменить» и «Вернуть сюда» (D-068) |
 | Сборка .app | `desktop/scripts/package.mjs`, `desktop/assets/icon.svg` | stage → бандлы демона → значок (SVG → PNG через `sips`, icns собирает electron-builder) → `release/mac-arm64/Local Harness.app`; `ensureDaemon(packagedLaunch(...))` в собранном приложении (D-059) |
-| UI | `desktop/src/renderer/*` | `HarnessStore` (соединение, переподключение, replay), `state.ts` (чистая модель чата), `App.tsx` (треды, таймлайн, карточки, композер: Enter, «Вмешаться», «В очередь», «Стоп») |
+| Соединение | `renderer/connection.ts`, `state.ts` | `HarnessStore` (переподключение, replay), чистая модель треда; запросы, пришедшие до конца replay, ждут его (BUG-032) |
+| Лента (D-077) | `renderer/timeline.ts`, `steps.ts`, `format.ts` | чистые функции: элементы → блоки (сообщение, работа, план, ответ, изменения), шаги словами («Прочитал · Цены.xlsx · 46 строк»), подписи; тесты без DOM |
+| Экраны (D-077) | `App.tsx`, `Sidebar.tsx`, `Start.tsx`, `Chat.tsx`, `Work.tsx`, `Ask.tsx`, `Composer.tsx`, `ReviewPanel.tsx`, `Markdown.tsx`, `ui.tsx` | список по папкам и поиск ⌘K, новый тред (создаётся с первым сообщением), чат, шаги, разрешение и вопрос, поле ввода с черновиком на тред, изменения рядом с чатом, ответы в Markdown без сырого HTML; меню, подтверждения и сообщения вместо системных |
+| Вид (D-077) | `styles.css`, `theme.ts`, `icons.tsx` | цвета двух тем рядом через `light-dark()`; тема как в системе, светлая или тёмная |
+
+**Клавиши окна:** ⌘N новый тред · ⌘K поиск · ⌘B список тредов · Ctrl+` терминал · Enter / Esc — ответ на запрос разрешения. Enter и Esc не отвечают, если начато сообщение, фокус в другом поле или запрос появился меньше 0,7 с назад.
 
 | Проверка | Результат |
 |---|---|
@@ -649,3 +656,4 @@ sequenceDiagram
 | Живьём в Electron: автозапуск демона, `kill -9`, новый демон, окно снова «онлайн» | ✅ |
 | Живьём в собранном `.app` (D-059), окружение как из Finder (`env -i`, PATH без Homebrew): демон стартует бинарником приложения, адрес из `config.json`; ход агента: `read_file` и `write_file` в воркере Seatbelt, `bash` после одобрения; терминал (zsh, git, кириллица); в Dock один значок; без адреса — понятная ошибка, после записи `config.json` окно само выходит в «онлайн»; после выхода процессов не остаётся | ✅ |
 | Живьём в Electron (P2-10): терминал в папке треда и в worktree, кириллица, цвета, `vi`, размер, exit → перезапуск; выход из приложения не оставляет shell'ов | ✅ |
+| Живьём в Electron (D-077) с подставной моделью, светлая и тёмная тема, широкое и узкое окно: новый тред с файлом → план и шаги → ответ с таблицей → разрешение клавишей → изменения → вопрос агента → ошибка модели → память → поиск → терминал → откат | ✅ |

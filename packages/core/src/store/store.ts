@@ -253,6 +253,15 @@ export class SessionStore {
     return (this.stmt(sql).all() as unknown as ThreadRow[]).map(toThread);
   }
 
+  /** Начало первого сообщения пользователя — подпись треда в списке. */
+  firstMessage(threadId: string, max = 120): string | undefined {
+    const row = this.stmt("SELECT text FROM inbox WHERE thread_id = ? ORDER BY id LIMIT 1").get(threadId) as
+      | { text: string }
+      | undefined;
+    const line = row?.text.trim().split("\n")[0]?.trim();
+    return line ? line.slice(0, max) : undefined;
+  }
+
   lastSeq(threadId: string): number {
     const row = this.stmt("SELECT last_seq FROM threads WHERE id = ?").get(threadId) as
       | { last_seq: number }

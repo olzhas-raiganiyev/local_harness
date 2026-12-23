@@ -51,3 +51,16 @@ export function resultFiles(files: ReviewFile[], cwd: string): string[] {
     .map((f) => (f.path.startsWith("/") ? f.path : `${cwd.replace(/\/+$/, "")}/${f.path}`))
     .slice(0, 12);
 }
+
+/** Что это за файл — словом под именем в карточке. */
+export function fileType(path: string): string {
+  const ext = /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
+  if (/^(docx?|rtf)$/.test(ext)) return "Word";
+  if (/^xlsx?$/.test(ext)) return "Excel";
+  if (/^pptx?$/.test(ext)) return "PowerPoint";
+  if (/^(md|txt)$/.test(ext)) return "Текст";
+  if (/^(mp3|m4a|wav|aac|flac|aiff?|ogg|opus)$/.test(ext)) return "Звук";
+  if (/^(mp4|mov|m4v|mkv|webm|avi)$/.test(ext)) return "Видео";
+  if (isVisual(path) && ext !== "pdf") return "Картинка";
+  return ext ? ext.toUpperCase() : "Файл";
+}

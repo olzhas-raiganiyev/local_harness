@@ -3,6 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { type PointerEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Icon } from "./icons.js";
 import { TerminalManager, type TermState } from "./terminal.js";
 
 /**
@@ -26,26 +27,35 @@ function getManager(): TerminalManager | null {
 
 const noSubscribe = () => () => {};
 const zero = () => 0;
-const FONT = 'ui-monospace, "SF Mono", Menlo, monospace';
+const FONT = '"JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace';
 const HEIGHT_KEY = "harness.terminal.height";
 
+/** xterm не понимает var() и light-dark(): цвета берём уже посчитанными. */
 function theme(): ITheme {
-  const css = getComputedStyle(document.documentElement);
-  const v = (name: string) => css.getPropertyValue(name).trim();
-  return {
-    background: v("--card"),
-    foreground: v("--text"),
-    cursor: v("--accent"),
-    cursorAccent: v("--card"),
-    selectionBackground: "rgba(110, 150, 230, 0.35)",
+  const probe = document.createElement("span");
+  document.body.append(probe);
+  const v = (name: string) => {
+    probe.style.color = `var(${name})`;
+    return getComputedStyle(probe).color;
   };
+  const colors = {
+    background: v("--side"),
+    foreground: v("--ink"),
+    cursor: v("--ink"),
+    cursorAccent: v("--side"),
+    selectionBackground: v("--select"),
+  };
+  probe.remove();
+  return colors;
 }
 
-// смена светлой/тёмной темы системы — перекрасить все открытые экраны
+// сменилась тема системы или окна — перекрасить все открытые экраны
 if (typeof window !== "undefined" && window.matchMedia) {
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  const repaint = () => {
     for (const s of screens.values()) s.term.options.theme = theme();
-  });
+  };
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", repaint);
+  window.addEventListener("harness:theme", repaint);
 }
 
 function fit(s: Screen): void {
@@ -151,7 +161,8 @@ export function TerminalPanel({ thread, onHide }: { thread: Thread; onHide: () =
     <section className="terminal" style={{ height }} aria-label="Терминал">
       <div className="terminal-grip" onPointerDown={startDrag} title="Потяни, чтобы изменить высоту" />
       <div className="terminal-head">
-        <strong>⌨ Терминал</strong>
+        <Icon name="term" size={15} />
+        <strong>Терминал</strong>
         {st?.shell ? <span className="muted">{baseName(st.shell)}</span> : null}
         <span className="muted terminal-cwd" title={st?.cwd ?? thread.cwd}>
           {st?.cwd ?? thread.cwd}
@@ -159,30 +170,30 @@ export function TerminalPanel({ thread, onHide }: { thread: Thread; onHide: () =
         {status ? <span className={`terminal-status terminal-${st?.status}`}>{status}</span> : null}
         <span className="spacer" />
         {m && st && st.status !== "running" && st.status !== "starting" ? (
-          <button type="button" className="term-btn" onClick={restart}>
-            ↻ Перезапустить
+          <button type="button" className="text-btn" onClick={restart}>
+            Перезапустить
           </button>
         ) : null}
         {m ? (
           <button
             type="button"
-            className="term-btn"
+            className="text-btn"
             title="Завершить shell этого треда"
             onClick={() => {
               dispose(thread.id);
               onHide();
             }}
           >
-            ✕ Завершить
+            Завершить
           </button>
         ) : null}
         <button
           type="button"
-          className="term-btn"
+          className="text-btn"
           title="Скрыть панель (shell продолжит работать) — Ctrl+`"
           onClick={onHide}
         >
-          ▾ Скрыть
+          Скрыть
         </button>
       </div>
       {m ? (

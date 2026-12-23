@@ -1,6 +1,44 @@
 import { useEffect, useState } from "react";
-import { fileIcon, fileName, resultFiles } from "./attachments.js";
+import { fileName, fileType, isVisual } from "./attachments.js";
 import type { HarnessStore } from "./connection.js";
+import { plural } from "./format.js";
+import { Icon, type IconName } from "./icons.js";
+import { type ReviewFile, totals } from "./review.js";
+import { confirmAction, showError } from "./ui.js";
+
+export function fileIconName(path: string): IconName {
+  if (/\.(png|jpe?g|heic|heif|gif|webp|tiff?|bmp|mp4|mov|m4v|mkv|webm|avi)$/i.test(path)) return "image";
+  if (/\.(xlsx?|csv)$/i.test(path)) return "sheet";
+  if (/\.(tsx?|jsx?|mjs|cjs|py|css|html?|json|ya?ml|toml|sh|go|rs|swift|java|c|h|cpp|sql)$/i.test(path))
+    return "code";
+  return "doc";
+}
+
+/** Миниатюра файла; пока её нет или показать нечего — null. */
+function useThumbnail(path: string): string | null {
+  const [thumb, setThumb] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setThumb(null);
+    // миниатюра текста — белый листок с неразличимыми строками: у него остаётся значок
+    if (!isVisual(path)) return;
+    window.harness?.files?.thumbnail(path, 160).then(
+      (t) => live && setThumb(t),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  return thumb;
+}
+
+/** Системный просмотр (Quick Look). */
+async function openPreview(path: string): Promise<void> {
+  const files = window.harness?.files;
+  if (files && !(await files.preview(path)))
+    showError(`Не удалось показать «${fileName(path)}»: файла уже нет или такой тип не просматривается.`);
+}
 
 /** Файл с миниатюрой (P4-07): нажатие открывает системный Quick Look. */
 export function FileChip({
@@ -12,63 +50,133 @@ export function FileChip({
   name?: string;
   onRemove?: () => void;
 }) {
-  const [thumb, setThumb] = useState<string | null>(null);
-  const files = window.harness?.files;
-  useEffect(() => {
-    let live = true;
-    setThumb(null);
-    files?.thumbnail(path, 160).then(
-      (t) => live && setThumb(t),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [path, files]);
-  const open = async () => {
-    if (files && !(await files.preview(path)))
-      window.alert(`Не удалось показать «${name}»: файла уже нет или такой тип не просматривается.`);
-  };
+  const thumb = useThumbnail(path);
   return (
     <span className="file-chip">
-      <button
-        type="button"
-        className="file-chip-open"
-        title={path}
-        disabled={!files}
-        onClick={() => void open()}
-      >
-        {thumb ? <img src={thumb} alt="" /> : <span className="file-chip-icon">{fileIcon(path)}</span>}
+      <button type="button" className="file-chip-open" title={path} onClick={() => void openPreview(path)}>
+        {thumb ? <img src={thumb} alt="" /> : <Icon name={fileIconName(path)} />}
         <span className="file-chip-name">{name}</span>
       </button>
       {onRemove ? (
-        <button type="button" className="file-chip-x" aria-label={`Убрать ${name}`} onClick={onRemove}>
-          ✕
+        <button type="button" className="icon-btn" aria-label={`Убрать ${name}`} onClick={onRemove}>
+          <Icon name="x" size={13} />
         </button>
       ) : null}
     </span>
   );
 }
 
-/** Что ход создал или изменил из документов и картинок: видно сразу, без панели изменений. */
-export function TurnFiles({ turnId, cwd, store }: { turnId: string; cwd: string; store: HarnessStore }) {
-  const [paths, setPaths] = useState<string[]>([]);
+/** Готовый документ под ответом. */
+function FileCard({ path, status }: { path: string; status: ReviewFile["status"] }) {
+  const thumb = useThumbnail(path);
+  return (
+    <button type="button" className="file-card" title={path} onClick={() => void openPreview(path)}>
+      <span className="file-tile">
+        {thumb ? <img src={thumb} alt="" /> : <Icon name={fileIconName(path)} size={18} />}
+      </span>
+      <span className="file-card-text">
+        <span className="file-chip-name">{fileName(path)}</span>
+        <span className="muted">
+          {fileType(path)} · {status === "added" ? "новый" : "изменён"}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+const MAX_CARDS = 4;
+
+/** Итог хода: готовые документы карточками, «Изменено 3 файла +45 −4» и откат. */
+export function TurnChanges({
+  turnId,
+  newest,
+  cwd,
+  busy,
+  store,
+  onReview,
+}: {
+  turnId: string;
+  newest: boolean;
+  cwd: string;
+  busy: boolean;
+  store: HarnessStore;
+  onReview: () => void;
+}) {
+  const [files, setFiles] = useState<ReviewFile[] | null>(null);
+  const [error, setError] = useState(false);
+  // сравнение считаем только для последнего хода: в длинном треде их десятки
+  // biome-ignore lint/correctness/useExhaustiveDependencies: busy — новый ход мог поменять файлы
   useEffect(() => {
+    if (!newest) return;
     let live = true;
     store.review(turnId).then(
-      (r) => live && setPaths(resultFiles(r.files, cwd)),
-      () => {}, // снимков нет — показывать нечего, ошибку покажет панель изменений
+      (r) => live && setFiles(r.files),
+      () => live && setError(true), // подробности покажет панель изменений
     );
     return () => {
       live = false;
     };
-  }, [store, turnId, cwd]);
-  if (!paths.length) return null;
+  }, [store, turnId, newest, busy]);
+  if (!newest || error)
+    return (
+      <div className="changes">
+        <button type="button" className="text-btn" onClick={onReview}>
+          <Icon name="diff" size={15} /> Изменения хода
+        </button>
+      </div>
+    );
+  if (!files?.length) return null;
+  const sum = totals(files);
+  const cards = files
+    .filter((f) => f.status !== "deleted" && (isVisual(f.path) || /\.(md|txt|csv|html)$/i.test(f.path)))
+    .slice(0, MAX_CARDS);
+  const revert = async () => {
+    const ok = await confirmAction({
+      title: "Откатить изменения хода?",
+      text: `${plural(files.length, "файл вернётся", "файла вернутся", "файлов вернутся")} к состоянию до хода. Переписка сохранится, агент узнает об откате.`,
+      ok: "Откатить",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await store.revert(turnId);
+      setFiles((await store.review(turnId)).files);
+    } catch (e) {
+      showError(e);
+    }
+  };
   return (
-    <section className="file-chips" aria-label="Файлы хода">
-      {paths.map((p) => (
-        <FileChip key={p} path={p} />
-      ))}
-    </section>
+    <div className="changes">
+      {cards.length ? (
+        <section className="file-cards" aria-label="Файлы хода">
+          {cards.map((f) => (
+            <FileCard
+              key={f.path}
+              status={f.status}
+              path={f.path.startsWith("/") ? f.path : `${cwd.replace(/\/+$/, "")}/${f.path}`}
+            />
+          ))}
+        </section>
+      ) : null}
+      <div className="changes-row">
+        <button type="button" className="text-btn strong" onClick={onReview}>
+          <Icon name="diff" size={15} /> Изменено {plural(files.length, "файл", "файла", "файлов")}
+        </button>
+        <PlusMinus additions={sum.additions} deletions={sum.deletions} />
+        <button type="button" className="text-btn" disabled={busy} onClick={() => void revert()}>
+          <Icon name="undo" size={15} /> Откатить
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** +45 −4; нулей не показываем. */
+export function PlusMinus({ additions, deletions }: { additions: number; deletions: number }) {
+  return (
+    <span className="plus-minus">
+      {additions ? <span className="plus">+{additions}</span> : null}
+      {deletions ? <span className="minus">−{deletions}</span> : null}
+    </span>
   );
 }

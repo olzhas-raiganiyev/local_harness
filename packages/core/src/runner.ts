@@ -265,6 +265,8 @@ export class Runner {
   private readonly turnLimits = new Map<string, number>();
   /** Калибровка оценки токенов по треду (переживает ходы). */
   private readonly calib = new Map<string, { chars: number; tokens: number }>();
+  private readonly context = new Map<string, { used: number; window: number }>();
+  private readonly contextListeners = new Set<(threadId: string) => void>();
   private stopping = false;
 
   constructor(opts: RunnerOptions) {
@@ -314,6 +316,23 @@ export class Runner {
   onDelta(listener: DeltaListener): () => void {
     this.deltaListeners.add(listener);
     return () => this.deltaListeners.delete(listener);
+  }
+
+  /** Заполнение контекста после последнего шага треда; undefined — шагов в этом процессе ещё не было. */
+  contextOf(threadId: string): { used: number; window: number } | undefined {
+    return this.context.get(threadId);
+  }
+
+  onContext(listener: (threadId: string) => void): () => void {
+    this.contextListeners.add(listener);
+    return () => this.contextListeners.delete(listener);
+  }
+
+  private setContext(threadId: string, used: number): void {
+    const window = this.opts.contextWindow;
+    if (!window) return;
+    this.context.set(threadId, { used, window });
+    for (const l of this.contextListeners) l(threadId);
   }
 
   isBusy(threadId: string): boolean {
@@ -672,6 +691,10 @@ export class Runner {
       run.calib = { chars: promptChars(req), tokens: promptTokens };
       this.calib.set(thread.id, run.calib);
     }
+    this.setContext(
+      thread.id,
+      (promptTokens ?? estimatePromptTokens(req)) + (result.usage?.completionTokens ?? 0),
+    );
     const overflow =
       window !== undefined && (promptTokens ?? estimatePromptTokens(req)) > window
         ? new ContextOverflowError(promptTokens ?? estimatePromptTokens(req), window)
@@ -1182,6 +1205,8 @@ export class Runner {
         result.tree = point.tree;
       }
     }
+    this.context.delete(threadId); // старая цифра относилась к убранной части истории
+    for (const l of this.contextListeners) l(threadId);
     const r = this.store.rewindThread(threadId, itemId, result.filesRestored ? result.tree : undefined);
     if (r.text !== undefined) result.text = r.text;
     this.calib.delete(threadId);

@@ -7,6 +7,7 @@ import {
   ItemId,
   Thread,
   ThreadId,
+  ThreadInfo,
   Timestamp,
   TurnId,
   TurnMode,
@@ -136,7 +137,11 @@ export const ClientRequests = {
   },
   "thread/list": {
     params: z.object({ includeArchived: z.boolean().optional() }),
-    result: z.object({ threads: z.array(Thread) }),
+    result: z.object({
+      threads: z.array(Thread),
+      /** Живые сведения по id треда; дальше обновляются уведомлением thread/info. */
+      info: z.record(ThreadId, ThreadInfo).optional(),
+    }),
   },
   /** Replay durable-событий после seq. После ответа сервер шлёт живые события с seq > syncSeq. */
   "thread/events": {
@@ -208,6 +213,8 @@ export const ClientRequests = {
 export const ServerNotifications = {
   "thread/event": DurableEvent,
   "item/delta": ItemDelta,
+  /** Сведения о треде изменились. Приходит всем клиентам, а не только подписанным на тред. */
+  "thread/info": z.object({ threadId: ThreadId, info: ThreadInfo }),
 } as const;
 
 /**
