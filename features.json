@@ -178,7 +178,43 @@
     {
       "id": "P4-01",
       "phase": 4,
-      "name": "Python-сайдкар: документы, mlx-whisper, ffmpeg, превью",
+      "name": "Evals docs: 15 документных задач",
+      "passes": false
+    },
+    {
+      "id": "P4-02",
+      "phase": 4,
+      "name": "Python-окружение и чтение docx/xlsx/pptx/pdf через read_file",
+      "passes": false
+    },
+    {
+      "id": "P4-03",
+      "phase": 4,
+      "name": "Картинки и сканы в модель",
+      "passes": false
+    },
+    {
+      "id": "P4-04",
+      "phase": 4,
+      "name": "Создание и правка документов, встроенные навыки",
+      "passes": false
+    },
+    {
+      "id": "P4-05",
+      "phase": 4,
+      "name": "Аудио: ffmpeg и mlx-whisper",
+      "passes": false
+    },
+    {
+      "id": "P4-06",
+      "phase": 4,
+      "name": "Видео: кадры и звук",
+      "passes": false
+    },
+    {
+      "id": "P4-07",
+      "phase": 4,
+      "name": "UI: вложения и превью",
       "passes": false
     },
     {
