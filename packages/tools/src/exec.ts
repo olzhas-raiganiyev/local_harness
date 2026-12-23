@@ -51,12 +51,14 @@ export async function runCommand(opts: CommandOptions): Promise<CommandResult> {
   });
   let output = "";
   let dropped = 0;
-  const onData = (b: Buffer) => {
-    const s = b.toString("utf8");
+  const onData = (s: string) => {
     opts.onOutput?.(s);
     if (output.length < MAX_CAPTURE) output += s;
     else dropped += s.length;
   };
+  // куски режутся по байтам: без setEncoding буква на границе куска портится (BUG-029)
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
 

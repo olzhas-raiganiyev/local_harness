@@ -9,6 +9,8 @@ export interface ToolEnv extends ToolContext {
   bashTimeoutMs: number;
   /** Python-окружение для документов (P4-02); без него read_file объясняет, как установить. */
   documentsEnv?: string;
+  /** false — модель не видит картинок: вместо них понятный отказ (P4-03). */
+  vision?: boolean;
 }
 
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {

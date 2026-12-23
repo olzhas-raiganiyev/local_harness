@@ -132,9 +132,27 @@ export function promptChars(req: Pick<ChatRequest, "messages" | "tools">): numbe
   return JSON.stringify(req.messages).length + (req.tools ? JSON.stringify(req.tools).length : 0);
 }
 
+/** Токены картинок в запросе — своя оценка (P4-03). */
+export function promptImageTokens(messages: ChatMessage[]): number {
+  let n = 0;
+  for (const m of messages) {
+    if (typeof m.content === "string" || !m.content) continue;
+    for (const p of m.content) if (p.type === "image_file") n += p.tokens;
+  }
+  return n;
+}
+
 /** Грубая оценка токенов запроса, когда сервер не вернул usage: ~3 символа на токен. */
 export function estimatePromptTokens(req: Pick<ChatRequest, "messages" | "tools">): number {
-  return Math.ceil(promptChars(req) / 3);
+  return Math.ceil(promptChars(req) / 3) + promptImageTokens(req.messages);
+}
+
+/**
+ * Настоящий размер промпта. LM Studio картинки в usage не считает; другие серверы считают —
+ * отличаем по ожидаемому размеру текста, чтобы не прибавить их дважды.
+ */
+export function withImageTokens(reported: number, textEstimate: number, images: number): number {
+  return reported >= textEstimate + images / 2 ? reported : reported + images;
 }
 
 export interface RunnerOptions {
@@ -509,7 +527,8 @@ export class Runner {
 
   private estimate(run: TurnRun, messages: ChatMessage[], tools: ToolSchema[]): number {
     const chars = promptChars({ messages, ...(tools.length ? { tools } : {}) });
-    return Math.ceil(run.calib ? (chars * run.calib.tokens) / run.calib.chars : chars / 3);
+    const text = Math.ceil(run.calib ? (chars * run.calib.tokens) / run.calib.chars : chars / 3);
+    return text + promptImageTokens(messages);
   }
 
   /**
@@ -642,8 +661,14 @@ export class Runner {
 
     const result = await this.streamStep(run, step, req);
     const window = this.opts.contextWindow;
-    const promptTokens = result.usage?.promptTokens ?? null;
-    if (promptTokens) {
+    const images = promptImageTokens(req.messages);
+    const reported = result.usage?.promptTokens ?? null;
+    const promptTokens =
+      reported && images
+        ? withImageTokens(reported, this.estimate(run, req.messages, req.tools ?? []) - images, images)
+        : reported;
+    // с картинками в запросе символы и токены не сопоставить: остаётся прежняя мера
+    if (promptTokens && !images) {
       run.calib = { chars: promptChars(req), tokens: promptTokens };
       this.calib.set(thread.id, run.calib);
     }
@@ -655,7 +680,7 @@ export class Runner {
       threadId: thread.id,
       turnId,
       step,
-      promptTokens: result.usage?.promptTokens ?? null,
+      promptTokens,
       completionTokens: result.usage?.completionTokens ?? null,
       ttftMs: result.timings.ttftMs,
       totalMs: result.timings.totalMs,
@@ -905,6 +930,7 @@ export class Runner {
         status: outcome.isError ? "failed" : "completed",
         content: truncateToFit(outcome.content, this.opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT),
         ...(outcome.metadata ? { metadata: outcome.metadata } : {}),
+        ...(outcome.images?.length ? { images: outcome.images } : {}),
       });
       for (const fc of outcome.fileChanges ?? []) {
         this.store.recordItem(

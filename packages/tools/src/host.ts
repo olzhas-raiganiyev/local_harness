@@ -1,9 +1,11 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ApprovalAction } from "@harness/protocol";
 import { describeIssues, type ToolDef, toolSchema } from "./define.js";
+import { imageTokens } from "./documents.js";
 import {
   checkPermission,
   type PermissionCheck,
@@ -22,6 +24,8 @@ import { todo } from "./tools/todo.js";
 import { writeFile as writeFileTool } from "./tools/write-file.js";
 import { DEFAULT_OUTPUT_LIMIT, truncateToFit } from "./truncate.js";
 import {
+  type ImageRef,
+  type RawImage,
   type ToolContext,
   ToolError,
   type ToolHostLike,
@@ -69,6 +73,10 @@ export interface ToolHostOptions {
   fileWorker?: boolean;
   /** Папка Python-окружения для чтения документов (P4-02); его может ещё не быть. */
   documentsEnv?: string;
+  /** Видит ли модель картинки; false — read_file объяснит отказ. По умолчанию — да. */
+  vision?: boolean;
+  /** Куда складывать уменьшенные копии картинок (P4-03). По умолчанию — во временной папке. */
+  imageDir?: string;
 }
 
 export interface ToolHostHandle extends ToolHostLike {
@@ -90,7 +98,11 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
   const limit = opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT;
   const bashTimeoutMs = opts.bashTimeoutMs ?? 120_000;
   const useWorker = opts.fileWorker ?? sandbox.kind === "seatbelt";
-  const documents = opts.documentsEnv ? { documentsEnv: opts.documentsEnv } : {};
+  const documents = {
+    ...(opts.documentsEnv ? { documentsEnv: opts.documentsEnv } : {}),
+    ...(opts.vision !== undefined ? { vision: opts.vision } : {}),
+  };
+  const imageDir = opts.imageDir ?? join(tmpdir(), "harness-images");
   let pool: FileWorkerPool | null = null;
   const workers = () =>
     (pool ??= new FileWorkerPool({
@@ -140,7 +152,14 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
         const code = err.code === "EACCES" || err.code === "EPERM" ? " (нет прав)" : "";
         return { content: `Ошибка ${call.name}${code}: ${err.message}`, isError: true };
       }
-      return { ...outcome, content: await fit(outcome.content, call, limit, opts.spillDir) };
+      const { rawImages, ...rest } = outcome;
+      return {
+        ...rest,
+        content: await fit(outcome.content, call, limit, opts.spillDir),
+        ...(rawImages?.length
+          ? { images: await Promise.all(rawImages.map((im) => saveImage(im, imageDir))) }
+          : {}),
+      };
     },
   };
   if (opts.permissions) {
@@ -162,6 +181,15 @@ function rootOf(cwd: string): string {
   } catch {
     return cwd;
   }
+}
+
+/** Имя — хэш содержимого: повторное чтение той же картинки места не занимает. */
+async function saveImage(im: RawImage, dir: string): Promise<ImageRef> {
+  const bytes = Buffer.from(im.data, "base64");
+  const file = join(dir, `${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}.jpg`);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(file, bytes, { mode: 0o600 });
+  return { file, width: im.width, height: im.height, tokens: imageTokens(im.width, im.height) };
 }
 
 /** Обрезка голова + хвост; полный текст — в файл, путь — модели (OpenCode tools.md). */

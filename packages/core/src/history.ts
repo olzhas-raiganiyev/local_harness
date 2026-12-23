@@ -1,4 +1,4 @@
-import type { ChatMessage, ToolCall } from "@harness/model";
+import type { ChatMessage, ContentPart, ToolCall } from "@harness/model";
 import type { Item } from "@harness/protocol";
 import type { HistoryEntry } from "./store/store.js";
 
@@ -16,6 +16,9 @@ export const shortenedNote = (n: number) => `… [сокращено из ${n} �
  * (BUG-017): такой вызов не исполняется.
  */
 export const PLACEHOLDER_IN_ARGS = /\[сокращено из \d+ симв\.\]|\[сжато: \d+ символ/;
+
+export const IMAGE_PRUNED_NOTE =
+  "[сжато: картинка убрана из контекста; если она снова нужна — повтори вызов]";
 
 type CompactionEntry = Extract<Item, { type: "compaction" }>;
 
@@ -83,12 +86,7 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
     // Текст с разметкой «вызова текстом» модели не возвращаем: она увидит уже настоящий вызов.
     messages.push({ role: "assistant", content: repaired || !text ? null : text, toolCalls });
     for (const c of calls) {
-      const content = c.content ?? NO_RESULT;
-      messages.push({
-        role: "tool",
-        toolCallId: c.callId,
-        content: pruned.has(c) && content.length > PRUNE_MIN_CHARS ? prunedNote(content.length) : content,
-      });
+      messages.push({ role: "tool", toolCallId: c.callId, content: resultContent(c, pruned.has(c)) });
     }
   };
 
@@ -142,6 +140,20 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
   }
   flush();
   return messages;
+}
+
+/** Результат вызова для модели; свёрнутый — без картинок и длинного текста. */
+function resultContent(c: Extract<Item, { type: "toolCall" }>, isPruned: boolean): string | ContentPart[] {
+  const content = c.content ?? NO_RESULT;
+  if (isPruned) {
+    const text = content.length > PRUNE_MIN_CHARS ? prunedNote(content.length) : content;
+    return c.images?.length ? `${text}\n${IMAGE_PRUNED_NOTE}` : text;
+  }
+  if (!c.images?.length) return content;
+  return [
+    { type: "text", text: content },
+    ...c.images.map((im) => ({ type: "image_file" as const, file: im.file, tokens: im.tokens })),
+  ];
 }
 
 export interface CompactionView {

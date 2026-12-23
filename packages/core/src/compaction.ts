@@ -60,6 +60,10 @@ export function thresholds(window: number, p: CompactionPolicy = DEFAULT_COMPACT
   };
 }
 
+/** Картинки результата в «символах» (3 на токен): в тексте их нет, а место в окне они занимают. */
+const imageChars = (c: Extract<Item, { type: "toolCall" }>): number =>
+  (c.images ?? []).reduce((n, im) => n + im.tokens * 3, 0);
+
 /** Сколько символов элемент добавляет в промпт (грубо, для выбора границы хвоста). */
 function itemChars(item: Item): number {
   switch (item.type) {
@@ -67,7 +71,7 @@ function itemChars(item: Item): number {
     case "agentMessage":
       return item.text.length;
     case "toolCall":
-      return item.arguments.length + (item.content?.length ?? 0) + 40;
+      return item.arguments.length + (item.content?.length ?? 0) + imageChars(item) + 40;
     case "nudge":
       return item.text.length;
     case "instructions":
@@ -128,9 +132,9 @@ const pathOf = (c: ToolCallItem): string | undefined => {
 /** Сколько символов освободит заглушка вместо результата вызова. */
 export function resultGain(c: ToolCallItem): number {
   const content = c.content ?? "";
-  return content.length > PRUNE_MIN_CHARS
-    ? Math.max(0, content.length - prunedNote(content.length).length)
-    : 0;
+  const text =
+    content.length > PRUNE_MIN_CHARS ? Math.max(0, content.length - prunedNote(content.length).length) : 0;
+  return text + imageChars(c);
 }
 
 /** Сколько символов освободит сокращение длинных аргументов вызова. */

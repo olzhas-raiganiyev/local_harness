@@ -12,6 +12,7 @@ export interface WorkerRequest {
   cwd: string;
   readRoots?: string[];
   documentsEnv?: string;
+  vision?: boolean;
 }
 
 interface Pending {
@@ -164,8 +165,10 @@ export class FileWorkerPool {
     child.stderr.on("data", (b: Buffer) => {
       stderr = (stderr + b.toString("utf8")).slice(-2000);
     });
-    child.stdout.on("data", (b: Buffer) => {
-      w.buf += b.toString("utf8");
+    // куски режутся по байтам: без setEncoding буква на границе куска портится (BUG-029)
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (s: string) => {
+      w.buf += s;
       let nl = w.buf.indexOf("\n");
       while (nl >= 0) {
         const line = w.buf.slice(0, nl);

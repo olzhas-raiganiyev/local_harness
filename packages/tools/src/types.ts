@@ -32,12 +32,33 @@ export interface FileChange {
   movedTo?: string;
 }
 
+/** Картинка для модели: уменьшенная копия на диске, не меняется вместе с исходным файлом (P4-03). */
+export interface ImageRef {
+  file: string;
+  width: number;
+  height: number;
+  /** Своя оценка: сервер картинки в prompt_tokens не считает. */
+  tokens: number;
+}
+
+/** Картинка от инструмента, ещё не сохранённая: воркер писать наружу не может, сохраняет хост. */
+export interface RawImage {
+  /** JPEG в base64. */
+  data: string;
+  width: number;
+  height: number;
+}
+
 /** Каналы OpenCode: content — модели, metadata — карточке UI, fileChanges — review-панели. */
 export interface ToolOutcome {
   content: string;
   isError?: boolean;
   metadata?: Record<string, unknown>;
   fileChanges?: FileChange[];
+  /** Картинки, которые увидит модель вместе с content. */
+  images?: ImageRef[];
+  /** Внутри пакета: хост сохраняет их и отдаёт как images. */
+  rawImages?: RawImage[];
 }
 
 export interface ToolHostLike {

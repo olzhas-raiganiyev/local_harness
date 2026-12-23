@@ -32,6 +32,8 @@ export interface ToolOutcome {
   isError?: boolean;
   metadata?: Record<string, unknown>;
   fileChanges?: FileChange[];
+  /** Картинки, которые модель увидит вместе с content (P4-03). */
+  images?: { file: string; width: number; height: number; tokens: number }[];
 }
 
 /**

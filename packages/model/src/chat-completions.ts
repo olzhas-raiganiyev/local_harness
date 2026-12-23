@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Agent, fetch as undiciFetch } from "undici";
 import { isRetryableStatus, ModelError } from "./errors.js";
 import { readSseData } from "./sse.js";
@@ -6,6 +7,7 @@ import type {
   ChatMessage,
   ChatRequest,
   ChatResult,
+  ContentPart,
   ModelClient,
   StreamEvent,
   ToolCall,
@@ -38,6 +40,20 @@ function patientFetch(timeoutMs: number): typeof fetch {
     undiciFetch(url, { ...init, dispatcher })) as unknown as typeof fetch;
 }
 
+function toWireContent(content: string | ContentPart[]): unknown {
+  if (typeof content === "string") return content;
+  return content.map((p) => {
+    if (p.type !== "image_file") return p;
+    try {
+      const url = `data:image/jpeg;base64,${readFileSync(p.file).toString("base64")}`;
+      return { type: "image_url", image_url: { url } };
+    } catch {
+      // копию удалили: старый тред должен продолжаться
+      return { type: "text", text: "[картинка больше недоступна: открой файл заново]" };
+    }
+  });
+}
+
 /** Перевод внутренних сообщений в формат OpenAI Chat Completions. */
 export function toWireMessages(messages: ChatMessage[]): Record<string, unknown>[] {
   return messages.map((m) => {
@@ -54,9 +70,9 @@ export function toWireMessages(messages: ChatMessage[]): Record<string, unknown>
         return wire;
       }
       case "tool":
-        return { role: "tool", tool_call_id: m.toolCallId, content: m.content };
+        return { role: "tool", tool_call_id: m.toolCallId, content: toWireContent(m.content) };
       default:
-        return { role: m.role, content: m.content };
+        return { role: m.role, content: toWireContent(m.content) };
     }
   });
 }

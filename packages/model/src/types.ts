@@ -16,13 +16,17 @@ export interface ToolCall {
   arguments: string;
 }
 
-export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+export type ContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } }
+  /** JPEG на диске: в запрос попадает при отправке, чтобы история не держала мегабайты base64 (P4-03). */
+  | { type: "image_file"; file: string; tokens: number };
 
 export type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string | ContentPart[] }
   | { role: "assistant"; content: string | null; toolCalls?: ToolCall[] }
-  | { role: "tool"; toolCallId: string; content: string };
+  | { role: "tool"; toolCallId: string; content: string | ContentPart[] };
 
 export interface ChatRequest {
   model: string;

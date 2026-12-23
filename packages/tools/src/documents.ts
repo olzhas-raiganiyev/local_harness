@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_OUTPUT_LIMIT } from "./truncate.js";
-import { ToolError, type ToolOutcome } from "./types.js";
+import { type RawImage, ToolError, type ToolOutcome } from "./types.js";
 
 /**
  * Чтение документов (P4-02, D-071): Python-скрипт `python/read_document.py` в отдельном окружении.
@@ -54,24 +54,54 @@ export function documentsEnvState(envDir: string): EnvState {
 
 export const isDocument = (path: string) => DOCUMENT_TYPES.has(extname(path).toLowerCase());
 
+export const IMAGE_TYPES = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".heic",
+  ".heif",
+  ".webp",
+  ".gif",
+  ".bmp",
+  ".tif",
+  ".tiff",
+]);
+export const isImage = (path: string) => IMAGE_TYPES.has(extname(path).toLowerCase());
+
+/** Сканов за один вызов: каждый — до ~1 700 токенов, остальные — следующим вызовом по offset. */
+export const MAX_IMAGES = 4;
+
+/** Токены картинки у Qwen-VL: один на квадрат 32×32 плюс начало и конец. */
+export const imageTokens = (width: number, height: number) =>
+  Math.ceil(width / 32) * Math.ceil(height / 32) + 2;
+
 interface Answer {
   text: string;
   kind: string;
   count: number | null;
+  /** [строка текста с 0, страница PDF] — страницы-сканы. */
+  scans: [number, number][];
+}
+
+interface PageImage extends RawImage {
+  /** Размер исходной картинки. */
+  source?: [number, number];
+  frames?: number;
+  page?: number;
 }
 
 /** Последние прочитанные документы: чтение по частям не разбирает файл заново. */
-const cache = new Map<string, Promise<{ answer: Answer; lines: string[] }>>();
+const cache = new Map<string, Promise<{ answer: Answer; lines: string[]; scans: Map<number, number> }>>();
 const CACHE_SIZE = 4;
 
-function convert(path: string, envDir: string): Promise<Answer> {
+function script<T>(envDir: string, args: string[]): Promise<T> {
   return new Promise((resolve, reject) => {
     execFile(
       envPython(envDir),
-      ["-I", "-B", join(documentsProject(), "read_document.py"), path],
+      ["-I", "-B", join(documentsProject(), "read_document.py"), ...args],
       { cwd: "/", timeout: TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: MAX_ANSWER, encoding: "utf8" },
       (err, stdout, stderr) => {
-        let answer: Partial<Answer> & { error?: string };
+        let answer: T & { error?: string };
         try {
           answer = JSON.parse(stdout);
         } catch {
@@ -84,10 +114,64 @@ function convert(path: string, envDir: string): Promise<Answer> {
           return reject(new ToolError(why));
         }
         if (answer.error !== undefined) return reject(new ToolError(answer.error));
-        resolve({ text: answer.text ?? "", kind: answer.kind ?? "", count: answer.count ?? null });
+        resolve(answer);
       },
     );
   });
+}
+
+/** Перенос длинных строк; сканы переезжают на новые номера строк. */
+function layout(answer: Answer): { answer: Answer; lines: string[]; scans: Map<number, number> } {
+  const at = new Map(answer.scans ?? []);
+  const scans = new Map<number, number>();
+  const lines: string[] = [];
+  for (const [i, line] of answer.text.split("\n").entries()) {
+    const page = at.get(i);
+    if (page !== undefined) scans.set(lines.length, page);
+    lines.push(...wrapLine(line));
+  }
+  return { answer, lines, scans };
+}
+
+interface SourceFile {
+  path: string;
+  shown: string;
+  size: number;
+  mtimeMs: number;
+}
+
+function checkSource(file: SourceFile, envDir: string | undefined, what: string): string {
+  if (!envDir || !existsSync(envPython(envDir)))
+    throw new ToolError(
+      `${what} не установлено. Попроси пользователя выполнить в терминале: harness docs install`,
+    );
+  if (file.size > MAX_FILE)
+    throw new ToolError(`Файл слишком большой: ${file.size} байт, предел ${MAX_FILE}.`);
+  return envDir;
+}
+
+const NO_VISION = "Текущая модель не видит картинок.";
+
+/** Картинка → модель (P4-03): уменьшенная копия в rawImages, в тексте — имя и размеры. */
+export async function readImage(
+  file: SourceFile,
+  envDir: string | undefined,
+  vision: boolean,
+): Promise<ToolOutcome> {
+  if (!vision)
+    throw new ToolError(`${NO_VISION} Скажи об этом пользователю: нужна модель с поддержкой изображений.`);
+  const env = checkSource(file, envDir, "Чтение картинок");
+  const { images } = await script<{ images: PageImage[] }>(env, [file.path, "--images"]);
+  const im = images[0];
+  if (!im) throw new ToolError("Не удалось прочитать картинку.");
+  const [w, h] = im.source ?? [im.width, im.height];
+  const small = w !== im.width || h !== im.height ? `, показана уменьшенной до ${im.width}×${im.height}` : "";
+  const frames = (im.frames ?? 1) > 1 ? `, кадр 1 из ${im.frames}` : "";
+  return {
+    content: `[Картинка ${basename(file.path)}, ${w}×${h}${small}${frames}]`,
+    metadata: { path: file.shown, image: { width: w, height: h } },
+    rawImages: [{ data: im.data, width: im.width, height: im.height }],
+  };
 }
 
 export function wrapLine(line: string, width = WRAP): string[] {
@@ -105,23 +189,16 @@ export function wrapLine(line: string, width = WRAP): string[] {
 const UNITS: Record<string, string> = { PDF: "страниц", Excel: "листов", PowerPoint: "слайдов" };
 
 export async function readDocument(
-  file: { path: string; shown: string; size: number; mtimeMs: number },
+  file: SourceFile,
   range: { offset: number; limit: number },
   envDir: string | undefined,
+  vision: boolean,
 ): Promise<ToolOutcome> {
-  if (!envDir || !existsSync(envPython(envDir)))
-    throw new ToolError(
-      "Чтение документов не установлено. Попроси пользователя выполнить в терминале: harness docs install",
-    );
-  if (file.size > MAX_FILE)
-    throw new ToolError(`Документ слишком большой: ${file.size} байт, предел ${MAX_FILE}.`);
+  const env = checkSource(file, envDir, "Чтение документов");
   const key = `${file.path}\0${file.size}\0${file.mtimeMs}`;
   let entry = cache.get(key);
   if (!entry) {
-    entry = convert(file.path, envDir).then((answer) => ({
-      answer,
-      lines: answer.text.split("\n").flatMap((l) => wrapLine(l)),
-    }));
+    entry = script<Answer>(env, [file.path]).then(layout);
     cache.set(key, entry);
     // ошибку не запоминаем: окружение могли обновить
     entry.catch(() => cache.delete(key));
@@ -130,26 +207,41 @@ export async function readDocument(
       cache.delete(old);
     }
   }
-  const { answer, lines } = await entry;
+  const { answer, lines, scans } = await entry;
   const total = lines.length;
   const start = range.offset;
   if (start > total) throw new ToolError(`В документе ${total} строк, offset=${start} за концом.`);
   const width = String(Math.min(total, start + range.limit - 1)).length;
   const body: string[] = [];
+  const pages: number[] = [];
   let size = 0;
   for (const [i, line] of lines.slice(start - 1, start - 1 + range.limit).entries()) {
     const row = `${String(start + i).padStart(width)}\t${line}`;
     if (body.length && size + row.length > PAGE_CHARS) break;
+    const page = scans.get(start - 1 + i);
+    if (page !== undefined) {
+      if (vision && pages.length === MAX_IMAGES) break;
+      pages.push(page);
+    }
     body.push(row);
     size += row.length + 1;
   }
   const end = start + body.length - 1;
+  const images =
+    vision && pages.length
+      ? (await script<{ images: PageImage[] }>(env, [file.path, "--images", ...pages.map(String)])).images
+      : [];
+  const shown = !pages.length
+    ? ""
+    : vision
+      ? `\n[Ниже картинками — страницы: ${pages.join(", ")}]`
+      : `\n[Страницы ${pages.join(", ")} — сканы. ${NO_VISION}]`;
   const unit = UNITS[answer.kind];
   const head = `[${answer.kind}${unit ? `, ${unit}: ${answer.count}` : ""}, строк текста: ${total}]`;
   const more =
     end < total ? `\n… показаны строки ${start}–${end} из ${total}. Дальше: offset=${end + 1}` : "";
   return {
-    content: `${head}\n${body.join("\n")}${more}`,
+    content: `${head}\n${body.join("\n")}${shown}${more}`,
     metadata: {
       path: file.shown,
       lines: total,
@@ -157,6 +249,9 @@ export async function readDocument(
       to: end,
       document: { kind: answer.kind, count: answer.count },
     },
+    ...(images.length
+      ? { rawImages: images.map(({ data, width, height }) => ({ data, width, height })) }
+      : {}),
   };
 }
 

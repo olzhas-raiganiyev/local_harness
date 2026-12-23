@@ -168,8 +168,8 @@ export interface Harness {
 /** Сборка ядра: клиент модели + инструменты + хранилище + runner. Для CLI, демона и evals. */
 export async function openHarness(opts: HarnessOptions): Promise<Harness> {
   const model = opts.model ?? (await resolveLoadedModel(opts.baseUrl, opts.apiKey));
-  const contextWindow =
-    opts.contextWindow ?? (opts.client ? null : await loadedContextLength(opts.baseUrl, model, opts.apiKey));
+  const server = opts.client ? null : await loadedModel(opts.baseUrl, model, opts.apiKey);
+  const contextWindow = opts.contextWindow ?? server?.contextLength ?? null;
   const profile = profileFor(model);
   const reasoningEffort = opts.reasoningEffort
     ? normalizeReasoningEffort(opts.reasoningEffort)
@@ -191,6 +191,8 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       ...(opts.tools ? { enabled: opts.tools } : {}),
       ...(spillDir ? { spillDir } : {}),
       ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
+      ...(server?.vision !== undefined ? { vision: server.vision } : {}),
+      ...(opts.dbPath === ":memory:" ? {} : { imageDir: join(opts.dbPath, "..", "images") }),
       documentsEnv: opts.documentsEnv ?? join(defaultHarnessHome(), "python"),
       permissions: (cwd: string) =>
         loadRules(cwd, {
@@ -246,12 +248,22 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
   };
 }
 
-/** context_length загруженного экземпляра модели; null — сервер не ответил или модель не загружена. */
-async function loadedContextLength(baseUrl: string, model: string, apiKey?: string): Promise<number | null> {
+/**
+ * Окно загруженной модели и видит ли она картинки; null — сервер не ответил. Зрение известно только
+ * от LM Studio: другой сервер о нём молчит, и тогда пробуем (vision не задан).
+ */
+async function loadedModel(
+  baseUrl: string,
+  model: string,
+  apiKey?: string,
+): Promise<{ contextLength: number | null; vision?: boolean } | null> {
   try {
     const d = await discoverModels(baseUrl, apiKey ? { apiKey } : {});
     const m = d.models.find((x) => x.key === model || x.loaded.some((i) => i.id === model));
-    return m?.loaded.find((i) => i.contextLength)?.contextLength ?? null;
+    return {
+      contextLength: m?.loaded.find((i) => i.contextLength)?.contextLength ?? null,
+      ...(m && d.source === "lmstudio" ? { vision: m.capabilities.vision } : {}),
+    };
   } catch {
     return null;
   }

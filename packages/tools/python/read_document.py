@@ -1,9 +1,13 @@
-"""Документ → текст для read_file (P4-02): docx, xlsx, pptx, pdf.
+"""Документ → текст и картинки для read_file (P4-02, P4-03): docx, xlsx, pptx, pdf, png, jpg, heic…
 
 Запуск: python -I -B read_document.py <файл>. Ответ — одна строка JSON:
-{"text", "kind", "count"} или {"error"} с объяснением для модели. Процесс запускает воркер файловых
+{"text", "kind", "count", "scans"} или {"error"} с объяснением для модели; scans — строки текста, на месте
+которых страница-скан. С ключом --images [страницы…] ответ — {"images": [{data, width, height, …}]}: сама
+картинка или страницы PDF, уменьшенные для модели. Процесс запускает воркер файловых
 инструментов и передаёт ему свою песочницу: сети нет, писать вне рабочей папки нельзя.
 """
+import base64
+import io
 import json
 import resource
 import sys
@@ -17,6 +21,10 @@ MAX_TEXT = 4_000_000
 MAX_ROWS = 20_000
 MAX_COLUMNS = 100
 CPU_SECONDS = 60
+MAX_SOURCE_PIXELS = 100_000_000
+MAX_PIXELS = 1536 * 1088  # страница A4 — 1088×1536: мелкий текст ещё виден, ~1 600 токенов
+MAX_SIDE = 4096
+FEW_CHARS = 40  # меньше — на странице с рисунком текст не главный (штамп, номер страницы)
 
 
 class Refused(Exception):
@@ -28,6 +36,7 @@ class Text:
 
     def __init__(self):
         self.lines, self.size, self.full = [], 0, False
+        self.scans = {}  # номер строки (с 0) → страница, которую надо показать картинкой
 
     def add(self, line=""):
         if self.full:
@@ -276,15 +285,19 @@ def read_pptx(path):
 # ───────────────────────── pdf ─────────────────────────
 
 
-def read_pdf(path):
+def open_pdf(path):
     import pypdfium2 as pdfium
 
     try:
-        doc = pdfium.PdfDocument(path)
+        return pdfium.PdfDocument(path)
     except pdfium.PdfiumError as e:
         if "password" in str(e).lower():
             raise Refused("PDF защищён паролем. Попроси пользователя снять защиту.") from e
         raise
+
+
+def read_pdf(path):
+    doc = open_pdf(path)
     out = Text()
     total = len(doc)
     for n in range(total):
@@ -296,12 +309,81 @@ def read_pdf(path):
         text = words.get_text_bounded().replace("\ufffe\r\n", "").replace("\ufffe", "")
         lines = [t for x in text.splitlines() if (t := squeeze(x))]
         out.add(f"## Страница {n + 1} из {total}")
-        for t in lines or ["[на странице нет текста: вероятно, скан или рисунок]"]:
+        drawn = any(True for _ in page.get_objects(max_depth=3)) if not lines else has_picture(page)
+        scan = drawn and sum(map(len, lines)) < FEW_CHARS
+        if not lines:
+            lines = ["[на странице нет текста: вероятно, скан или рисунок]" if drawn else "[пустая страница]"]
+        if scan and not out.full:
+            out.scans[len(out.lines)] = n + 1
+        for t in lines:
             out.add(t)
         out.add()
         words.close()
         page.close()
     return out, "PDF", total
+
+
+def has_picture(page):
+    import pypdfium2.raw as raw
+
+    return any(True for _ in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=3))
+
+
+# ───────────────────────── картинки для модели ─────────────────────────
+
+
+def shrink(width, height):
+    """Во сколько раз уменьшить. Предел по площади: длинный снимок экрана остаётся читаемым."""
+    return min(1, (MAX_PIXELS / (width * height)) ** 0.5, MAX_SIDE / max(width, height))
+
+
+def encode(im, **extra):
+    from PIL import Image
+
+    k = shrink(*im.size)
+    if k < 1:
+        im = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.Resampling.LANCZOS)
+    if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+        rgba = im.convert("RGBA")
+        im = Image.new("RGB", rgba.size, "white")  # прозрачный фон иначе станет чёрным
+        im.paste(rgba, mask=rgba.getchannel("A"))
+    buf = io.BytesIO()
+    im.convert("RGB").save(buf, "JPEG", quality=88)
+    return {"data": base64.b64encode(buf.getvalue()).decode(), "width": im.width, "height": im.height, **extra}
+
+
+def picture(path):
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    import pi_heif
+
+    Image.MAX_IMAGE_PIXELS = None  # свой предел ниже, до распаковки
+    pi_heif.register_heif_opener()
+    try:
+        im = Image.open(path)
+    except UnidentifiedImageError as e:
+        raise Refused("Файл повреждён: это не картинка.") from e
+    with im:
+        size = im.size
+        if size[0] * size[1] > MAX_SOURCE_PIXELS:
+            raise Refused(f"Картинка слишком большая: {size[0]}×{size[1]}, предел {MAX_SOURCE_PIXELS // 10**6} Мп.")
+        frames = getattr(im, "n_frames", 1)
+        im.draft("RGB", tuple(int(x * shrink(*size)) for x in size))  # большой JPEG сразу читается мельче
+        im = ImageOps.exif_transpose(im)
+        if (im.width > im.height) != (size[0] > size[1]):
+            size = size[::-1]  # снимок был повёрнут меткой EXIF
+        return [encode(im, source=list(size), frames=frames)]
+
+
+def pages(path, numbers):
+    doc = open_pdf(path)
+    out = []
+    for n in numbers:
+        page = doc[n - 1]
+        width, height = page.get_size()
+        k = min((MAX_PIXELS / (width * height)) ** 0.5, MAX_SIDE / max(width, height))
+        out.append(encode(page.render(scale=k).to_pil(), page=n))
+        page.close()
+    return out
 
 
 # ───────────────────────── запуск ─────────────────────────
@@ -324,9 +406,11 @@ def check_zip(path):
         raise Refused(f"Документ слишком велик в распакованном виде (предел {MAX_UNPACKED // 2**20} МБ).")
 
 
-def main(path):
+def main(path, images=None):
     resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
     kind = Path(path).suffix.lower()
+    if images is not None:
+        return {"images": pages(path, [int(n) for n in images]) if kind == ".pdf" else picture(path)}
     if kind in ZIPPED:
         check_zip(path)
     elif kind != ".pdf":
@@ -334,14 +418,17 @@ def main(path):
     out, name, count = ZIPPED.get(kind, read_pdf)(path)
     while out.lines and not out.lines[-1]:
         out.lines.pop()
-    return {"text": "\n".join(out.lines), "kind": name, "count": count}
+    return {"text": "\n".join(out.lines), "kind": name, "count": count, "scans": sorted(out.scans.items())}
 
 
 if __name__ == "__main__":
     try:
-        answer = main(sys.argv[1])
+        flag = sys.argv[2:3] == ["--images"]
+        answer = main(sys.argv[1], sys.argv[3:] if flag else None)
     except Refused as e:
         answer = {"error": str(e)}
+    except ImportError:  # окружение старее скрипта
+        answer = {"error": "Чтение документов устарело. Попроси пользователя выполнить в терминале: harness docs install"}
     except Exception as e:  # чужой файл может быть испорчен как угодно
         answer = {"error": f"Файл повреждён или не читается ({type(e).__name__}: {squeeze(e)[:200]})."}
     sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace") + b"\n")

@@ -113,6 +113,17 @@ export const ToolCallItem = z.object({
   content: z.string().optional(),
   /** Канал metadata — для UI-карточки (exit code, число строк, превью). */
   metadata: z.record(z.string(), z.unknown()).optional(),
+  /** Картинки, которые модель увидела вместе с content: уменьшенные копии на диске (P4-03). */
+  images: z
+    .array(
+      z.object({
+        file: z.string().startsWith("/"),
+        width: z.number().int().positive(),
+        height: z.number().int().positive(),
+        tokens: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
   /** Вызов восстановлен ремонтом из текста. */
   repaired: z.boolean().optional(),
 });
