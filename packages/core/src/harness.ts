@@ -19,6 +19,7 @@ import {
   type PermissionRule,
   type Sandbox,
 } from "@harness/tools";
+import { Attachments } from "./attachments.js";
 import type { CompactionPolicy } from "./compaction.js";
 import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
 import type { MemoryOptions } from "./memory.js";
@@ -162,6 +163,8 @@ export interface Harness {
   contextWindow: number | null;
   /** git worktree тредов (P2-09). */
   worktrees: Worktrees;
+  /** Вложения сообщений (P4-07). */
+  attachments: Attachments;
   close(): Promise<void>;
 }
 
@@ -179,6 +182,11 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     new ChatCompletionsClient({ baseUrl: opts.baseUrl, ...(opts.apiKey ? { apiKey: opts.apiKey } : {}) });
   const spillDir =
     opts.spillDir ?? (opts.dbPath === ":memory:" ? undefined : join(opts.dbPath, "..", "tool-output"));
+  const attachments = new Attachments(
+    opts.dbPath === ":memory:"
+      ? join(tmpdir(), "harness", "attachments")
+      : join(opts.dbPath, "..", "attachments"),
+  );
   const snapshotOpts: SnapshotOptions | null =
     opts.snapshots === false
       ? null
@@ -190,6 +198,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     createToolHost({
       ...(opts.tools ? { enabled: opts.tools } : {}),
       ...(spillDir ? { spillDir } : {}),
+      attachmentDir: attachments.dir,
       ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
       ...(server?.vision !== undefined ? { vision: server.vision } : {}),
       ...(opts.dbPath === ":memory:"
@@ -238,6 +247,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     profile,
     reasoningEffort,
     contextWindow,
+    attachments,
     worktrees: new Worktrees({
       dir:
         opts.worktreesDir ??

@@ -32,6 +32,7 @@ export const bash = defineTool({
       timeoutMs: timeout,
       tempKey: env.threadId,
       ...(env.documentsEnv ? { documentsEnv: env.documentsEnv } : {}),
+      ...(env.readAllow ? { readAllow: env.readAllow } : {}),
       signal: env.signal,
       onOutput: env.onOutput,
     });

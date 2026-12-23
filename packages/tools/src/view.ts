@@ -70,7 +70,7 @@ export async function viewDocument(raw: string, first: number, o: ViewOptions): 
     const ext = extname(path).toLowerCase();
     // копию делает песочница: подменённая ссылка на чужой файл не откроется
     const source = join(temp.temp, `source${ext}`);
-    const copied = await run(`/bin/cp ${shellQuote(path)} ${shellQuote(source)}`, 30_000, [o.ws.root]);
+    const copied = await run(`/bin/cp ${shellQuote(path)} ${shellQuote(source)}`, 30_000, [o.ws.root, path]);
     if (copied.code !== 0) throw new ToolError(`Не удалось открыть ${shown}.`);
 
     let page = source;

@@ -1,6 +1,7 @@
-import { join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, shell, webContents } from "electron";
+import { basename, join } from "node:path";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, webContents } from "electron";
 import { devLaunch, ensureDaemon, packagedLaunch } from "./daemon.js";
+import { canPreview, PasteStore } from "./files.js";
 import { type OpenRequest, TerminalHost } from "./terminal.js";
 
 // Терминал (P2-10): shell'ы живут здесь, рендереру уходят только байты по каналу harness:term
@@ -54,13 +55,45 @@ ipcMain.handle("harness:pickFolder", async (e) => {
   return r.canceled ? null : (r.filePaths[0] ?? null);
 });
 
+// вложения и превью (P4-07)
+const pasted = new PasteStore(app.getPath("temp"));
+ipcMain.handle("harness:files:pick", async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const opts = {
+    title: "Файлы для агента",
+    properties: ["openFile", "multiSelections"] as Array<"openFile" | "multiSelections">,
+  };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled ? [] : r.filePaths;
+});
+ipcMain.handle("harness:files:paste", (_e, type: unknown, data: unknown) => pasted.save(type, data));
+ipcMain.handle("harness:files:thumbnail", async (_e, path: unknown, side: unknown) => {
+  if (!canPreview(path)) return null;
+  const px = Math.min(1024, Math.max(16, Number(side) || 160));
+  try {
+    const image = await nativeImage.createThumbnailFromPath(path, { width: px, height: px });
+    return image.isEmpty() ? null : image.toDataURL();
+  } catch {
+    return null; // миниатюры нет — в окне останется значок
+  }
+});
+ipcMain.handle("harness:files:preview", (e, path: unknown) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win || !canPreview(path)) return false;
+  win.previewFile(path, basename(path));
+  return true;
+});
+
 ipcMain.handle("harness:term:open", (e, req: OpenRequest) => terminals.open(e.sender.id, req));
 ipcMain.on("harness:term:write", (e, id: string, data: string) => terminals.write(e.sender.id, id, data));
 ipcMain.on("harness:term:resize", (e, id: string, cols: number, rows: number) =>
   terminals.resize(e.sender.id, id, cols, rows),
 );
 ipcMain.on("harness:term:close", (e, id: string) => terminals.close(e.sender.id, id));
-app.on("before-quit", () => terminals.dispose());
+app.on("before-quit", () => {
+  terminals.dispose();
+  pasted.dispose();
+});
 
 void app.whenReady().then(() => {
   createWindow();

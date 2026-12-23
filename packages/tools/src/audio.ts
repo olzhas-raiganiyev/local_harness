@@ -234,7 +234,7 @@ export async function mediaScript<T>(
       tempKey: key,
       signal: o.signal,
       onOutput: o.onOutput,
-      readAllow: [o.ws.root, env, documentsProject(), ...readAllow],
+      readAllow: [o.ws.root, path, env, documentsProject(), ...readAllow],
     });
     o.signal.throwIfAborted();
     if (r.timedOut) throw new ToolError("Запись не обработана за час. Раздели её на части через ffmpeg.");

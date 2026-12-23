@@ -355,6 +355,8 @@ button.wide {
 }
 
 .composer {
+  position: relative;
+  flex-wrap: wrap;
   border-top: 1px solid var(--line);
   padding: 12px 20px;
   display: flex;
@@ -815,4 +817,75 @@ button.wide {
 .memory-open {
   flex-shrink: 0;
   margin-top: auto;
+}
+
+/* Вложения и превью (P4-07) */
+.file-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.composer .file-chips {
+  flex-basis: 100%;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.msg.user .file-chips {
+  margin-top: 8px;
+}
+.file-chip {
+  position: relative;
+  display: inline-flex;
+}
+.file-chip-open {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 104px;
+  padding: 6px;
+  background: var(--card);
+  color: var(--text);
+}
+.file-chip-open img {
+  width: 90px;
+  height: 64px;
+  object-fit: contain;
+}
+.file-chip-icon {
+  height: 64px;
+  line-height: 64px;
+  font-size: 30px;
+}
+.file-chip-name {
+  width: 100%;
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-chip-x {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  border-radius: 9px;
+}
+.drop-hint {
+  position: absolute;
+  inset: 4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--accent);
+  pointer-events: none;
+}
+.tool .file-chips {
+  padding: 0 10px 10px;
 }

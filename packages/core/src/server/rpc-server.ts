@@ -14,6 +14,7 @@ import {
   ServerRequests,
   type Worktree,
 } from "@harness/protocol";
+import { AttachmentError } from "../attachments.js";
 import type { Harness } from "../harness.js";
 import type { MemoryFile, MemoryStore } from "../memory.js";
 import type { QuestionAnswer, QuestionRequest } from "../modes.js";
@@ -508,11 +509,17 @@ export class RpcServer {
         const p = this.params(method, raw);
         const thread = this.thread(p.threadId);
         if (thread.archived) throw new RpcError(ErrorCode.InvalidRequest, "Тред в архиве");
+        const attachments = p.attachments?.length
+          ? await this.h.attachments.take(p.attachments, thread.cwd).catch((e: unknown) => {
+              if (e instanceof AttachmentError) throw new RpcError(ErrorCode.InvalidRequest, e.message);
+              throw e;
+            })
+          : undefined;
         this.subscribe(conn, thread.id);
         return runner.submit(thread.id, {
           text: p.text,
           mode: p.mode,
-          ...(p.attachments ? { attachments: p.attachments } : {}),
+          ...(attachments ? { attachments } : {}),
         });
       }
       case "turn/interrupt": {

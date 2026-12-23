@@ -25,6 +25,7 @@ export {
   type Sandbox,
   whisperModel,
 } from "@harness/tools";
+export * from "./attachments.js";
 export * from "./harness.js";
 export * from "./history.js";
 export * from "./ids.js";

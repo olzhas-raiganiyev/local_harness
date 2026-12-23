@@ -60,6 +60,8 @@ export interface ToolHostOptions {
   outputLimit?: number;
   /** Куда сбрасывать полный вывод, если он обрезан; read_file может читать оттуда. */
   spillDir?: string;
+  /** Копии вложений пользователя (P4-07): читать может и bash, менять — никто. */
+  attachmentDir?: string;
   /** Подмножество инструментов (порядок всё равно фиксированный). */
   enabled?: string[];
   bashTimeoutMs?: number;
@@ -110,11 +112,12 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
     ...(opts.vision !== undefined ? { vision: opts.vision } : {}),
   };
   const imageDir = opts.imageDir ?? join(tmpdir(), "harness-images");
+  const readRoots = [opts.spillDir, opts.attachmentDir].filter((p) => p !== undefined);
   let pool: FileWorkerPool | null = null;
   const workers = () =>
     (pool ??= new FileWorkerPool({
       seatbelt: sandbox.kind === "seatbelt",
-      readAllow: [opts.spillDir, opts.documentsEnv].filter((p) => p !== undefined),
+      readAllow: [...readRoots, opts.documentsEnv].filter((p) => p !== undefined),
     }));
 
   const host: ToolHostHandle = {
@@ -140,7 +143,7 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
           def.name === "read_file" && parsed.data.view === true && isDocument(String(parsed.data.path));
         if (view) {
           // не в воркере: конвертеру нужна своя временная папка, а Quick Look не запускается в чужой песочнице
-          const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
+          const ws = await Workspace.open(ctx.cwd, readRoots);
           outcome = await viewDocument(String(parsed.data.path), Number(parsed.data.offset), {
             ws,
             sandbox,
@@ -149,7 +152,7 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
             ...(opts.soffice !== undefined ? { soffice: opts.soffice } : {}),
           });
         } else if (def.name === "read_file" && isMedia(String(parsed.data.path))) {
-          const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
+          const ws = await Workspace.open(ctx.cwd, readRoots);
           const range = { offset: Number(parsed.data.offset), limit: Number(parsed.data.limit) };
           const path = String(parsed.data.path);
           outcome = await (isVideo(path) ? readVideo : readAudio)(path, range, {
@@ -168,14 +171,21 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
               name: def.name,
               args: parsed.data,
               cwd: ctx.cwd,
-              readRoots: opts.spillDir ? [opts.spillDir] : [],
+              readRoots,
               ...documents,
             },
             ctx.signal,
           );
         } else {
-          const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
-          outcome = await def.run(parsed.data, { ...ctx, ws, sandbox, bashTimeoutMs, ...documents });
+          const ws = await Workspace.open(ctx.cwd, readRoots);
+          outcome = await def.run(parsed.data, {
+            ...ctx,
+            ws,
+            sandbox,
+            bashTimeoutMs,
+            ...documents,
+            ...(opts.attachmentDir ? { readAllow: [opts.attachmentDir] } : {}),
+          });
         }
       } catch (e) {
         if (ctx.signal.aborted) throw e;

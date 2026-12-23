@@ -1,5 +1,6 @@
 import type { ChatMessage, ContentPart, ToolCall } from "@harness/model";
 import type { Item } from "@harness/protocol";
+import { isStoredAttachment } from "./attachments.js";
 import type { HistoryEntry } from "./store/store.js";
 
 export const COMPACTION_PREFIX = "[Резюме предыдущей части разговора]";
@@ -19,6 +20,10 @@ export const PLACEHOLDER_IN_ARGS = /\[сокращено из \d+ симв\.\]|\
 
 export const IMAGE_PRUNED_NOTE =
   "[сжато: картинка убрана из контекста; если она снова нужна — повтори вызов]";
+
+/** Копию вложения агент менять не может: без подсказки малая модель тратит шаги на отказы. */
+export const ATTACHMENT_NOTE =
+  "[Файлы из attachments — только для чтения. Открой их через read_file; чтобы изменить — сначала скопируй в рабочую папку: cp в bash]";
 
 type CompactionEntry = Extract<Item, { type: "compaction" }>;
 
@@ -222,8 +227,9 @@ export function revertNote(item: Extract<Item, { type: "revert" }>): string {
 }
 
 function userText(item: Extract<Item, { type: "userMessage" }>): string {
-  const files = item.attachments?.length ? `\n\nВложения:\n${item.attachments.join("\n")}` : "";
-  return item.text + files;
+  if (!item.attachments?.length) return item.text;
+  const copies = item.attachments.some(isStoredAttachment) ? `\n${ATTACHMENT_NOTE}` : "";
+  return `${item.text}\n\nВложения:\n${item.attachments.join("\n")}${copies}`;
 }
 
 /**

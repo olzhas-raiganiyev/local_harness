@@ -1,5 +1,6 @@
 import type { AgentMode, ApprovalDecision, Item, TurnMode } from "@harness/protocol";
 import {
+  type ClipboardEvent,
   Fragment,
   type KeyboardEvent,
   lazy,
@@ -12,7 +13,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { addFiles, isVisual, resultFiles, shortPaths } from "./attachments.js";
 import type { HarnessStore, Snapshot } from "./connection.js";
+import { ipcErrorMessage } from "./errors.js";
+import { FileChip, TurnFiles } from "./Files.js";
 import { MemoryCard, MemoryPanel } from "./MemoryPanel.js";
 import { memoryCard } from "./memory.js";
 import { STATUS_LABEL as FILE_STATUS, initialReview, parseDiff, reviewReducer, totals } from "./review.js";
@@ -290,6 +294,8 @@ function Chat({ view, store }: { view: ThreadView; store: HarnessStore }) {
     }
     return new Map([...last].filter(([t]) => mutated.has(t)).map(([t, id]) => [id, t]));
   }, [view.order, view.items]);
+  // файлы показываем под последним изменившим папку ходом: «после» для него — текущая папка
+  const newest = [...lastOfTurn.values()].at(-1);
   return (
     <>
       <section className="timeline">
@@ -306,6 +312,9 @@ function Chat({ view, store }: { view: ThreadView; store: HarnessStore }) {
                 <button type="button" className="review-link" onClick={() => setReviewTurn(turnId)}>
                   ± Изменения хода
                 </button>
+              ) : null}
+              {turnId && done && turnId === newest ? (
+                <TurnFiles turnId={turnId} cwd={view.thread.cwd} store={store} />
               ) : null}
             </Fragment>
           );
@@ -328,6 +337,7 @@ function Chat({ view, store }: { view: ThreadView; store: HarnessStore }) {
         <ReviewPanel
           key={reviewTurn}
           turnId={reviewTurn}
+          cwd={view.thread.cwd}
           busy={Boolean(turn)}
           store={store}
           onClose={() => setReviewTurn(null)}
@@ -340,11 +350,13 @@ function Chat({ view, store }: { view: ThreadView; store: HarnessStore }) {
 /** Review-панель (P2-06): файлы хода, построчный diff, откат файла или всего хода. */
 function ReviewPanel({
   turnId,
+  cwd,
   busy,
   store,
   onClose,
 }: {
   turnId: string;
+  cwd: string;
   busy: boolean;
   store: HarnessStore;
   onClose: () => void;
@@ -367,7 +379,8 @@ function ReviewPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   const file = s.files.find((f) => f.path === s.selected);
-  const rows = useMemo(() => (file?.diff ? parseDiff(file.diff) : []), [file?.diff]);
+  const visual = Boolean(file && isVisual(file.path));
+  const rows = useMemo(() => (file?.diff && !visual ? parseDiff(file.diff) : []), [file?.diff, visual]);
   const sum = totals(s.files);
   const later = s.latest ? "" : "\n\nЭто не последний ход: более поздние правки этих файлов тоже пропадут.";
   const revert = async (paths?: string[]) => {
@@ -455,8 +468,15 @@ function ReviewPanel({
                     ↩ Откатить файл
                   </button>
                 </div>
-                {file.binary ? <div className="muted pad">Бинарный файл: построчного diff нет.</div> : null}
-                {!file.binary && rows.length === 0 ? (
+                {file.binary || visual ? (
+                  <div className="muted pad">
+                    {visual ? "Документ показан миниатюрой" : "Бинарный файл"}: построчного diff нет.
+                    {resultFiles([file], cwd).map((p) => (
+                      <FileChip key={p} path={p} />
+                    ))}
+                  </div>
+                ) : null}
+                {!file.binary && !visual && rows.length === 0 ? (
                   <div className="muted pad">Нет текстовых изменений.</div>
                 ) : null}
                 {rows.length ? (
@@ -476,7 +496,9 @@ function ReviewPanel({
                     </tbody>
                   </table>
                 ) : null}
-                {file.truncated ? <div className="muted pad">diff обрезан: файл слишком большой.</div> : null}
+                {file.truncated && !visual ? (
+                  <div className="muted pad">diff обрезан: файл слишком большой.</div>
+                ) : null}
               </>
             ) : null}
           </section>
@@ -490,7 +512,15 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
   const i = iv.item;
   switch (i.type) {
     case "userMessage":
-      return <UserMessage text={i.text} itemId={i.id} busy={Boolean(activeTurn(view))} store={store} />;
+      return (
+        <UserMessage
+          text={i.text}
+          files={i.attachments ?? []}
+          itemId={i.id}
+          busy={Boolean(activeTurn(view))}
+          store={store}
+        />
+      );
     case "snapshot":
       return null; // точка восстановления: видна через «Откатить сюда»
     case "revert":
@@ -567,11 +597,13 @@ function ItemCard({ iv, view, store }: { iv: ItemView; view: ThreadView; store: 
 
 function UserMessage({
   text,
+  files,
   itemId,
   busy,
   store,
 }: {
   text: string;
+  files: string[];
   itemId: string;
   busy: boolean;
   store: HarnessStore;
@@ -598,6 +630,13 @@ function UserMessage({
   return (
     <div className="msg user">
       {text}
+      {files.length ? (
+        <div className="file-chips">
+          {files.map((p) => (
+            <FileChip key={p} path={p} />
+          ))}
+        </div>
+      ) : null}
       <div className="msg-actions">
         <button
           type="button"
@@ -629,7 +668,7 @@ function shortArgs(args: string): string {
       a.pattern ??
       a.query ??
       (Array.isArray(a.todos) ? `${a.todos.length} шагов` : undefined);
-    return typeof v === "string" ? v : JSON.stringify(a);
+    return typeof v === "string" ? shortPaths(v) : JSON.stringify(a);
   } catch {
     return args;
   }
@@ -749,6 +788,14 @@ function ToolCard({ iv, item }: { iv: ItemView; item: Extract<Item, { type: "too
         {item.repaired ? <span className="badge">ремонт</span> : null}
       </summary>
       {out ? <pre className="pre output">{out}</pre> : null}
+      {item.images?.length ? (
+        <section className="file-chips" aria-label="Что увидела модель">
+          {item.images.map((im, k) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: картинки готового вызова не меняются
+            <FileChip key={k} path={im.file} name={`${im.width}×${im.height}`} />
+          ))}
+        </section>
+      ) : null}
     </details>
   );
 }
@@ -888,21 +935,90 @@ function Composer({
   mode: AgentMode;
 }) {
   const [text, setText] = useState("");
+  const [files, setFiles] = useState<string[]>([]);
+  const [sending, setSending] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const bridge = window.harness?.files;
+  const attach = useCallback((paths: string[]) => {
+    setFiles((have) => {
+      const r = addFiles(have, paths);
+      if (r.error) setTimeout(() => window.alert(r.error));
+      return r.files;
+    });
+  }, []);
+  /** Файл с диска — его путь; снимок экрана или картинка из браузера — байты во временный файл. */
+  const take = useCallback(
+    async (list: File[]) => {
+      if (!bridge) return;
+      try {
+        const paths: string[] = [];
+        for (const f of list)
+          paths.push(bridge.pathFor(f) || (await bridge.savePasted(f.type, await f.arrayBuffer())));
+        attach(paths);
+      } catch (e) {
+        window.alert(ipcErrorMessage(e));
+      }
+    },
+    [bridge, attach],
+  );
+  // перетаскивать можно в любое место окна; без отмены событий Chromium открыл бы файл вместо чата
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = disabled || !bridge ? "none" : "copy";
+      setDropping(!disabled && Boolean(bridge));
+    };
+    const leave = (e: DragEvent) => {
+      if (!e.relatedTarget) setDropping(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDropping(false);
+      if (!disabled) void take([...(e.dataTransfer?.files ?? [])]);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, [bridge, disabled, take]);
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const list = [...e.clipboardData.files];
+    if (!bridge || !list.length) return;
+    // Word и таблицы кладут рядом с текстом ещё и его картинку: тогда нужен текст
+    const onDisk = list.some((f) => bridge.pathFor(f));
+    if (!onDisk && e.clipboardData.getData("text/plain").trim()) return;
+    e.preventDefault();
+    void take(list);
+  };
   const draft = useSyncExternalStore(store.subscribe, () => store.getSnapshot().draft);
   useEffect(() => {
     if (draft === null) return;
     const d = store.takeDraft();
-    if (d !== null) setText(d);
+    if (d === null) return;
+    setText(d.text);
+    setFiles(d.files);
   }, [draft, store]);
   const send = async (mode: TurnMode) => {
     const t = text.trim();
-    if (!t) return;
+    if (!t || sending) return;
     setText("");
+    setFiles([]);
+    setSending(true); // копирование большого файла занимает время: второе сообщение не обгонит первое
     try {
-      await store.send(t, mode);
+      await store.send(t, mode, files);
     } catch (e) {
-      setText(t);
+      setText((now) => now || t);
+      setFiles(files);
       window.alert((e as Error).message);
+    } finally {
+      setSending(false);
     }
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -913,16 +1029,27 @@ function Composer({
   };
   return (
     <footer className="composer">
+      {dropping ? <div className="drop-hint">Отпусти, чтобы вложить файлы</div> : null}
+      {files.length ? (
+        <section className="file-chips" aria-label="Вложения">
+          {files.map((p) => (
+            <FileChip key={p} path={p} onRemove={() => setFiles((have) => have.filter((x) => x !== p))} />
+          ))}
+        </section>
+      ) : null}
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKey}
+        onPaste={onPaste}
         placeholder={
-          busy
-            ? "Уточнить по ходу (Enter) — агент учтёт на следующем шаге"
-            : mode === "plan"
-              ? "Что спланировать? Агент изучит код и запишет план, файлы не изменит"
-              : "Что сделать? (Enter — отправить, Shift+Enter — новая строка)"
+          files.length
+            ? "Что сделать с файлами?"
+            : busy
+              ? "Уточнить по ходу (Enter) — агент учтёт на следующем шаге"
+              : mode === "plan"
+                ? "Что спланировать? Агент изучит код и запишет план, файлы не изменит"
+                : "Что сделать? (Enter — отправить, Shift+Enter — новая строка)"
         }
         rows={3}
         disabled={disabled}
@@ -931,12 +1058,23 @@ function Composer({
       <div className="composer-actions">
         <ModeSwitch mode={mode} busy={busy} store={store} />
         <div className="composer-buttons">
+          {bridge ? (
+            <button
+              type="button"
+              disabled={disabled}
+              title="Вложить файлы: документы, картинки, звук, видео. Можно перетащить или вставить из буфера"
+              aria-label="Вложить файлы"
+              onClick={() => void bridge.pick().then(attach)}
+            >
+              📎
+            </button>
+          ) : null}
           {busy ? (
             <>
-              <button type="button" onClick={() => void send("steer")} disabled={!text.trim()}>
+              <button type="button" onClick={() => void send("steer")} disabled={!text.trim() || sending}>
                 Вмешаться
               </button>
-              <button type="button" onClick={() => void send("queue")} disabled={!text.trim()}>
+              <button type="button" onClick={() => void send("queue")} disabled={!text.trim() || sending}>
                 В очередь
               </button>
               <button type="button" className="danger" onClick={() => void store.interrupt()}>
@@ -948,7 +1086,7 @@ function Composer({
               type="button"
               className="primary"
               onClick={() => void send("queue")}
-              disabled={!text.trim() || disabled}
+              disabled={!text.trim() || disabled || sending}
             >
               Отправить
             </button>

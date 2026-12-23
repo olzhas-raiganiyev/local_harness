@@ -7,6 +7,7 @@ import {
   type Thread,
   type TurnMode,
 } from "@harness/protocol";
+import type { FilesBridge } from "./attachments.js";
 import { ipcErrorMessage } from "./errors.js";
 import {
   type ApprovalRequest,
@@ -35,6 +36,8 @@ export interface Bridge {
   pickFolder(): Promise<string | null>;
   /** Терминал (P2-10): shell в main-процессе Electron, не через демон. */
   terminal?: TermBridge;
+  /** Вложения и превью (P4-07). */
+  files?: FilesBridge;
 }
 
 declare global {
@@ -53,6 +56,8 @@ export interface Snapshot {
   views: Record<string, ThreadView>;
   /** Текст для поля ввода (после отката к сообщению — его текст). */
   draft: string | null;
+  /** Вложения того же сообщения (P4-07). */
+  draftFiles: string[];
   /** Растёт при правках памяти из UI: карточки «Запомнил» перечитывают свою отметку (P3-07). */
   memoryRev: number;
 }
@@ -76,6 +81,7 @@ export class HarnessStore {
     currentId: null,
     views: {},
     draft: null,
+    draftFiles: [],
     memoryRev: 0,
   };
   private readonly listeners = new Set<() => void>();
@@ -234,18 +240,29 @@ export class HarnessStore {
     await this.refreshThreads();
   }
 
-  async send(text: string, mode: TurnMode): Promise<void> {
+  async send(text: string, mode: TurnMode, attachments: string[] = []): Promise<void> {
     const id = this.snap.currentId;
     if (!id) return;
-    await this.need().request("turn/start", { threadId: id, text, mode });
+    await this.need().request("turn/start", {
+      threadId: id,
+      text,
+      mode,
+      ...(attachments.length ? { attachments } : {}),
+    });
   }
 
   /** Rewind (P2-05): файлы и история — к состоянию до элемента; текст сообщения — в поле ввода. */
   async rewind(itemId: string): Promise<string | undefined> {
     const id = this.snap.currentId;
     if (!id) return;
+    // после отката элемента в модели чата уже нет
+    const item = this.snap.views[id]?.items[itemId]?.item;
     const r = await this.need().request("thread/rewind", { threadId: id, itemId });
-    if (r.text !== undefined) this.set({ draft: r.text });
+    if (r.text !== undefined)
+      this.set({
+        draft: r.text,
+        draftFiles: item?.type === "userMessage" ? (item.attachments ?? []) : [],
+      });
     return r.warning;
   }
 
@@ -308,10 +325,11 @@ export class HarnessStore {
     this.set({ memoryRev: this.snap.memoryRev + 1 });
   }
 
-  takeDraft(): string | null {
-    const d = this.snap.draft;
-    if (d !== null) this.set({ draft: null });
-    return d;
+  takeDraft(): { text: string; files: string[] } | null {
+    const { draft, draftFiles } = this.snap;
+    if (draft === null) return null;
+    this.set({ draft: null, draftFiles: [] });
+    return { text: draft, files: draftFiles };
   }
 
   async interrupt(): Promise<void> {
