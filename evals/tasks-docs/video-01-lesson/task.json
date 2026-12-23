@@ -1,0 +1,33 @@
+{
+  "id": "video-01-lesson",
+  "category": "video",
+  "prompt": "lesson.mp4 — короткий видеоурок: часть сведений показана на экране, часть сказана голосом. Запиши в answer.json: {\"site\": \"адрес сайта\", \"code\": \"код участка\", \"password_from\": \"кто выдаёт пароль\", \"return_hours\": за сколько часов оформить возврат (число), \"max_rows\": лимит строк в накладной (число)}.",
+  "max_steps": 25,
+  "checks": [
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"site\"\\s*:\\s*\"(https?://)?sklad\\.example\\.com/?\""
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"code\"\\s*:\\s*\"(КР|KP)-4096\""
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "(?i)\"password_from\"\\s*:\\s*\"старш[а-я]+ смены\""
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"return_hours\"\\s*:\\s*2\\b"
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"max_rows\"\\s*:\\s*250\\b"
+    }
+  ]
+}

@@ -3,6 +3,17 @@ import { existsSync, globSync, readdirSync, readFileSync, realpathSync, statSync
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { runCommand, type Sandbox } from "@harness/core";
+import {
+  isHeading,
+  readDocx,
+  readPptx,
+  readXlsx,
+  type Sheet,
+  sheetRows,
+  unzip,
+  type Value,
+  wordErrorRate,
+} from "./office.js";
 
 /**
  * Детерминированные проверки результата задачи — перенос evals/runner/graders.py один в один.
@@ -221,9 +232,126 @@ export async function check(
       const hit = skillTexts(run.memoryDir).filter((t) => pyRegex(str(c.regex)).test(t));
       return { ok: hit.length === Number(c.n), info: `навыков с «${str(c.regex)}»: ${hit.length}` };
     }
+    // ── документы (набор docs, P4-01) ──
+    case "docx_equals": {
+      // весь документ: стиль и текст каждого блока, жирное — в **…**
+      const got = readDocx(readBytes(ws, str(c.path))).map((b) => `[${b.style}] ${b.text}`);
+      const want = strings(c.value);
+      const i = Math.max(
+        0,
+        [...want, ""].findIndex((w, k) => w !== (got[k] ?? "")),
+      );
+      const ok = got.length === want.length && want.every((w, k) => w === got[k]);
+      return { ok, info: ok ? "" : `блок ${i + 1}: ${repr(got[i] ?? null)} вместо ${repr(want[i] ?? null)}` };
+    }
+    case "docx_matches": {
+      const text = readDocx(readBytes(ws, str(c.path)))
+        .map((b) => b.text.replaceAll("**", ""))
+        .join("\n");
+      return { ok: pyRegex(str(c.regex)).test(text), info: `нет /${str(c.regex)}/: ${repr(text, 200)}` };
+    }
+    case "docx_headings": {
+      // заголовки именно стилем, а не жирным текстом; порядок важен, лишние допустимы
+      const got = readDocx(readBytes(ws, str(c.path)))
+        .filter(isHeading)
+        .map((b) => b.text.replaceAll("**", "").toLowerCase());
+      let from = 0;
+      const missing = strings(c.value).filter((w) => {
+        const i = got.findIndex((g, k) => k >= from && g.includes(w.toLowerCase()));
+        if (i >= 0) from = i + 1;
+        return i < 0;
+      });
+      return { ok: missing.length === 0, info: `нет ${JSON.stringify(missing)} в ${JSON.stringify(got)}` };
+    }
+    case "docx_table": {
+      const tables = readDocx(readBytes(ws, str(c.path))).filter((b) => b.style === "table");
+      const want = (c.value as string[][]).map((r) => r.join(" | ")).join("\n");
+      return {
+        ok: tables.some((t) => t.text.toLowerCase() === want.toLowerCase()),
+        info: `таблицы: ${JSON.stringify(tables.map((t) => t.text)).slice(0, 200)}`,
+      };
+    }
+    case "zip_has_sha": {
+      // картинка внутри документа цела
+      const hit = [...unzip(readBytes(ws, str(c.path))).values()].some((b) => sha256(b) === c.sha256);
+      return { ok: hit, info: "вложение потеряно или изменено" };
+    }
+    case "xlsx_sheets": {
+      const got = readXlsx(readBytes(ws, str(c.path))).map((s) => s.name);
+      return { ok: JSON.stringify(got) === JSON.stringify(c.value), info: `листы: ${JSON.stringify(got)}` };
+    }
+    case "xlsx_rows": {
+      const rows = sheetRows(sheetOf(ws, c));
+      const ok = approxEqual(rows, c.value, typeof c.tol === "number" ? c.tol : 0.005);
+      return { ok, info: `${str(c.sheet)}: ${JSON.stringify(rows).slice(0, 300)}` };
+    }
+    case "xlsx_cells": {
+      // точечно: значение, формула и формат числа
+      const s = sheetOf(ws, c);
+      const bad = Object.entries(c.cells as Record<string, CellWant>).filter(([ref, w]) => {
+        const cell = s.cells.get(ref);
+        return !(
+          (w.value === undefined || approxEqual(cell?.value ?? null, w.value, 0.005)) &&
+          (w.formula === undefined || pyRegex(w.formula).test((cell?.formula ?? "").replace(/[$\s]/g, ""))) &&
+          (w.format === undefined || cell?.format === w.format)
+        );
+      });
+      const got = bad.map(([ref]) => [ref, s.cells.get(ref) ?? null]);
+      return { ok: bad.length === 0, info: `${str(c.sheet)}: ${JSON.stringify(got).slice(0, 300)}` };
+    }
+    case "pptx_slides": {
+      // по одному описанию на слайд: title, body, notes — регулярные выражения
+      const slides = readPptx(readBytes(ws, str(c.path)));
+      const want = c.value as { title?: string; body?: string; notes?: string }[];
+      const bad = want.flatMap((w, i) => {
+        const s = slides[i];
+        const ok = (re: string | undefined, text: string) => re === undefined || pyRegex(re).test(text);
+        if (s?.title && ok(w.title, s.title) && ok(w.body, s.body.join("\n")) && ok(w.notes, s.notes))
+          return [];
+        return [`${i + 1}: ${JSON.stringify(s ?? null).slice(0, 150)}`];
+      });
+      const max = typeof c.max_body === "number" ? c.max_body : Number.POSITIVE_INFINITY;
+      const long = slides.flatMap((s, i) =>
+        s.body.length > max ? [`${i + 1}: строк ${s.body.length}`] : [],
+      );
+      return {
+        ok: slides.length === want.length && bad.length === 0 && long.length === 0,
+        info: `слайдов ${slides.length} из ${want.length}; ${[...bad, ...long].join("; ")}`,
+      };
+    }
+    case "max_words": {
+      const n = (readText(ws, str(c.path)) ?? "").match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
+      return { ok: n > 0 && n <= Number(c.n), info: `слов: ${n}` };
+    }
+    case "wer": {
+      const rate = wordErrorRate(readText(ws, str(c.path)) ?? "", str(c.text));
+      return { ok: rate <= Number(c.max), info: `ошибок по словам: ${Math.round(rate * 1000) / 10}%` };
+    }
     default:
       throw new Error(`Неизвестный тип проверки: ${c.type}`);
   }
+}
+
+interface CellWant {
+  value?: Value;
+  /** Регулярное выражение по формуле без `$` и пробелов. */
+  formula?: string;
+  format?: string;
+}
+
+const strings = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+
+function readBytes(ws: string, rel: string): Buffer {
+  const p = join(ws, rel);
+  if (!isFile(p)) throw new Error(`нет файла ${rel}`);
+  return readFileSync(p);
+}
+
+function sheetOf(ws: string, c: Check): Sheet {
+  const sheets = readXlsx(readBytes(ws, str(c.path)));
+  const s = sheets.find((x) => x.name === c.sheet);
+  if (!s) throw new Error(`нет листа ${str(c.sheet)}: ${JSON.stringify(sheets.map((x) => x.name))}`);
+  return s;
 }
 
 /** Тексты SKILL.md: папка skills лежит рядом с memory. */

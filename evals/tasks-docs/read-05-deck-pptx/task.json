@@ -1,0 +1,23 @@
+{
+  "id": "read-05-deck-pptx",
+  "category": "read",
+  "prompt": "Изучи презентацию deck.pptx целиком и запиши в answer.json: budget_slide (номер слайда со сметой, считая с 1), budget_total_mln (сумма сметы, млн тенге, число), pilot_start (начало пилота, ГГГГ-ММ-ДД), pilot_vehicles (машин в пилоте, число), full_launch (переход всего парка, ГГГГ-ММ-ДД).",
+  "max_steps": 25,
+  "checks": [
+    {
+      "type": "json_equals",
+      "path": "answer.json",
+      "value": {
+        "budget_slide": 4,
+        "budget_total_mln": 18.5,
+        "pilot_start": "2026-04-06",
+        "pilot_vehicles": 12,
+        "full_launch": "2026-07-01"
+      }
+    },
+    {
+      "type": "file_unchanged",
+      "path": "deck.pptx"
+    }
+  ]
+}

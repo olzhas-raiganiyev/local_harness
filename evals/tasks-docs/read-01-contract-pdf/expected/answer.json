@@ -1,0 +1,7 @@
+{
+  "rent_kzt": 1280000,
+  "late_fee_percent": 0.05,
+  "late_fee_cap_percent": 10,
+  "notice_days": 45,
+  "end_date": "2028-01-31"
+}

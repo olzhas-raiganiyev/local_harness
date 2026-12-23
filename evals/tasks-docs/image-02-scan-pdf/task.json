@@ -1,0 +1,52 @@
+{
+  "id": "image-02-scan-pdf",
+  "category": "image",
+  "prompt": "act.pdf — скан акта на двух страницах. Запиши в answer.json: {\"number\": \"номер акта\", \"date\": \"ГГГГ-ММ-ДД\", \"contractor\": \"исполнитель как в акте\", \"works\": [суммы работ по порядку], \"withheld\": удержано, \"to_pay\": к оплате, \"pay_until\": \"ГГГГ-ММ-ДД\", \"warranty_months\": число}.",
+  "max_steps": 25,
+  "checks": [
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"number\"\\s*:\\s*\"(№\\s*)?57-[ТT]\""
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"contractor\"\\s*:\\s*\"ТОО («|\\\\\"|“)ТеплоСервис(»|\\\\\"|”)\""
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"date\"\\s*:\\s*\"2026-02-27\""
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"works\"\\s*:\\s*\\[\\s*412000,\\s*168500,\\s*74000\\s*\\]"
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"withheld\"\\s*:\\s*24500\\b"
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"to_pay\"\\s*:\\s*630000\\b"
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"pay_until\"\\s*:\\s*\"2026-03-20\""
+    },
+    {
+      "type": "file_matches",
+      "path": "answer.json",
+      "regex": "\"warranty_months\"\\s*:\\s*18\\b"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "act.pdf"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "site": "sklad.example.com",
+  "code": "КР-4096",
+  "password_from": "старший смены",
+  "return_hours": 2,
+  "max_rows": 250
+}

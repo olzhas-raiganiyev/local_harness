@@ -1,0 +1,9 @@
+{
+  "department": "Продажи",
+  "overspend_kzt": 250000,
+  "total_fact_kzt": 16910000,
+  "within_budget": [
+    "Маркетинг",
+    "Склад"
+  ]
+}

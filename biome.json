@@ -10,6 +10,7 @@
       "!evals/tasks-v2",
       "!evals/tasks-v3",
       "!evals/tasks-memory",
+      "!evals/tasks-docs",
       "!evals/runs",
       "!evals/results",
       "!.local",

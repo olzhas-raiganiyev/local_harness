@@ -1,0 +1,89 @@
+{
+  "id": "make-02-resume-docx",
+  "category": "make",
+  "prompt": "Из заметок notes.txt сделай резюме resume.docx для Word. Сверху имя и контакты, затем разделы «Опыт работы», «Образование», «Навыки», «Языки» в этом порядке — заголовками со стилем заголовка, а не просто жирным текстом. Языки оформи таблицей с колонками «Язык» и «Уровень», порядок и уровни — как в заметках (родной, B2, B1). Ничего не выдумывай и не теряй.",
+  "max_steps": 25,
+  "checks": [
+    {
+      "type": "docx_headings",
+      "path": "resume.docx",
+      "value": [
+        "Опыт работы",
+        "Образование",
+        "Навыки",
+        "Языки"
+      ]
+    },
+    {
+      "type": "docx_table",
+      "path": "resume.docx",
+      "value": [
+        [
+          "Язык",
+          "Уровень"
+        ],
+        [
+          "Русский",
+          "родной"
+        ],
+        [
+          "Казахский",
+          "B2"
+        ],
+        [
+          "Английский",
+          "B1"
+        ]
+      ]
+    },
+    {
+      "type": "docx_matches",
+      "path": "resume.docx",
+      "regex": "Анна Лебедева"
+    },
+    {
+      "type": "docx_matches",
+      "path": "resume.docx",
+      "regex": "\\+7 700 000 00 17"
+    },
+    {
+      "type": "docx_matches",
+      "path": "resume.docx",
+      "regex": "anna\\.lebedeva@example\\.com"
+    },
+    {
+      "type": "docx_matches",
+      "path": "resume.docx",
+      "regex": "Степной мёд"
+    },
+    {
+      "type": "docx_matches",
+      "path": "resume.docx",
+      "regex": "4 час"
+    },
+    {
+      "type": "docx_matches",
+      "path": "resume.docx",
+      "regex": "Кровля Плюс"
+    },
+    {
+      "type": "docx_matches",
+      "path": "resume.docx",
+      "regex": "12 проект"
+    },
+    {
+      "type": "docx_matches",
+      "path": "resume.docx",
+      "regex": "Карагандинский технический университет"
+    },
+    {
+      "type": "docx_matches",
+      "path": "resume.docx",
+      "regex": "Power BI"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "notes.txt"
+    }
+  ]
+}

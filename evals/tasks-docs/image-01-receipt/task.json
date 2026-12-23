@@ -1,0 +1,49 @@
+{
+  "id": "image-01-receipt",
+  "category": "image",
+  "prompt": "На receipt.png фото чека. Запиши его в answer.json: {\"number\": \"номер чека как напечатан\", \"date\": \"ГГГГ-ММ-ДД\", \"items\": [{\"name\": \"как в чеке\", \"qty\": число, \"sum\": число}], \"discount\": скидка положительным числом, \"total\": к оплате}. Порядок товаров — как в чеке.",
+  "max_steps": 25,
+  "checks": [
+    {
+      "type": "json_equals",
+      "path": "answer.json",
+      "value": {
+        "number": "003817",
+        "date": "2026-02-14",
+        "items": [
+          {
+            "name": "Молоко 3,2 %",
+            "qty": 2,
+            "sum": 1080
+          },
+          {
+            "name": "Хлеб ржаной",
+            "qty": 1,
+            "sum": 310
+          },
+          {
+            "name": "Сыр «Голландский»",
+            "qty": 1,
+            "sum": 2890
+          },
+          {
+            "name": "Яблоки, кг",
+            "qty": 3,
+            "sum": 2340
+          },
+          {
+            "name": "Чай чёрный",
+            "qty": 1,
+            "sum": 1450
+          }
+        ],
+        "discount": 353,
+        "total": 7717
+      }
+    },
+    {
+      "type": "file_unchanged",
+      "path": "receipt.png"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "id": "read-02-report-pdf",
+  "category": "read",
+  "prompt": "Сделай краткое изложение отчёта report.pdf для руководителя в файле summary.md: выручка за год и её рост в процентах, главный риск с цифрой, решение совета директоров с суммой и сроком. Не больше 120 слов, на русском.",
+  "max_steps": 25,
+  "checks": [
+    {
+      "type": "max_words",
+      "path": "summary.md",
+      "n": 120
+    },
+    {
+      "type": "file_matches",
+      "path": "summary.md",
+      "regex": "486"
+    },
+    {
+      "type": "file_matches",
+      "path": "summary.md",
+      "regex": "18\\s*%|18 процент"
+    },
+    {
+      "type": "file_matches",
+      "path": "summary.md",
+      "regex": "(?i)тар"
+    },
+    {
+      "type": "file_matches",
+      "path": "summary.md",
+      "regex": "82\\s*%|82 процент"
+    },
+    {
+      "type": "file_matches",
+      "path": "summary.md",
+      "regex": "40\\s*(млн|миллион)"
+    },
+    {
+      "type": "file_matches",
+      "path": "summary.md",
+      "regex": "(?i)1 октября|01\\.10|2026-10-01|начала октября"
+    },
+    {
+      "type": "file_unchanged",
+      "path": "report.pdf"
+    }
+  ]
+}

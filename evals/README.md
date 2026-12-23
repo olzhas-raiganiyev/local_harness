@@ -19,9 +19,12 @@ evals/
 ├── tasks-v3/<id>/           # набор v3: 6 задач на 30+ шагов (max_steps 60), проверка компакции
 ├── builders/build_memory.py # сборщик набора memory
 ├── tasks-memory/<id>/       # набор memory: 8 задач из 2–3 сессий с общей памятью
+├── builders/build_docs.py   # сборщик набора docs (uv run, macOS)
+├── tasks-docs/<id>/         # набор docs: 15 задач с документами, картинками, звуком и видео
 ├── tasks/<id>/
 │   ├── task.json            # id, category, prompt, checks
 │   ├── fixture/             # исходное состояние рабочей папки
+│   ├── setup.sh             # необязательно: досоздаёт файлы, которых нет в git (звук, видео)
 │   └── solve.sh             # эталонное решение (только для самопроверки)
 ├── results/                 # отчёты прогонов (вне git)
 ├── runs/                    # рабочие папки и трейсы (вне git)
@@ -46,6 +49,7 @@ HARNESS_BASE_URL=http://localhost:1235/v1 node apps/cli/dist/main.js eval --effo
 
 Набор v3 (30+ шагов, P2-02): `harness eval --set v3`, с эмуляцией малого окна — `harness eval --set v3 --context 16384` (промпт больше окна → `context_overflow`). Пересобрать: `python3 -I evals/builders/build_v3.py`. Результаты — `docs/evals/v3.md`.
 Набор memory (несколько сессий подряд, P3-01): `harness eval --set memory --parallel 4`. Пересобрать: `python3 -I evals/builders/build_memory.py`. Результаты — `docs/evals/memory.md`.
+Набор docs (документы, картинки, звук, видео, P4-01): `harness eval --set docs --parallel 3`. Пересобрать: `uv run evals/builders/build_docs.py`. Результаты — `docs/evals/docs.md`.
 Маски задач: `harness eval "code-*" "sec-*"`. Отложенный набор: `--holdout`. Параллельно: `--parallel 2`. Токен LM Studio: env `LMSTUDIO_API_KEY`.
 Отчёты: `evals/results/harness-<модель>-<effort>-<время>.json|md`; трейсы задач (события JSONL + оценка): `evals/runs/<время>/<задача>/`.
 

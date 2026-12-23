@@ -1,0 +1,25 @@
+{
+  "id": "read-04-budget-xlsx",
+  "category": "read",
+  "prompt": "В budget.xlsx план и факт расходов отделов. Запиши в answer.json: department (отдел с самым большим перерасходом в тенге), overspend_kzt (его перерасход, число), total_fact_kzt (весь факт, число), within_budget (отделы без перерасхода, список по алфавиту).",
+  "max_steps": 25,
+  "checks": [
+    {
+      "type": "json_equals",
+      "path": "answer.json",
+      "value": {
+        "department": "Продажи",
+        "overspend_kzt": 250000,
+        "total_fact_kzt": 16910000,
+        "within_budget": [
+          "Маркетинг",
+          "Склад"
+        ]
+      }
+    },
+    {
+      "type": "file_unchanged",
+      "path": "budget.xlsx"
+    }
+  ]
+}

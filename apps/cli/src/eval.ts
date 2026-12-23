@@ -17,7 +17,8 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
   --set <имя>          набор: v1 — evals/tasks (24 простые), v2 — evals/tasks-v2 (12 длинных, 10–30 шагов),
                        v3 — evals/tasks-v3 (30+ шагов, проверка компакции),
                        memory — evals/tasks-memory (несколько сессий подряд с общей памятью),
-                       skills — evals/tasks-skills (то же, проверяются навыки SKILL.md)
+                       skills — evals/tasks-skills (то же, проверяются навыки SKILL.md),
+                       docs — evals/tasks-docs (документы, картинки, звук, видео)
   --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow);
                        по умолчанию окно — context_length загруженной модели
   --no-compact         без компакции (базовая линия для сравнения)
@@ -44,6 +45,7 @@ export const SETS: Record<string, string> = {
   v3: "tasks-v3",
   memory: "tasks-memory",
   skills: "tasks-skills",
+  docs: "tasks-docs",
 };
 
 export interface EvalDeps {

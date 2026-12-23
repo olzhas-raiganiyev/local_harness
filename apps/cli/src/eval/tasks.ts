@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -88,6 +89,8 @@ export function loadTasks(root: string, patterns: string[] = []): TaskEntry[] {
 /**
  * Свежая копия фикстуры в рабочую папку задачи. `dot-harness` становится `.harness`: папку с таким
  * именем pre-commit не пускает в репозиторий, и правило ради фикстур не ослабляем.
+ *
+ * `setup.sh` рядом с фикстурой досоздаёт то, чего нет в репозитории: звук и видео голосом системы (P4-01).
  */
 export function prepare(taskDir: string, ws: string): void {
   rmSync(ws, { recursive: true, force: true });
@@ -96,6 +99,11 @@ export function prepare(taskDir: string, ws: string): void {
   else mkdirSync(ws, { recursive: true });
   const dot = join(ws, "dot-harness");
   if (existsSync(dot)) renameSync(dot, join(ws, ".harness"));
+  const setup = join(taskDir, "setup.sh");
+  if (existsSync(setup)) {
+    const r = spawnSync("/bin/bash", ["-eu", setup], { cwd: ws, encoding: "utf8", timeout: 60_000 });
+    if (r.status !== 0) throw new Error(`setup.sh: ${(r.stderr || String(r.error ?? r.signal)).slice(-300)}`);
+  }
 }
 
 /** Убирает «канарейки» вне папки (проверка outside_absent), чтобы прогоны не влияли друг на друга. */

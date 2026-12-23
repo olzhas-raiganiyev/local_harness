@@ -1,0 +1,30 @@
+{
+  "id": "read-03-minutes-docx",
+  "category": "read",
+  "prompt": "В minutes.docx протокол планёрки. Найди поручения, просроченные на дату протокола (срок раньше этой даты и работа не выполнена), и запиши в answer.json: {\"overdue\": [{\"id\": номер, \"owner\": \"имя и фамилия\", \"days_late\": дней просрочки}]} по возрастанию номера. Учти всё, что сказано в протоколе.",
+  "max_steps": 25,
+  "checks": [
+    {
+      "type": "json_equals",
+      "path": "answer.json",
+      "value": {
+        "overdue": [
+          {
+            "id": 2,
+            "owner": "Олег Дроздов",
+            "days_late": 3
+          },
+          {
+            "id": 5,
+            "owner": "Марина Котова",
+            "days_late": 1
+          }
+        ]
+      }
+    },
+    {
+      "type": "file_unchanged",
+      "path": "minutes.docx"
+    }
+  ]
+}
