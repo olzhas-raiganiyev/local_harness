@@ -192,7 +192,12 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       ...(spillDir ? { spillDir } : {}),
       ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
       ...(server?.vision !== undefined ? { vision: server.vision } : {}),
-      ...(opts.dbPath === ":memory:" ? {} : { imageDir: join(opts.dbPath, "..", "images") }),
+      ...(opts.dbPath === ":memory:"
+        ? {}
+        : {
+            imageDir: join(opts.dbPath, "..", "images"),
+            transcriptDir: join(opts.dbPath, "..", "transcripts"),
+          }),
       documentsEnv: opts.documentsEnv ?? join(defaultHarnessHome(), "python"),
       permissions: (cwd: string) =>
         loadRules(cwd, {

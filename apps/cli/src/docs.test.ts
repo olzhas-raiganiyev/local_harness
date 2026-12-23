@@ -45,3 +45,36 @@ it("install: только закреплённые версии и своя па
   expect(await docsCommand(["install"], { io, env, exec: async () => 2 })).toBe(1);
   await expect(docsCommand(["wat"], { io, env })).rejects.toThrow("Неизвестная команда");
 });
+
+it("--audio: библиотеки и модель; простое обновление звук не удаляет", async () => {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "uv"), "");
+  const env = { HARNESS_HOME: join(dir, "home"), PATH: bin, HOME: dir };
+  const python = join(dir, "home", "python");
+  const calls: string[][] = [];
+  const exec = async (file: string, args: string[]) => {
+    calls.push([file, ...args]);
+    mkdirSync(join(python, "bin"), { recursive: true });
+    writeFileSync(join(python, "bin", "python"), "");
+    if (args.some((a) => a.endsWith("fetch_whisper.py"))) {
+      writeFileSync(join(dir, "weights.safetensors"), "");
+      writeFileSync(join(python, "whisper.json"), JSON.stringify({ model: dir }));
+    }
+    return 0;
+  };
+  const io = captureIo();
+  expect(await docsCommand(["install", "--audio"], { io, env, exec, appleSilicon: false })).toBe(1);
+  expect(calls).toEqual([]);
+  expect(await docsCommand(["install"], { io, env, exec })).toBe(0);
+  expect(calls.flat()).not.toContain("audio");
+  expect(await docsCommand(["install", "--audio"], { io, env, exec, appleSilicon: true })).toBe(0);
+  expect(calls[1]).toContain("audio");
+  expect(calls).toHaveLength(3);
+  expect(await docsCommand(["install"], { io, env, exec })).toBe(0);
+  expect(calls[3]).toContain("audio");
+  // сбой загрузки модели не выдаём за успех
+  writeFileSync(join(python, "whisper.json"), "{}");
+  const broken = async (f: string, a: string[]) => (a.at(-1)?.endsWith(".py") ? 1 : exec(f, a));
+  expect(await docsCommand(["install", "--audio"], { io, env, exec: broken, appleSilicon: true })).toBe(1);
+});

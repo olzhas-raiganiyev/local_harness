@@ -102,7 +102,10 @@ export async function viewDocument(raw: string, first: number, o: ViewOptions): 
       RENDER_MS,
       [env, documentsProject()],
     );
-    const { images, total, error } = await readAnswer(answer, r.output);
+    const { images, total, error } = await readAnswer<{
+      images?: PageImage[];
+      total?: number | null;
+    }>(answer, r.output, "показать документ");
     if (error !== undefined) throw new ToolError(error);
     if (!images?.length) throw new ToolError("В документе нет страниц.");
     const last = first + images.length - 1;
@@ -144,10 +147,12 @@ function quickLook(source: string, out: string, signal: AbortSignal): Promise<st
   });
 }
 
-async function readAnswer(
+/** Ответ скрипта из временной папки. */
+export async function readAnswer<T>(
   file: string,
   output: string,
-): Promise<{ images?: PageImage[]; total?: number | null; error?: string }> {
+  what: string,
+): Promise<T & { error?: string }> {
   try {
     // файл писал разбор чужого документа: ссылку вместо него не открываем
     const fh = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -157,6 +162,6 @@ async function readAnswer(
       await fh.close();
     }
   } catch {
-    throw new ToolError(`Не удалось показать документ: ${output.trim().slice(-300) || "нет ответа"}`);
+    throw new ToolError(`Не удалось ${what}: ${output.trim().slice(-300) || "нет ответа"}`);
   }
 }

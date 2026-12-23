@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ApprovalAction } from "@harness/protocol";
+import { isAudio, readAudio } from "./audio.js";
 import { describeIssues, type ToolDef, toolSchema } from "./define.js";
 import { imageTokens, isDocument } from "./documents.js";
 import {
@@ -80,6 +81,8 @@ export interface ToolHostOptions {
   soffice?: string | null;
   /** Куда складывать уменьшенные копии картинок (P4-03). По умолчанию — во временной папке. */
   imageDir?: string;
+  /** Где хранить расшифровки звука (P4-05). По умолчанию — во временной папке. */
+  transcriptDir?: string;
 }
 
 export interface ToolHostHandle extends ToolHostLike {
@@ -143,6 +146,18 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
             signal: ctx.signal,
             ...documents,
             ...(opts.soffice !== undefined ? { soffice: opts.soffice } : {}),
+          });
+        } else if (def.name === "read_file" && isAudio(String(parsed.data.path))) {
+          const ws = await Workspace.open(ctx.cwd, opts.spillDir ? [opts.spillDir] : []);
+          const range = { offset: Number(parsed.data.offset), limit: Number(parsed.data.limit) };
+          outcome = await readAudio(String(parsed.data.path), range, {
+            ws,
+            sandbox,
+            signal: ctx.signal,
+            threadId: ctx.threadId,
+            onOutput: ctx.onOutput,
+            dir: opts.transcriptDir ?? join(tmpdir(), "harness-transcripts"),
+            ...(opts.documentsEnv ? { documentsEnv: opts.documentsEnv } : {}),
           });
         } else if (useWorker && FILE_TOOL_NAMES.has(def.name)) {
           outcome = await workers().run(

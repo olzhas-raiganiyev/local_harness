@@ -9,8 +9,10 @@ import {
   ENV_MARK,
   type EnvState,
   envPython,
+  findFfmpeg,
   harnessHome,
   lockHash,
+  whisperModel,
 } from "@harness/core";
 import { type Env, type Io, UsageError } from "./config.js";
 
@@ -18,13 +20,23 @@ export const DOCS_HELP = `harness docs [команда]   — чтение и с
 
   harness docs            установлено ли
   harness docs install    установить или обновить окружение Python в $HARNESS_HOME/python
-                          (около 60 МБ с pypi.org; нужен uv, при необходимости он скачает Python 3.12)`;
+                          (около 60 МБ с pypi.org; нужен uv, при необходимости он скачает Python 3.12)
+  harness docs install --audio
+                          ещё и расшифровка звука: +0,5 ГБ библиотек и модель Whisper 1,6 ГБ
+                          с huggingface.co, если её ещё нет в кэше; нужен ffmpeg и Mac на Apple Silicon`;
 
 const STATES: Record<EnvState, string> = {
   ready: "Чтение документов установлено",
   outdated: "Чтение документов устарело, обнови: harness docs install",
   missing: "Чтение документов не установлено: harness docs install",
 };
+
+function audioState(dir: string): string {
+  if (!whisperModel(dir)) return "Расшифровка звука не установлена: harness docs install --audio";
+  return findFfmpeg()
+    ? "Расшифровка звука установлена"
+    : "Расшифровка звука установлена, но нет ffmpeg: brew install ffmpeg";
+}
 
 /** uv из PATH или обычных мест: у приложения из Dock PATH короткий. */
 export function findUv(env: Env, exists: (p: string) => boolean = existsSync): string | null {
@@ -49,6 +61,7 @@ export interface DocsDeps {
   env: Env;
   /** Подмена запуска uv (тесты). */
   exec?: (file: string, args: string[], env: Env) => Promise<number>;
+  appleSilicon?: boolean;
 }
 
 const execInherit = (file: string, args: string[], env: Env) =>
@@ -62,7 +75,7 @@ export async function docsCommand(argv: string[], deps: DocsDeps): Promise<numbe
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { help: { type: "boolean", short: "h" } },
+    options: { help: { type: "boolean", short: "h" }, audio: { type: "boolean" } },
   });
   const { io, env } = deps;
   if (values.help) {
@@ -76,6 +89,7 @@ export async function docsCommand(argv: string[], deps: DocsDeps): Promise<numbe
   if (cmd === "status") {
     const state = documentsEnvState(dir);
     io.out(`${STATES[state]} (${dir})\n`);
+    if (state !== "missing") io.out(`${audioState(dir)}\n`);
     return state === "ready" ? 0 : 1;
   }
   const uv = findUv(env);
@@ -83,11 +97,18 @@ export async function docsCommand(argv: string[], deps: DocsDeps): Promise<numbe
     io.err("Нужен uv: установи его командой `brew install uv` и повтори harness docs install.\n");
     return 1;
   }
+  // звук уже стоит — простое обновление его не удаляет
+  const audio = Boolean(values.audio) || whisperModel(dir) !== null;
+  if (values.audio && !(deps.appleSilicon ?? (process.platform === "darwin" && process.arch === "arm64"))) {
+    io.err("Расшифровка звука работает только на Mac с Apple Silicon.\n");
+    return 1;
+  }
   const project = documentsProject();
-  const code = await (deps.exec ?? execInherit)(
+  const exec = deps.exec ?? execInherit;
+  const code = await exec(
     uv,
     // только закреплённые версии из uv.lock с проверкой хэшей; папку приложения не трогаем
-    ["sync", "--frozen", "--no-dev", "--project", project],
+    ["sync", "--frozen", "--no-dev", ...(audio ? ["--extra", "audio"] : []), "--project", project],
     { ...env, UV_PROJECT_ENVIRONMENT: dir, VIRTUAL_ENV: undefined },
   );
   if (code !== 0 || !existsSync(envPython(dir))) {
@@ -96,5 +117,13 @@ export async function docsCommand(argv: string[], deps: DocsDeps): Promise<numbe
   }
   writeFileSync(join(dir, ENV_MARK), `${lockHash(project)}\n`);
   io.out(`${STATES.ready} (${dir})\n`);
+  if (audio) {
+    const got = await exec(envPython(dir), ["-I", "-B", join(project, "fetch_whisper.py")], env);
+    if (got !== 0 || !whisperModel(dir)) {
+      io.err("Не удалось скачать модель Whisper. Повтори: harness docs install --audio\n");
+      return 1;
+    }
+    io.out(`${audioState(dir)}\n`);
+  }
   return 0;
 }

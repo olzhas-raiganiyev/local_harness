@@ -15,5 +15,11 @@ dependencies = [
   "reportlab==5.2.0",
 ]
 
+[project.optional-dependencies]
+# распознавание речи; только Apple Silicon
+audio = ["mlx-whisper==0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
 [tool.uv]
 package = false
+# torch нужен mlx-whisper только для конвертации весов, а весит сотни мегабайт
+override-dependencies = ["torch; sys_platform == 'never'"]

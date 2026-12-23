@@ -20,7 +20,7 @@ const TIMEOUT_MS = 90_000;
 /** Длинный абзац переносится, а не обрезается: в документе строка — это целый абзац. */
 const WRAP = 400;
 /** Страница ответа целиком влезает в лимит инструмента: иначе из середины пропал бы текст. */
-const PAGE_CHARS = DEFAULT_OUTPUT_LIMIT - 400;
+export const PAGE_CHARS = DEFAULT_OUTPUT_LIMIT - 400;
 
 /** Имя файла в окружении: из какого uv.lock оно собрано. */
 export const ENV_MARK = "harness-lock.sha256";

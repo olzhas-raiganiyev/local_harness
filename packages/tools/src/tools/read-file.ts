@@ -10,8 +10,8 @@ const MAX_LINE = 500;
 export const readFile = defineTool({
   name: "read_file",
   description:
-    "Прочитать файл: текст, PDF, Word (docx), Excel (xlsx), PowerPoint (pptx), картинку (png, jpg, heic). " +
-    "Возвращает строки с номерами, картинку и скан — изображением; " +
+    "Прочитать файл: текст, PDF, Word (docx), Excel (xlsx), PowerPoint (pptx), картинку (png, jpg, heic), звук (m4a, mp3, wav). " +
+    "Возвращает строки с номерами, картинку и скан — изображением, звук — расшифровкой речи с метками времени; " +
     "длинный файл читай частями через offset/limit. " +
     "view: true — страницы PDF, Word, Excel и PowerPoint картинками: проверить, как выглядит документ. " +
     'Пример: {"path": "/ws/src/app.py"}. Пример с диапазоном: {"path": "/ws/src/app.py", "offset": 201, "limit": 100}',

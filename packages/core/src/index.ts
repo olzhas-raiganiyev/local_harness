@@ -18,10 +18,12 @@ export {
   ENV_MARK,
   type EnvState,
   envPython,
+  findFfmpeg,
   lockHash,
   noSandbox,
   runCommand,
   type Sandbox,
+  whisperModel,
 } from "@harness/tools";
 export * from "./harness.js";
 export * from "./history.js";
