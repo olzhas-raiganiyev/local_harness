@@ -1,6 +1,6 @@
 import { basename, join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell, webContents } from "electron";
-import { devLaunch, ensureDaemon, packagedLaunch } from "./daemon.js";
+import { type DaemonConn, devLaunch, ensureDaemon, packagedLaunch } from "./daemon.js";
 import { canPreview, PasteStore } from "./files.js";
 import { type OpenRequest, TerminalHost } from "./terminal.js";
 
@@ -48,7 +48,27 @@ function createWindow(): BrowserWindow {
 
 // собранный .app запускает демон своим Node (Electron в режиме node), из монорепо — системным
 const launch = app.isPackaged ? packagedLaunch(process.resourcesPath, process.execPath) : devLaunch();
-ipcMain.handle("harness:connection", () => ensureDaemon(launch));
+// окно спрашивает адрес и при переподключении: вопрос о старой версии — один на всех
+let connecting: Promise<DaemonConn> | undefined;
+ipcMain.handle("harness:connection", () => {
+  connecting ??= ensureDaemon(launch, undefined, askReplace).finally(() => {
+    connecting = undefined;
+  });
+  return connecting;
+});
+
+async function askReplace(): Promise<boolean> {
+  const r = await dialog.showMessageBox({
+    type: "question",
+    message: "Работает фоновый процесс от другой версии Local Harness",
+    detail:
+      "Новые возможности появятся после его перезапуска. Если агент сейчас выполняет задачу, она прервётся. Переписка сохранится.",
+    buttons: ["Перезапустить", "Не сейчас"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return r.response === 0;
+}
 ipcMain.handle("harness:pickFolder", async (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   const opts = {

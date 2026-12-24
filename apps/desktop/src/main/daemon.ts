@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +16,8 @@ export interface DaemonConn {
 
 interface DaemonFile extends DaemonConn {
   pid: number;
+  /** Нет у сборок до BUG-034. */
+  build?: string;
 }
 
 export function harnessHome(): string {
@@ -30,14 +33,52 @@ function alive(pid: number): boolean {
   }
 }
 
-export function readDaemon(home = harnessHome()): DaemonConn | null {
+function daemonFile(home: string): DaemonFile | null {
   try {
     const d = JSON.parse(readFileSync(join(home, "daemon.json"), "utf8")) as DaemonFile;
-    return alive(d.pid) ? { url: d.url, ticket: d.ticket } : null;
+    return alive(d.pid) ? d : null;
   } catch {
     return null;
   }
 }
+
+export function readDaemon(home = harnessHome()): DaemonConn | null {
+  const d = daemonFile(home);
+  return d && { url: d.url, ticket: d.ticket };
+}
+
+/** Отпечаток CLI: тот же расчёт демон пишет в daemon.json. */
+export function buildOf(cli: string): string {
+  return createHash("sha256").update(readFileSync(cli)).digest("hex").slice(0, 16);
+}
+
+/**
+ * Pid демона другой версии (BUG-034): окно новой сборки молча работало бы со старым ядром.
+ * Команду процесса сверяем: после падения демона его pid мог достаться чужой программе.
+ */
+export function staleDaemon(cli: string, home = harnessHome()): number | null {
+  const d = daemonFile(home);
+  if (!d || !existsSync(cli) || d.build === buildOf(cli)) return null;
+  try {
+    const cmd = execFileSync("/bin/ps", ["-p", String(d.pid), "-o", "command="], { encoding: "utf8" }).trim();
+    return /\.m?js daemon\b/.test(cmd) ? d.pid : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Мягкая остановка: демон сам закрывает ходы и базу. Силой не завершаем. */
+async function stopDaemon(pid: number, timeoutMs = 10_000): Promise<void> {
+  process.kill(pid, "SIGTERM");
+  const until = Date.now() + timeoutMs;
+  while (alive(pid)) {
+    if (Date.now() > until) throw new Error(`Прежний фоновый процесс (pid ${pid}) не остановился`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Демоны другой версии, которые человек решил оставить: второй раз не спрашиваем. */
+const kept = new Set<number>();
 
 /** CLI из монорепо: apps/desktop/dist/main → apps/cli/dist/main.js. Переопределяется HARNESS_CLI. */
 export function cliPath(): string {
@@ -71,8 +112,15 @@ export function packagedLaunch(resourcesPath: string, execPath: string): DaemonL
 export async function ensureDaemon(
   launch: DaemonLaunch = devLaunch(),
   timeoutMs = 15_000,
+  /** Работает демон другой версии: true — перезапустить, false — оставить как есть. */
+  askReplace: () => Promise<boolean> = async () => false,
 ): Promise<DaemonConn> {
   const home = harnessHome();
+  const stale = staleDaemon(launch.cli, home);
+  if (stale !== null && !kept.has(stale)) {
+    if (await askReplace()) await stopDaemon(stale);
+    else kept.add(stale);
+  }
   const running = readDaemon(home);
   if (running) return running;
   const { cli, node } = launch;

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@harness/protocol";
@@ -16,6 +16,8 @@ export interface DaemonInfo {
   url: string;
   ticket: string;
   protocol: string;
+  /** Отпечаток CLI, из которого запущен демон: приложение узнаёт по нему чужую версию (BUG-034). */
+  build?: string;
   model: string;
   startedAt: string;
 }
@@ -61,6 +63,20 @@ export interface Daemon {
   stop(): Promise<void>;
 }
 
+/** Тот же расчёт — в apps/desktop/src/main/daemon.ts: общий код запрещает правило слоёв. */
+function cliBuild(cli = process.argv[1]): { build?: string } {
+  try {
+    return {
+      build: createHash("sha256")
+        .update(readFileSync(cli ?? ""))
+        .digest("hex")
+        .slice(0, 16),
+    };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * harnessd: один процесс на машину, к нему подключаются UI, CLI и будущие клиенты.
  * После kill -9 следующий запуск восстанавливает осиротевшие ходы (runner.start → recover).
@@ -102,6 +118,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     url: ws.url,
     ticket,
     protocol: PROTOCOL_VERSION,
+    ...cliBuild(),
     model: harness.model,
     startedAt: new Date().toISOString(),
   };

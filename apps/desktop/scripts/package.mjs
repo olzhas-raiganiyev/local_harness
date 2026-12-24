@@ -9,14 +9,18 @@
 // Electron в режиме node — пользователю не нужны ни node 26, ни монорепо.
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
+  appendFileSync,
   chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -152,6 +156,13 @@ for (const f of [
 // встроенные навыки docx, xlsx, pptx, pdf (P4-04)
 cpSync(join(repo, "packages/core/skills"), join(res, "cli/skills"), { recursive: true });
 writeFileSync(join(res, "cli/package.json"), `${JSON.stringify({ type: "module" }, null, 2)}\n`);
+
+// отпечаток сборки (BUG-034) считается по harness.mjs, поэтому в него входят и остальные файлы CLI
+const cli = join(res, "cli");
+const hash = createHash("sha256");
+for (const f of readdirSync(cli, { recursive: true }).sort())
+  if (statSync(join(cli, f)).isFile()) hash.update(f).update(readFileSync(join(cli, f)));
+appendFileSync(join(cli, "harness.mjs"), `\n// build ${hash.digest("hex")}\n`);
 
 // бандл должен запускаться тем же Node, что внутри Electron
 const electronBin = require("electron");
