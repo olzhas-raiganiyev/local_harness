@@ -185,37 +185,37 @@
       "id": "P4-02",
       "phase": 4,
       "name": "Python-окружение и чтение docx/xlsx/pptx/pdf через read_file",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-03",
       "phase": 4,
       "name": "Картинки и сканы в модель",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-04",
       "phase": 4,
       "name": "Создание и правка документов, встроенные навыки",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-05",
       "phase": 4,
       "name": "Аудио: ffmpeg и mlx-whisper",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-06",
       "phase": 4,
       "name": "Видео: кадры и звук",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-07",
       "phase": 4,
       "name": "UI: вложения и превью",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-01",
