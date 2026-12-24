@@ -218,9 +218,57 @@
       "passes": true
     },
     {
+      "id": "U-01",
+      "phase": 5,
+      "name": "Токены и время запроса рядом с «Работает»",
+      "passes": false
+    },
+    {
       "id": "P5-01",
       "phase": 5,
-      "name": "Браузер: WebContentsView + Playwright CDP, 7 инструментов",
+      "name": "Evals web: тестовые сайты и 10 задач",
+      "passes": false
+    },
+    {
+      "id": "P5-02",
+      "phase": 5,
+      "name": "Движок браузера: WebContentsView, CDP через webContents.debugger, снимок страницы",
+      "passes": false
+    },
+    {
+      "id": "P5-03",
+      "phase": 5,
+      "name": "Поиск и чтение: web_search, web_fetch",
+      "passes": false
+    },
+    {
+      "id": "P5-04",
+      "phase": 5,
+      "name": "Защита от вредных страниц: правила сайтов, карточки, память",
+      "passes": false
+    },
+    {
+      "id": "P5-05",
+      "phase": 5,
+      "name": "Действия на странице: инструмент browser",
+      "passes": false
+    },
+    {
+      "id": "P5-06",
+      "phase": 5,
+      "name": "UI: панель «Браузер»",
+      "passes": false
+    },
+    {
+      "id": "P5-07",
+      "phase": 5,
+      "name": "Итоговый прогон фазы 5 и пересборка приложения",
+      "passes": false
+    },
+    {
+      "id": "U-02",
+      "phase": 6,
+      "name": "Диктофон: голос в текст или аудиофайл в чат",
       "passes": false
     },
     {
