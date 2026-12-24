@@ -7,6 +7,7 @@ import {
   Thread,
   ThreadId,
   Timestamp,
+  TokenUsage,
   TurnId,
   TurnMode,
   TurnStatus,
@@ -40,6 +41,8 @@ export const DurableEvent = z.discriminatedUnion("type", [
     turnId: TurnId,
     status: TurnStatus.extract(["completed", "interrupted", "failed"]),
     error: z.string().optional(),
+    /** Нет, если сервер не сообщает токены или ход не дошёл до модели (0.13.0). */
+    usage: TokenUsage.optional(),
   }),
   z.object({ ...durableBase, type: z.literal("item/started"), item: Item }),
   z.object({ ...durableBase, type: z.literal("item/completed"), item: Item }),

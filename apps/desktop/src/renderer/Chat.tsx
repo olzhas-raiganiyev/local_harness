@@ -1,15 +1,15 @@
-import type { Item, ThreadInfo } from "@harness/protocol";
+import type { Item, ThreadInfo, TokenUsage } from "@harness/protocol";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnsweredQuestion, ApprovalPanel, QuestionPanel } from "./Ask.js";
 import { Composer } from "./Composer.js";
 import type { HarnessStore } from "./connection.js";
 import { FileChip, TurnChanges } from "./Files.js";
-import { baseName, duration, folderOf } from "./format.js";
+import { baseName, duration, folderOf, usageText, usageTitle } from "./format.js";
 import { Icon, Spinner } from "./icons.js";
 import { type Lost, lostTitle } from "./lost.js";
 import { Markdown } from "./Markdown.js";
 import { MemoryCard } from "./MemoryPanel.js";
-import { activeTurn, type ItemView, itemText, type ThreadView } from "./state.js";
+import { activeTurn, type ItemView, itemText, type ThreadView, waitedMs } from "./state.js";
 import type { Block } from "./timeline.js";
 import { confirmAction, showError, showInfo, useNow } from "./ui.js";
 import { PlanCard, WorkBlock } from "./Work.js";
@@ -95,7 +95,12 @@ export function Chat({
             />
           ))}
           {turn?.status === "running" ? (
-            <LiveStatus since={info?.since} waiting={Boolean(approval || question)} />
+            <LiveStatus
+              since={turn.startedAt ?? info?.since}
+              waited={waitedMs(view, turn.id)}
+              usage={info?.usage}
+              waiting={Boolean(approval || question)}
+            />
           ) : null}
         </div>
       </section>
@@ -157,7 +162,17 @@ export function Chat({
   );
 }
 
-function LiveStatus({ since, waiting }: { since: string | undefined; waiting: boolean }) {
+function LiveStatus({
+  since,
+  waited,
+  usage,
+  waiting,
+}: {
+  since: string | undefined;
+  waited: number;
+  usage: TokenUsage | undefined;
+  waiting: boolean;
+}) {
   const now = useNow(!waiting);
   if (waiting)
     return (
@@ -167,9 +182,17 @@ function LiveStatus({ since, waiting }: { since: string | undefined; waiting: bo
     );
   return (
     <div className="live">
-      <Spinner /> Работает{since ? ` · ${duration(Math.max(0, now - Date.parse(since)))}` : ""}
+      <Spinner />
+      <span>
+        Работает{since ? ` · ${duration(Math.max(0, now - Date.parse(since) - waited))}` : ""}
+        <Tokens usage={usage} />
+      </span>
     </div>
   );
+}
+
+function Tokens({ usage }: { usage: TokenUsage | undefined }) {
+  return usage ? <span title={usageTitle(usage)}> · {usageText(usage)}</span> : null;
 }
 
 const BlockView = memo(function BlockView({
@@ -211,6 +234,13 @@ const BlockView = memo(function BlockView({
       );
     case "lost":
       return <LostFiles lost={b.lost} />;
+    case "spent":
+      return (
+        <p className="spent">
+          Всего {duration(b.ms)}
+          <Tokens usage={b.usage} />
+        </p>
+      );
     case "queued":
       return (
         <div className="user queued">

@@ -7,6 +7,7 @@ import {
   DurableEvent,
   type Item,
   type Thread,
+  type TokenUsage,
   type Turn,
   type TurnMode,
   type TurnStatus,
@@ -400,11 +401,16 @@ export class SessionStore {
    * и возвращает false (раннер сделает ещё шаг). Для interrupted/failed непрочитанные
    * сообщения переезжают в новый ход в очереди.
    */
-  finishTurn(turnId: string, status: "completed" | "interrupted" | "failed", error?: string): boolean {
+  finishTurn(
+    turnId: string,
+    status: "completed" | "interrupted" | "failed",
+    error?: string,
+    usage?: TokenUsage,
+  ): boolean {
     const turn = this.requireTurn(turnId);
     return this.tx(() => {
       if (status === "completed" && this.hasPendingInbox(turnId)) return false;
-      this.closeTurn(turn, status, error);
+      this.closeTurn(turn, status, error, usage);
       return true;
     });
   }
@@ -685,6 +691,11 @@ export class SessionStore {
       entries = entries.slice(0, i);
     }
     const turns = new Map(this.listTurns(threadId).map((t) => [t.id, t]));
+    // ход, от которого ветка взяла только часть, токены не наследует: они посчитаны за весь ход
+    const cutTurn = fromItemId === undefined ? undefined : this.getItem(fromItemId)?.item.turnId;
+    const usages = new Map<string, TokenUsage>();
+    for (const e of this.eventsAfter(threadId, 0, Number.MAX_SAFE_INTEGER))
+      if (e.type === "turn/completed" && e.usage && e.turnId !== cutTurn) usages.set(e.turnId, e.usage);
     entries = entries.filter((e) => {
       const st = turns.get(e.item.turnId)?.status;
       return st === "completed" || st === "interrupted" || st === "failed";
@@ -722,10 +733,12 @@ export class SessionStore {
       const closeOpen = () => {
         if (!openTurn) return;
         const st = openTurn.status as "completed" | "interrupted" | "failed";
+        const usage = usages.get(openTurn.old);
         this.append(thread.id, {
           type: "turn/completed",
           turnId: turnIds.get(openTurn.old) as string,
           status: st,
+          ...(usage ? { usage } : {}),
         });
         openTurn = undefined;
       };
@@ -804,7 +817,12 @@ export class SessionStore {
 
   // ───────────────────────── внутреннее ─────────────────────────
 
-  private closeTurn(turn: Turn, status: "completed" | "interrupted" | "failed", error?: string): void {
+  private closeTurn(
+    turn: Turn,
+    status: "completed" | "interrupted" | "failed",
+    error?: string,
+    usage?: TokenUsage,
+  ): void {
     const at = this.iso();
     this.run(
       "UPDATE turns SET status = ?, ended_at = ?, error = ? WHERE id = ?",
@@ -818,6 +836,7 @@ export class SessionStore {
       turnId: turn.id,
       status,
       ...(error !== undefined ? { error } : {}),
+      ...(usage ? { usage } : {}),
     });
     // steer-сообщения, не успевшие попасть в ход, переезжают в новый ход.
     const leftovers = this.stmt(

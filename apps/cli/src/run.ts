@@ -88,8 +88,11 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
   });
   const { io } = deps;
   let turnId: string | undefined;
+  let spent = "";
   const renderer = new TerminalRenderer(io, () => turnId);
   const offEvents = h.store.subscribe((e) => {
+    if (e.type === "turn/completed" && e.turnId === turnId && e.usage)
+      spent = ` · токены: ${e.usage.read} прочитано, ${e.usage.written} написано`;
     if (values.json) {
       if (!turnId || ("turnId" in e && e.turnId === turnId) || ("item" in e && e.item.turnId === turnId)) {
         io.out(`${JSON.stringify(e)}\n`);
@@ -137,7 +140,7 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
 
     const turn = h.store.getTurn(turnId);
     if (!values.json)
-      io.err(`\n[${turn?.status}] тред ${threadId}${turn?.error ? ` · ${turn.error}` : ""}\n`);
+      io.err(`\n[${turn?.status}] тред ${threadId}${spent}${turn?.error ? ` · ${turn.error}` : ""}\n`);
     if (turn?.status === "completed") return 0;
     if (turn?.status === "interrupted") return 130;
     return 1;

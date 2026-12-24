@@ -41,6 +41,10 @@ export interface ChatRequest {
 export interface Usage {
   promptTokens: number;
   completionTokens: number;
+  /** Сколько токенов промпта сервер взял из кэша. LM Studio не сообщает. */
+  cachedTokens?: number;
+  /** Сколько из completionTokens ушло на рассуждения. */
+  reasoningTokens?: number;
 }
 
 export interface ChatResult {

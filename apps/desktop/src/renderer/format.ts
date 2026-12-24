@@ -1,4 +1,4 @@
-import type { Thread, ThreadInfo } from "@harness/protocol";
+import type { Thread, ThreadInfo, TokenUsage } from "@harness/protocol";
 
 /** Подписи для человека: время, длительность, имена. Чистые функции. */
 
@@ -16,6 +16,26 @@ export function duration(ms: number): string {
   const m = Math.floor(s / 60);
   if (m < 60) return s % 60 ? `${m} мин ${s % 60} с` : `${m} мин`;
   return m % 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${Math.floor(m / 60)} ч`;
+}
+
+/** 840 · 1,2 тыс. · 128 тыс. · 1,4 млн. */
+export function amount(n: number): string {
+  const short = (x: number) => (x < 100 ? Math.round(x * 10) / 10 : Math.round(x)).toLocaleString("ru");
+  if (n < 1000) return String(n);
+  return n < 999_500 ? `${short(n / 1000)} тыс.` : `${short(n / 1_000_000)} млн`;
+}
+
+export const usageText = (u: TokenUsage): string =>
+  `токены: ${amount(u.read)} прочитано, ${amount(u.written)} написано`;
+
+/** Подробности под курсором: почему «отправлено» намного больше, чем «прочитано». */
+export function usageTitle(u: TokenUsage): string {
+  const n = (x: number) => x.toLocaleString("ru");
+  return [
+    `Прочитано нового: ${n(u.read)}`,
+    `Написано моделью: ${n(u.written)}`,
+    `Отправлено всего: ${n(u.sent)} — каждый шаг повторяет весь разговор, но повтор модель берёт из памяти`,
+  ].join("\n");
 }
 
 /** Время в списке: сегодня — часы, дальше «вчера», «19 дек», прошлые годы — с годом. */

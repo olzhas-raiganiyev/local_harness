@@ -787,6 +787,11 @@ kbd {
 .live:not(.waiting) {
   color: var(--sub);
 }
+.spent {
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .archived {
   padding: 12px;
   text-align: center;

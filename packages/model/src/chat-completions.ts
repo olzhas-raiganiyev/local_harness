@@ -110,7 +110,12 @@ interface WireDelta {
 
 interface WireChunk {
   choices?: { delta?: WireDelta; finish_reason?: string | null }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number } | null;
+    completion_tokens_details?: { reasoning_tokens?: number } | null;
+  } | null;
   error?: { message?: string } | string;
 }
 
@@ -181,9 +186,13 @@ export class ChatCompletionsClient implements ModelClient {
           throw new ModelError("http", `Ошибка сервера в стриме: ${msg}`);
         }
         if (chunk.usage) {
+          const cached = chunk.usage.prompt_tokens_details?.cached_tokens;
+          const thought = chunk.usage.completion_tokens_details?.reasoning_tokens;
           usage = {
             promptTokens: chunk.usage.prompt_tokens ?? 0,
             completionTokens: chunk.usage.completion_tokens ?? 0,
+            ...(cached !== undefined ? { cachedTokens: cached } : {}),
+            ...(thought ? { reasoningTokens: thought } : {}),
           };
         }
         for (const choice of chunk.choices ?? []) {

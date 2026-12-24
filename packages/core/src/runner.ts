@@ -10,6 +10,7 @@ import {
   type ReasoningEffort,
   type ToolCall,
   type ToolSchema,
+  type Usage,
   validateToolArgs,
 } from "@harness/model";
 import type {
@@ -19,6 +20,7 @@ import type {
   Item,
   ItemDelta,
   Thread,
+  TokenUsage,
   Turn,
   TurnMode,
 } from "@harness/protocol";
@@ -156,6 +158,12 @@ export function withImageTokens(reported: number, textEstimate: number, images: 
   return reported >= textEstimate + images / 2 ? reported : reported + images;
 }
 
+/** Как часто окно узнаёт о токенах, пока модель пишет. */
+const USAGE_EVERY_MS = 1000;
+
+const addUsage = (a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined =>
+  a && b ? { read: a.read + b.read, written: a.written + b.written, sent: a.sent + b.sent } : (a ?? b);
+
 export interface RunnerOptions {
   store: SessionStore;
   model: ModelClient;
@@ -244,6 +252,10 @@ interface TurnRun {
   /** Снимок начала хода и пропавшие с тех пор файлы (BUG-033). */
   startTree?: string | undefined;
   lost: LostFile[];
+  /** Токены хода (U-01) и оценка идущего шага: точное число сервер сообщает только в конце. */
+  usage?: TokenUsage | undefined;
+  partial?: TokenUsage | undefined;
+  usageShownAt: number;
 }
 
 /**
@@ -271,6 +283,10 @@ export class Runner {
   private readonly calib = new Map<string, { chars: number; tokens: number }>();
   private readonly context = new Map<string, { used: number; window: number }>();
   private readonly contextListeners = new Set<(threadId: string) => void>();
+  /** Сколько токенов разговора треда модель уже видела: они в кэше сервера. */
+  private readonly seen = new Map<string, number>();
+  /** Сообщает ли сервер токены; если нет, оценки не показываем. */
+  private countsTokens: boolean | undefined;
   private stopping = false;
 
   constructor(opts: RunnerOptions) {
@@ -330,6 +346,46 @@ export class Runner {
   onContext(listener: (threadId: string) => void): () => void {
     this.contextListeners.add(listener);
     return () => this.contextListeners.delete(listener);
+  }
+
+  /** Токены идущего хода вместе с тем, что модель пишет прямо сейчас (U-01). */
+  usageOf(threadId: string): TokenUsage | undefined {
+    const run = this.active.get(threadId);
+    if (!run) return undefined;
+    let sum = addUsage(run.usage, run.partial);
+    // субагент ещё пишет: законченные шаги уже прибавлены, осталась его живая часть
+    for (const r of this.active.values())
+      if (r.thread.parent?.threadId === threadId) sum = addUsage(sum, r.partial);
+    return sum;
+  }
+
+  private usageChanged(run: TurnRun): void {
+    run.usageShownAt = Date.now();
+    const id = run.thread.parent?.threadId ?? run.thread.id;
+    for (const l of this.contextListeners) l(id);
+  }
+
+  /** Токены ответа модели — ходу и ходу-родителю, если это субагент. */
+  private spend(run: TurnRun, add: TokenUsage | undefined): void {
+    run.partial = undefined;
+    if (!add) return;
+    run.usage = addUsage(run.usage, add);
+    const parent = run.thread.parent && this.active.get(run.thread.parent.threadId);
+    if (parent) parent.usage = addUsage(parent.usage, add);
+    this.usageChanged(run);
+  }
+
+  /** Токены законченного запроса. `sent` — размер промпта, если картинки пришлось досчитать самим. */
+  private count(run: TurnRun, usage: Usage | null, sent = usage?.promptTokens ?? 0): void {
+    this.countsTokens = usage !== null;
+    if (!usage) {
+      run.partial = undefined;
+      return;
+    }
+    const known = usage.cachedTokens ?? this.seen.get(run.thread.id) ?? 0;
+    // рассуждения в следующий промпт не идут, и кэш обрывается сразу после старого промпта
+    this.seen.set(run.thread.id, sent + (usage.reasoningTokens ? 0 : usage.completionTokens));
+    this.spend(run, { read: Math.max(0, sent - known), written: usage.completionTokens, sent });
   }
 
   private setContext(threadId: string, used: number): void {
@@ -398,6 +454,7 @@ export class Runner {
       mode: thread.mode ?? "build",
       calib: this.calib.get(thread.id),
       lost: [],
+      usageShownAt: 0,
     };
     this.active.set(thread.id, run);
     try {
@@ -418,16 +475,19 @@ export class Runner {
         }
         const outcome = await this.modelStep(run, step);
         if (run.ac.signal.aborted) {
-          this.store.finishTurn(turn.id, "interrupted");
+          this.store.finishTurn(turn.id, "interrupted", undefined, run.usage);
           return;
         }
         if (outcome === "continue") continue;
         // Если пока шёл шаг пришло steer-сообщение, ход не закрывается — нужен ещё шаг.
-        if (this.store.finishTurn(turn.id, "completed")) return;
+        if (this.store.finishTurn(turn.id, "completed", undefined, run.usage)) return;
       }
     } catch (e) {
-      if (run.ac.signal.aborted || isAbort(e)) this.store.finishTurn(turn.id, "interrupted");
-      else this.store.finishTurn(turn.id, "failed", describeError(e));
+      // оборванный шаг сервер не посчитал: берём оценку
+      this.spend(run, run.partial);
+      if (run.ac.signal.aborted || isAbort(e))
+        this.store.finishTurn(turn.id, "interrupted", undefined, run.usage);
+      else this.store.finishTurn(turn.id, "failed", describeError(e), run.usage);
     } finally {
       this.active.delete(thread.id);
     }
@@ -521,6 +581,7 @@ export class Runner {
         },
         { signal: run.ac.signal },
       );
+      this.count(run, res.usage);
       calls = res.toolCalls.filter((c) => FLUSH_TOOLS.has(c.name));
     } catch (e) {
       if (run.ac.signal.aborted || isAbort(e)) throw e;
@@ -615,6 +676,7 @@ export class Runner {
       const afterPrune = measure(prune);
       if (before - afterPrune >= before * policy.minPruneGain) {
         this.store.recordItem({ ...prune, tokensAfter: afterPrune }, step);
+        this.seen.delete(thread.id); // история переписана — кэш сервера больше не подходит
         messages = buildMessages(system, this.store.history(thread.id));
         current = afterPrune;
       }
@@ -639,6 +701,7 @@ export class Runner {
         },
         { signal: run.ac.signal },
       );
+      this.count(run, res.usage);
       text = res.content.trim();
     } catch (e) {
       if (run.ac.signal.aborted || isAbort(e)) throw e;
@@ -648,6 +711,7 @@ export class Runner {
     if (!text) return messages;
     const summary = item("summary", { summary: text, keepFrom });
     this.store.recordItem({ ...summary, tokensAfter: measure(summary) }, step);
+    this.seen.delete(thread.id);
     return buildMessages(system, this.store.history(thread.id));
   }
 
@@ -697,6 +761,7 @@ export class Runner {
       run.calib = { chars: promptChars(req), tokens: promptTokens };
       this.calib.set(thread.id, run.calib);
     }
+    this.count(run, result.usage, promptTokens ?? undefined);
     this.setContext(
       thread.id,
       (promptTokens ?? estimatePromptTokens(req)) + (result.usage?.completionTokens ?? 0),
@@ -771,8 +836,16 @@ export class Runner {
       return item;
     };
     let result: ChatResult | undefined;
+    const sent = this.estimate(run, req.messages, req.tools ?? []);
+    const live = { read: Math.max(0, sent - (this.seen.get(thread.id) ?? 0)), written: 0, sent };
     try {
       for await (const ev of this.model.stream(req, { signal: run.ac.signal })) {
+        // одно событие стрима — примерно один токен; точное число придёт в конце шага
+        if (ev.type !== "done" && this.countsTokens !== false) {
+          live.written++;
+          run.partial = live;
+          if (Date.now() - run.usageShownAt >= USAGE_EVERY_MS) this.usageChanged(run);
+        }
         if (ev.type === "text" || ev.type === "reasoning") {
           if (!ev.delta) continue;
           const type = ev.type === "text" ? "agentMessage" : "reasoning";
@@ -1248,6 +1321,7 @@ export class Runner {
       }
     }
     this.context.delete(threadId); // старая цифра относилась к убранной части истории
+    this.seen.delete(threadId);
     for (const l of this.contextListeners) l(threadId);
     const r = this.store.rewindThread(threadId, itemId, result.filesRestored ? result.tree : undefined);
     if (r.text !== undefined) result.text = r.text;

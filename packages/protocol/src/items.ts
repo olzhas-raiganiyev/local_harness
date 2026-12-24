@@ -47,6 +47,20 @@ export const Thread = z.object({
 export type Thread = z.infer<typeof Thread>;
 
 /**
+ * Токены одного запроса пользователя (0.13.0), вместе с субагентами. Каждый шаг отправляет модели
+ * весь разговор заново, но почти всё сервер берёт из кэша, поэтому новое и повторы — отдельно.
+ */
+export const TokenUsage = z.object({
+  /** Новое: то, чего модель в этом треде ещё не читала. */
+  read: z.number().int().nonnegative(),
+  /** Написано моделью: ответы, рассуждения, вызовы инструментов. */
+  written: z.number().int().nonnegative(),
+  /** Всего отправлено модели по шагам, с повторами. */
+  sent: z.number().int().nonnegative(),
+});
+export type TokenUsage = z.infer<typeof TokenUsage>;
+
+/**
  * Живые сведения о треде для списка (0.12.0): в журнал не пишутся. waiting — ход ждёт пользователя
  * (одобрение или вопрос); since — когда начался идущий ход.
  */
@@ -57,6 +71,8 @@ export const ThreadInfo = z.object({
   preview: z.string().optional(),
   /** Сколько токенов занял последний шаг и сколько всего помещается; до первого шага нет. */
   context: z.object({ used: z.number().int().nonnegative(), window: z.number().int().positive() }).optional(),
+  /** Токены идущего хода; растут, пока модель пишет (0.13.0). */
+  usage: TokenUsage.optional(),
 });
 export type ThreadInfo = z.infer<typeof ThreadInfo>;
 

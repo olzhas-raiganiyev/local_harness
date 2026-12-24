@@ -1,7 +1,7 @@
-import type { Item } from "@harness/protocol";
+import type { Item, TokenUsage } from "@harness/protocol";
 import { type Lost, lostInTurn } from "./lost.js";
 import { memoryCard } from "./memory.js";
-import { type ItemView, itemText, type ThreadView, type TurnView } from "./state.js";
+import { type ItemView, itemText, type ThreadView, type TurnView, waitedMs } from "./state.js";
 
 /**
  * Лента: элементы треда → то, что видит человек. Ход агента сворачивается в одну строку
@@ -24,6 +24,8 @@ export type Block =
   | { type: "changes"; id: string; turnId: string; newest: boolean }
   /** Файлы, которые пропали за ход и не вернулись (BUG-033). */
   | { type: "lost"; id: string; lost: Lost }
+  /** Время и токены законченного хода (U-01). */
+  | { type: "spent"; id: string; ms: number; usage: TokenUsage }
   | { type: "queued"; id: string; text: string }
   | { type: "failed"; id: string; error: string }
   | { type: "stopped"; id: string };
@@ -164,6 +166,10 @@ export function buildTimeline(v: ThreadView): Block[] {
     if (lost) blocks.push({ type: "lost", id: i.turnId, lost });
     if (mutated.has(i.turnId))
       blocks.push({ type: "changes", id: i.turnId, turnId: i.turnId, newest: i.turnId === newest });
+    if (turn.usage) {
+      const ms = time(turn.endedAt) - time(turn.startedAt) - waitedMs(v, turn.id);
+      blocks.push({ type: "spent", id: turn.id, ms: Math.max(0, ms) || 0, usage: turn.usage });
+    }
   });
   flush();
   for (const t of Object.values(v.turns)) {

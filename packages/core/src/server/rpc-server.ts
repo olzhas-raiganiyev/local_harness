@@ -279,11 +279,13 @@ export class RpcServer {
           : ("idle" as const);
     const preview = store.firstMessage(threadId);
     const context = runner.contextOf(threadId);
+    const usage = turn && runner.usageOf(threadId);
     return {
       status,
       ...(turn?.startedAt ? { since: turn.startedAt } : {}),
       ...(preview ? { preview } : {}),
       ...(context ? { context } : {}),
+      ...(usage ? { usage } : {}),
     };
   }
 

@@ -5,6 +5,7 @@ import type {
   ItemDelta,
   ServerParams,
   Thread,
+  TokenUsage,
   Turn,
 } from "@harness/protocol";
 
@@ -26,6 +27,9 @@ export interface TurnView {
   error?: string;
   /** Текст сообщения, пока ход ждёт в очереди: элемента у него ещё нет. */
   text?: string;
+  startedAt?: string;
+  endedAt?: string;
+  usage?: TokenUsage;
 }
 
 export type ApprovalRequest = ServerParams<"approval/request">;
@@ -63,12 +67,20 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
         next.turns = { ...v.turns, [e.turnId]: { id: e.turnId, status: "queued", text: e.text } };
       break;
     case "turn/started":
-      next.turns = { ...v.turns, [e.turnId]: { id: e.turnId, status: "running" } };
+      next.turns = { ...v.turns, [e.turnId]: { id: e.turnId, status: "running", startedAt: e.at } };
       break;
     case "turn/completed": {
+      const startedAt = v.turns[e.turnId]?.startedAt;
       next.turns = {
         ...v.turns,
-        [e.turnId]: { id: e.turnId, status: e.status, ...(e.error !== undefined ? { error: e.error } : {}) },
+        [e.turnId]: {
+          id: e.turnId,
+          status: e.status,
+          ...(startedAt ? { startedAt } : {}),
+          endedAt: e.at,
+          ...(e.error !== undefined ? { error: e.error } : {}),
+          ...(e.usage ? { usage: e.usage } : {}),
+        },
       };
       // ход закрыт — его висящие одобрения больше не актуальны
       next.approvals = Object.fromEntries(
@@ -123,6 +135,19 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
     }
   }
   return next;
+}
+
+/** Сколько ход ждал человека (одобрения и вопросы): это не время работы агента. */
+export function waitedMs(v: ThreadView, turnId: string): number {
+  let ms = 0;
+  for (const id of v.order) {
+    const it = v.items[id];
+    if (!it?.doneAt || it.item.turnId !== turnId) continue;
+    const asks =
+      it.item.type === "approvalRequest" || (it.item.type === "toolCall" && it.item.tool === "ask_user");
+    if (asks) ms += Math.max(0, Date.parse(it.doneAt) - Date.parse(it.item.createdAt)) || 0;
+  }
+  return ms;
 }
 
 export function applyDelta(v: ThreadView, d: ItemDelta): ThreadView {
