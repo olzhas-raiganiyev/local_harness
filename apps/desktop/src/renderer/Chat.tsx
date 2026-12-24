@@ -6,6 +6,7 @@ import type { HarnessStore } from "./connection.js";
 import { FileChip, TurnChanges } from "./Files.js";
 import { baseName, duration, folderOf } from "./format.js";
 import { Icon, Spinner } from "./icons.js";
+import { type Lost, lostTitle } from "./lost.js";
 import { Markdown } from "./Markdown.js";
 import { MemoryCard } from "./MemoryPanel.js";
 import { activeTurn, type ItemView, itemText, type ThreadView } from "./state.js";
@@ -208,6 +209,8 @@ const BlockView = memo(function BlockView({
           onReview={() => onReview(b.turnId)}
         />
       );
+    case "lost":
+      return <LostFiles lost={b.lost} />;
     case "queued":
       return (
         <div className="user queued">
@@ -231,6 +234,34 @@ const BlockView = memo(function BlockView({
       return <Note item={b.iv.item} />;
   }
 });
+
+/** Итог хода не должен молчать о пропаже, даже если агент пишет «готово». */
+function LostFiles({ lost }: { lost: Lost }) {
+  const names = lost.files.slice(0, 3).map((f) => f.path.split("/").at(-1));
+  const rest = lost.count - names.length;
+  return (
+    <details className="lost">
+      <summary>
+        <Icon name="warn" size={15} />
+        <strong>{lostTitle(lost)}</strong>
+        <span className="lost-names">
+          {names.join(", ")}
+          {rest > 0 ? ` и ещё ${rest}` : ""}
+        </span>
+        <Icon name="chev" size={13} />
+      </summary>
+      <p className="muted">
+        Содержимого больше нет в папке. Вернуть можно кнопкой «Откатить» или в «Изменениях».
+      </p>
+      <ul>
+        {lost.files.map((f) => (
+          <li key={f.path}>{f.path}</li>
+        ))}
+        {lost.count > lost.files.length ? <li>и ещё {lost.count - lost.files.length}</li> : null}
+      </ul>
+    </details>
+  );
+}
 
 function Note({ item: i }: { item: Item }) {
   if (i.type === "revert")

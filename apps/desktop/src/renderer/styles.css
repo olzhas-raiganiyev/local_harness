@@ -1211,6 +1211,57 @@ button.step-row:hover .step-target {
   gap: 14px;
   font-size: 13px;
 }
+.lost {
+  width: 100%;
+  font-size: 13px;
+}
+.lost summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  cursor: pointer;
+}
+.lost summary svg {
+  flex: none;
+}
+.lost summary > svg:first-child,
+.step-lost {
+  color: var(--del);
+}
+.lost summary > svg:last-child {
+  transition: transform 0.15s;
+}
+.lost[open] summary > svg:last-child {
+  transform: rotate(90deg);
+}
+.lost strong {
+  flex: none;
+  font-weight: 500;
+}
+.lost-names {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sub);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lost p {
+  margin: 8px 0 6px 23px;
+}
+.lost ul {
+  max-height: 220px;
+  margin-left: 23px;
+  padding: 0;
+  overflow: auto;
+  font: 12px / 1.7 var(--mono);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.step-lost {
+  flex: none;
+  font-size: 13px;
+}
 .plus-minus {
   display: inline-flex;
   gap: 5px;

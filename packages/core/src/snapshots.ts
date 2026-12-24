@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 /**
  * Теневые снимки рабочей папки (P2-05, D-051). Отдельный git-каталог вне пользовательского `.git`:
@@ -48,6 +48,18 @@ export interface FileDiff {
   /** diff обрезан по лимиту. */
   truncated?: boolean;
 }
+
+/** Файл, содержимое которого пропало: копии нет нигде в папке (BUG-033). */
+export interface LostFile {
+  path: string;
+  kind: "deleted" | "overwritten" | "emptied";
+  /** Содержимое до потери: по нему видно, что файл вернулся. */
+  blob: string;
+}
+
+/** Переименование с правкой — не потеря; порог выше обычных 50 %, чтобы не принять чужой файл за свой. */
+const RENAME_SIMILARITY = "-M75%";
+const EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
 
 const DIFF_LIMIT = 200_000;
 const MAX_FILES = 300;
@@ -160,6 +172,38 @@ export class Snapshots {
   }
 
   /**
+   * Что пропало из-за команды (BUG-033): файлы снимка `before`, содержимого которых в папке больше нет.
+   * Перемещение, переименование с правкой и обычная правка — не потеря. Файлы, созданные агентом уже
+   * в этом ходе (нет в `start` ни пути, ни содержимого), не считаются: свои временные он убирает сам.
+   * `pending` — потерянное раньше; `back` — что из этого вернулось. Не видит того, чего нет в снимке
+   * (`.gitignore`).
+   */
+  losses(
+    cwd: string,
+    o: { before: string; start: string; pending?: LostFile[] },
+  ): Promise<{ lost: LostFile[]; back: LostFile[] }> {
+    return this.locked(cwd, async (repo) => {
+      await this.recoverIn(repo);
+      const after = await this.writeTree(repo);
+      const pending = o.pending ?? [];
+      const found = after === o.before ? [] : await this.vanished(repo, o.before, after);
+      if (!found.length && !pending.length) return { lost: [], back: [] };
+      const now = await this.entries(repo, after);
+      const back = pending.filter(
+        (f) => now.blobs.has(f.blob) || (f.kind === "deleted" && now.paths.has(f.path)),
+      );
+      const gone = found.filter((f) => !now.blobs.has(f.blob));
+      if (!gone.length) return { lost: [], back };
+      const was = await this.entries(repo, o.start);
+      const hidden = await this.hiddenCopies(repo, gone);
+      return {
+        lost: gone.filter((f) => !hidden.has(f.blob) && (was.paths.has(f.path) || was.blobs.has(f.blob))),
+        back,
+      };
+    });
+  }
+
+  /**
    * Вернуть отдельные файлы к снимку (review: «откатить файл/ход»). Файл, которого в снимке нет, —
    * удаляется. Возвращает резервный снимок до отката.
    */
@@ -260,6 +304,62 @@ export class Snapshots {
       await this.git(repo, ["checkout-index", "-f", "-z", "--stdin"], `${write.join("\0")}\0`);
       for (const rel of write) this.onRestoreFile?.(rel);
     }
+  }
+
+  /** Кандидаты в потери: удалённые без пары, затёртые другим файлом, ставшие пустыми. */
+  private async vanished(repo: Repo, before: string, after: string): Promise<LostFile[]> {
+    const raw = await this.git(repo, [
+      "diff-tree",
+      "-r",
+      "-z",
+      "--raw",
+      "--no-abbrev",
+      RENAME_SIMILARITY,
+      before,
+      after,
+    ]);
+    const parts = raw.split("\0");
+    const out: LostFile[] = [];
+    let known: Set<string> | undefined;
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      // «:100644 100644 <было> <стало> M», путь; у R и C путей два
+      const [, , blob = "", next = "", status = ""] = (parts[i] as string).split(" ");
+      const path = parts[i + 1] as string;
+      if (/^[RC]/.test(status)) i++;
+      if (blob === EMPTY_BLOB) continue; // терять было нечего
+      if (status === "D") out.push({ path, blob, kind: "deleted" });
+      else if (status === "T") out.push({ path, blob, kind: "overwritten" });
+      else if (status === "M" && next === EMPTY_BLOB) out.push({ path, blob, kind: "emptied" });
+      else if (status === "M" && next !== blob) {
+        known ??= (await this.entries(repo, before)).blobs;
+        if (known.has(next)) out.push({ path, blob, kind: "overwritten" });
+      }
+    }
+    return out;
+  }
+
+  /** Файл перенесли туда, куда снимок не смотрит (`.gitignore`): ищем его там под тем же именем. */
+  private async hiddenCopies(repo: Repo, gone: LostFile[]): Promise<Set<string>> {
+    const names = new Set(gone.map((f) => basename(f.path)));
+    const ignored = await this.git(repo, ["ls-files", "-o", "-i", "--exclude-standard", "-z"]);
+    const same = ignored.split("\0").filter((p) => p && names.has(basename(p)) && !p.includes("\n"));
+    if (!same.length) return new Set();
+    const list = `${same.slice(0, 1000).join("\n")}\n`;
+    return new Set(
+      (await this.git(repo, ["hash-object", "--no-filters", "--stdin-paths"], list)).split("\n"),
+    );
+  }
+
+  private async entries(repo: Repo, tree: string): Promise<{ paths: Set<string>; blobs: Set<string> }> {
+    const paths = new Set<string>();
+    const blobs = new Set<string>();
+    for (const rec of (await this.git(repo, ["ls-tree", "-r", "-z", tree])).split("\0")) {
+      const tab = rec.indexOf("\t");
+      if (tab < 0) continue;
+      paths.add(rec.slice(tab + 1));
+      blobs.add(rec.slice(0, tab).split(" ")[2] as string);
+    }
+    return { paths, blobs };
   }
 
   private async writeTree(repo: Repo): Promise<string> {

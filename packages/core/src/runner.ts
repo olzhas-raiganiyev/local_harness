@@ -35,6 +35,7 @@ import {
 import { buildMessages, PLACEHOLDER_IN_ARGS } from "./history.js";
 import { newId } from "./ids.js";
 import { fileRefs, type InstructionSource, renderSnapshot, renderUpdate } from "./instructions.js";
+import { lostMetadata, lostNotice } from "./lost-files.js";
 import {
   knownMemory,
   MEMORY,
@@ -79,7 +80,7 @@ import {
   skillRefs,
   skillViewSchema,
 } from "./skills.js";
-import { type FileDiff, MUTATING_TOOLS, type Snapshots } from "./snapshots.js";
+import { type FileDiff, type LostFile, MUTATING_TOOLS, type Snapshots } from "./snapshots.js";
 import type { RecoveryReport, SessionStore } from "./store/store.js";
 import {
   EXPLORE_MAX_STEPS,
@@ -240,6 +241,9 @@ interface TurnRun {
   mode: AgentMode;
   /** Калибровка оценки токенов по последнему ответу сервера: символов и токенов промпта. */
   calib?: { chars: number; tokens: number } | undefined;
+  /** Снимок начала хода и пропавшие с тех пор файлы (BUG-033). */
+  startTree?: string | undefined;
+  lost: LostFile[];
 }
 
 /**
@@ -393,6 +397,7 @@ export class Runner {
       maxSteps,
       mode: thread.mode ?? "build",
       calib: this.calib.get(thread.id),
+      lost: [],
     };
     this.active.set(thread.id, run);
     try {
@@ -405,7 +410,8 @@ export class Runner {
         const consumed = this.store.consumeInbox(turn.id, step);
         const first = consumed.find((i) => i.type === "userMessage");
         // субагент только читает — снимки ему не нужны
-        if (step === 1 && first && !thread.parent) await this.snapshot(run, step, first.id, "turn");
+        if (step === 1 && first && !thread.parent)
+          run.startTree = await this.snapshot(run, step, first.id, "turn");
         // на последнем шаге инструментов уже нет
         if (nudges && this.skills && step > 1 && step < run.maxSteps) {
           if (skillNudgeDue(this.store.history(thread.id), nudges.skillCalls)) this.nudge(run, "skill", step);
@@ -935,7 +941,9 @@ export class Runner {
     }
 
     // точка восстановления до побочных эффектов (P2-05)
-    if (MUTATING_TOOLS.has(item.tool)) await this.snapshot(run, step, item.id, "tool");
+    const before = MUTATING_TOOLS.has(item.tool)
+      ? await this.snapshot(run, step, item.id, "tool")
+      : undefined;
 
     // persist-before-execute: статус running на диске до любых побочных эффектов
     const running: ToolCallItem = { ...item, status: "running" };
@@ -948,11 +956,14 @@ export class Runner {
     };
     try {
       const outcome = await raceAbort(this.tools.execute(call, ctx), ac.signal);
+      const check = await this.checkLost(run, item.tool, before);
+      const metadata = { ...outcome.metadata, ...check.metadata };
       this.store.completeItem({
         ...running,
         status: outcome.isError ? "failed" : "completed",
-        content: truncateToFit(outcome.content, this.opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT),
-        ...(outcome.metadata ? { metadata: outcome.metadata } : {}),
+        // предупреждение — после обрезки: длинный вывод не должен его вытеснить
+        content: truncateToFit(outcome.content, this.opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT) + check.notice,
+        ...(Object.keys(metadata).length ? { metadata } : {}),
         ...(outcome.images?.length ? { images: outcome.images } : {}),
       });
       for (const fc of outcome.fileChanges ?? []) {
@@ -1137,15 +1148,45 @@ export class Runner {
     }
   }
 
+  /**
+   * Пропали ли файлы пользователя из-за команды (BUG-033). Файловые инструменты ничего не теряют
+   * молча — после них проверяем только, не вернулось ли потерянное. Ошибка проверки ход не валит.
+   */
+  private async checkLost(
+    run: TurnRun,
+    tool: string,
+    before: string | undefined,
+  ): Promise<{ notice: string; metadata: Record<string, unknown> }> {
+    const none = { notice: "", metadata: {} };
+    const snaps = this.opts.snapshots;
+    if (!snaps || !before || (tool !== "bash" && !run.lost.length)) return none;
+    try {
+      const { lost, back } = await snaps.losses(run.thread.cwd, {
+        before,
+        start: run.startTree ?? before,
+        pending: run.lost,
+      });
+      const fresh = tool === "bash" ? lost : [];
+      run.lost = [...run.lost.filter((f) => !back.includes(f)), ...fresh];
+      return {
+        notice: fresh.length ? `\n\n${lostNotice(fresh)}` : "",
+        metadata: lostMetadata(fresh, back),
+      };
+    } catch (e) {
+      this.opts.onError?.(e);
+      return none;
+    }
+  }
+
   /** Снимок папки треда в журнал. Ошибка не валит ход: пишется snapshot с error. */
   private async snapshot(
     run: TurnRun,
     step: number,
     beforeItemId: string,
     reason: "turn" | "tool",
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const snaps = this.opts.snapshots;
-    if (!snaps) return;
+    if (!snaps) return undefined;
     const { thread, turnId } = run;
     let extra: { tree: string } | { error: string };
     try {
@@ -1167,6 +1208,7 @@ export class Runner {
       },
       step,
     );
+    return "tree" in extra ? extra.tree : undefined;
   }
 
   /**

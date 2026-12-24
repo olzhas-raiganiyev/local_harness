@@ -59,6 +59,14 @@ export class TerminalRenderer {
       this.io.err(
         `  ${ok ? c(this.io.tty, "32", "✓") : c(this.io.tty, "31", "✗")} ${c(this.io.tty, "2", first)}\n`,
       );
+      const lost = e.item.metadata?.lost as { count?: number; files?: { path: string }[] } | undefined;
+      if (lost?.count) {
+        const names = (lost.files ?? []).slice(0, 5).map((f) => JSON.stringify(f.path));
+        const more = lost.count > names.length ? ` и ещё ${lost.count - names.length}` : "";
+        this.io.err(
+          `  ${c(this.io.tty, "31", `⚠ пропали файлы (${lost.count}):`)} ${names.join(", ")}${more}\n`,
+        );
+      }
     } else if (
       e.type === "item/completed" &&
       e.item.type === "fileChange" &&

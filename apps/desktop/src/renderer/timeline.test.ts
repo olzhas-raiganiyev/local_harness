@@ -47,6 +47,20 @@ const tool = (id: string, name: string, args: object = {}, over: object = {}) =>
 });
 
 describe("лента", () => {
+  it("пропавшие файлы стоят перед изменениями хода и исчезают после отката", () => {
+    const f = feed();
+    const lost = { count: 1, files: [{ path: "a.txt", kind: "deleted" }] };
+    f.ev(0, { type: "turn/started", turnId: "u1" });
+    f.item(0, 0, { id: "m", type: "userMessage", text: "Разложи" });
+    f.item(1, 1, { id: "s", type: "snapshot", beforeItemId: "t1", reason: "tool", tree: "x" });
+    f.item(1, 2, tool("t1", "bash", { command: "mv a.txt docs" }, { metadata: { lost } }));
+    f.item(3, 4, { id: "a1", type: "agentMessage", text: "Готово" });
+    f.ev(4, { type: "turn/completed", turnId: "u1", status: "completed" });
+    expect(f.types().slice(-3)).toEqual(["text", "lost", "changes"]);
+    f.item(5, 5, { id: "r", type: "revert", scope: "turn", paths: ["a.txt"], tree: "x", backup: "y" });
+    expect(f.types()).not.toContain("lost");
+  });
+
   it("идущий ход: текст и шаги на виду; законченный — свёрнут до ответа, ожидание человека не в счёт", () => {
     const f = feed();
     f.ev(0, { type: "turn/started", turnId: "u1" });

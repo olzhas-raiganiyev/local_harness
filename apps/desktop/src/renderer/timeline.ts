@@ -1,4 +1,5 @@
 import type { Item } from "@harness/protocol";
+import { type Lost, lostInTurn } from "./lost.js";
 import { memoryCard } from "./memory.js";
 import { type ItemView, itemText, type ThreadView, type TurnView } from "./state.js";
 
@@ -21,6 +22,8 @@ export type Block =
   | { type: "work"; id: string; entries: WorkEntry[]; live: boolean; ms: number }
   | { type: "plan"; id: string; item: ToolCall }
   | { type: "changes"; id: string; turnId: string; newest: boolean }
+  /** Файлы, которые пропали за ход и не вернулись (BUG-033). */
+  | { type: "lost"; id: string; lost: Lost }
   | { type: "queued"; id: string; text: string }
   | { type: "failed"; id: string; error: string }
   | { type: "stopped"; id: string };
@@ -42,6 +45,8 @@ export function buildTimeline(v: ThreadView): Block[] {
     if (it.type === "toolCall" && it.tool === "todo" && it.status !== "failed") plans.set(it.turnId, it);
     if (it.type === "snapshot" && it.reason === "tool") mutated.add(it.turnId);
   });
+  const lostOf = (turnId: string) =>
+    lostInTurn(v.order.flatMap((id) => v.items[id]?.item ?? []).filter((i) => i.turnId === turnId));
   const newest = [...lastItem.keys()].filter((t) => mutated.has(t)).at(-1);
 
   let work: Extract<Block, { type: "work" }> | null = null;
@@ -155,6 +160,8 @@ export function buildTimeline(v: ThreadView): Block[] {
     flush();
     if (turn.status === "failed") blocks.push({ type: "failed", id: turn.id, error: turn.error ?? "" });
     if (turn.status === "interrupted") blocks.push({ type: "stopped", id: turn.id });
+    const lost = mutated.has(i.turnId) ? lostOf(i.turnId) : null;
+    if (lost) blocks.push({ type: "lost", id: i.turnId, lost });
     if (mutated.has(i.turnId))
       blocks.push({ type: "changes", id: i.turnId, turnId: i.turnId, newest: i.turnId === newest });
   });

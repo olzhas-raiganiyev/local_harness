@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { FileChip, PlusMinus } from "./Files.js";
 import { duration, plural } from "./format.js";
 import { Icon, Spinner } from "./icons.js";
+import { lostIn, lostTitle } from "./lost.js";
 import { Markdown } from "./Markdown.js";
 import { DiffTable } from "./ReviewPanel.js";
 import { parseDiff } from "./review.js";
@@ -60,6 +61,7 @@ function ToolStep({ entry, preview }: { entry: ToolEntry; preview: boolean }) {
   const { item, output, changes } = entry;
   const [open, setOpen] = useState(false);
   const v = describeStep(item);
+  const lost = lostIn(item);
   const live = item.status === "running" || item.status === "pending";
   const rows = useMemo(() => changes.map((c) => ({ id: c.id, rows: parseDiff(c.diff ?? "") })), [changes]);
   const all = rows.flatMap((r) => r.rows);
@@ -77,6 +79,7 @@ function ToolStep({ entry, preview }: { entry: ToolEntry; preview: boolean }) {
           {v.target}
           {v.note ? ` · ${v.note}` : ""}
         </span>
+        {lost ? <span className="step-lost">{lostTitle(lost).toLowerCase()}</span> : null}
         <PlusMinus {...sum} />
         <span className="step-time">{!live && (entry.ms ?? 0) >= 1000 ? duration(entry.ms ?? 0) : ""}</span>
       </button>
