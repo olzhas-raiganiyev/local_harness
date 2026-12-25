@@ -57,7 +57,7 @@ export function shellEnv(base: NodeJS.ProcessEnv): Record<string, string> {
   for (const [k, v] of Object.entries(base)) if (v !== undefined && !DROP_ENV.test(k)) env[k] = v;
   env.TERM = "xterm-256color";
   env.COLORTERM = "truecolor";
-  env.TERM_PROGRAM = "local_harness";
+  env.TERM_PROGRAM = "tulpar-ai";
   // приложение из Dock стартует без LANG: без него zsh и git портят кириллицу
   if (!env.LANG && !env.LC_ALL) env.LANG = "en_US.UTF-8";
   return env;

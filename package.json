@@ -1,5 +1,5 @@
 {
-  "name": "local-harness",
+  "name": "tulpar-ai",
   "version": "0.0.0",
   "private": true,
   "description": "Локальный агентный харнесс на локальной LLM (LM Studio)",

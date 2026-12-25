@@ -12,7 +12,7 @@ import {
   profileFor,
   type ReasoningEffort,
 } from "@harness/model";
-import type { ApprovalAction, Thread } from "@harness/protocol";
+import { AGENT_NAME, APP_NAME, type ApprovalAction, modelName, type Thread } from "@harness/protocol";
 import {
   createToolHost,
   defaultHarnessHome,
@@ -70,8 +70,10 @@ export function approvalPolicy(mode: ApprovalMode): (call: ToolInvocation) => Ap
  * Замороженный префикс (ARCHITECTURE §1): зависит только от рабочей папки треда,
  * не меняется между шагами — prefill кэшируется.
  */
-export function defaultSystemPrompt(thread: Pick<Thread, "cwd">): string {
-  return `Ты — локальный агент. Рабочая папка: ${thread.cwd}
+export function defaultSystemPrompt(thread: Pick<Thread, "cwd" | "model">): string {
+  // без имени модель выдумывала его сама: «Коллега», «Codex app» (BUG-046)
+  return `Ты — ${AGENT_NAME}, локальный ИИ-агент в приложении ${APP_NAME}. Работаешь на этом Mac, на модели ${modelName(thread.model)}. Другими именами и продуктами себя не называй; об имени и модели говори, только если спросили.
+Рабочая папка: ${thread.cwd}
 Правила:
 - Действуй через инструменты. Вызывай их настоящим вызовом, не описывай вызов текстом.
 - Пути только абсолютные, внутри ${thread.cwd}.

@@ -1,3 +1,4 @@
+import { APP_NAME } from "@harness/protocol";
 import { BrowserError } from "./errors.js";
 import type { BrowserHost } from "./host.js";
 import { Tab, type TabTimes } from "./tab.js";
@@ -42,7 +43,7 @@ export class Browser {
   /** Новая вкладка чата; `local` — локальные узлы, которые ей открыты. */
   async open(owner: string, signal?: AbortSignal, local?: string[]): Promise<Tab> {
     if (!this.host.ready)
-      throw new BrowserError("Браузер доступен, только когда открыто приложение Local Harness");
+      throw new BrowserError(`Браузер доступен, только когда открыто приложение ${APP_NAME}`);
     const mine = this.list(owner);
     // страницу, на которой агент действует или работает человек, не вытесняем: там может быть форма
     const spare = mine.filter((t) => !t.kept && !t.tab.human).sort((a, b) => a.used - b.used)[0];

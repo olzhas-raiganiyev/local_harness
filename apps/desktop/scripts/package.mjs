@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Сборка «Local Harness.app» (D-059). Запуск: pnpm --filter @harness/desktop package
-// (сначала собирает весь монорепо). Результат: apps/desktop/release/mac-<arch>/Local Harness.app.
+// Сборка «Tulpar AI.app» (D-059). Запуск: pnpm --filter @harness/desktop package
+// (сначала собирает весь монорепо). Результат: apps/desktop/release/mac-<arch>/Tulpar AI.app.
 //
 // Почему через папку stage, а не electron-builder прямо по apps/desktop: в pnpm-монорепо
 // node_modules — симлинки на общий store, и сборщик тянет лишнее. В stage кладём только то,
@@ -98,10 +98,10 @@ writeFileSync(
   join(stage, "package.json"),
   `${JSON.stringify(
     {
-      name: "local-harness",
-      productName: "Local Harness",
+      name: "tulpar-ai",
+      productName: "Tulpar AI",
       version: desktopPkg.version,
-      description: "Локальный агентный харнесс",
+      description: "Локальный ИИ-агент для Mac",
       license: desktopPkg.license,
       author: "Olzhas Raiganiyev",
       type: "module",
@@ -191,8 +191,8 @@ await build({
   mac: ["dir"],
   [arch]: true,
   config: {
-    appId: "dev.local-harness.desktop",
-    productName: "Local Harness",
+    appId: "dev.tulpar-ai.desktop",
+    productName: "Tulpar AI",
     copyright: "© Olzhas Raiganiyev",
     electronVersion,
     electronDist: realpathSync(electronBin).replace(/\/Electron\.app\/.*$/, ""),
@@ -218,6 +218,6 @@ await build({
   },
 });
 
-const app = join(release, arch === "arm64" ? "mac-arm64" : "mac", "Local Harness.app");
+const app = join(release, arch === "arm64" ? "mac-arm64" : "mac", "Tulpar AI.app");
 need(app, "electron-builder не создал приложение");
 step(`готово: ${app}`);

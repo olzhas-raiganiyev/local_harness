@@ -13,11 +13,11 @@
 ## 2. Настройка после клонирования
 
 ```bash
-git clone https://github.com/olzhas-raiganiyev/local_harness.git
+git clone https://github.com/olzhas-raiganiyev/tulpar-ai.git
 ```
 
 ```bash
-cd local_harness && git config core.hooksPath .githooks
+cd tulpar-ai && git config core.hooksPath .githooks
 ```
 
 Проверка, что хуки подключены:

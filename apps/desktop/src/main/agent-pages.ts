@@ -503,7 +503,7 @@ export class AgentPages {
           params: { url: item.getURL(), name: item.getFilename(), type: item.getMimeType() },
         });
     });
-    // сайтам незачем знать, что это Local Harness: для них это обычный Chromium
+    // сайтам незачем знать, что это наше приложение: для них это обычный Chromium
     s.setUserAgent(s.getUserAgent().replace(/ (?!Chrome|Safari|AppleWebKit)[\w.-]+\/[\w.-]+(?= )/g, ""));
     if (this.proxy) await s.setProxy({ proxyRules: this.proxy, proxyBypassRules: "<-loopback>" });
     return s;

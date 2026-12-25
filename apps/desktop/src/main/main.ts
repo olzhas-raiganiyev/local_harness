@@ -1,10 +1,14 @@
 import { basename, join } from "node:path";
+import { APP_NAME } from "@harness/protocol";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell, webContents } from "electron";
 import { AgentPages } from "./agent-pages.js";
 import { BrowserLink } from "./browser-link.js";
 import { type DaemonConn, devLaunch, ensureDaemon, packagedLaunch } from "./daemon.js";
 import { canPreview, PasteStore } from "./files.js";
+import { keepSettings } from "./settings.js";
 import { type OpenRequest, TerminalHost } from "./terminal.js";
+
+keepSettings(app.getPath("appData"), app.getPath("userData"));
 
 // Терминал (P2-10): shell'ы живут здесь, рендереру уходят только байты по каналу harness:term
 const terminals = new TerminalHost((owner, ev) => {
@@ -18,7 +22,7 @@ function createWindow(): BrowserWindow {
     height: 800,
     minWidth: 720,
     minHeight: 480,
-    title: "Local Harness",
+    title: APP_NAME,
     // шапку рисует само окно; кнопки системы стоят над списком тредов
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 19, y: 19 },
@@ -117,7 +121,7 @@ ipcMain.handle("harness:browser:clear", () => agentPages?.clear());
 async function askReplace(): Promise<boolean> {
   const r = await dialog.showMessageBox({
     type: "question",
-    message: "Работает фоновый процесс от другой версии Local Harness",
+    message: `Работает фоновый процесс от другой версии ${APP_NAME}`,
     detail:
       "Новые возможности появятся после его перезапуска. Если агент сейчас выполняет задачу, она прервётся. Переписка сохранится.",
     buttons: ["Перезапустить", "Не сейчас"],

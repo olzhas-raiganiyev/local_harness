@@ -3,6 +3,7 @@ import { DurableEvent, ItemDelta } from "./events.js";
 import { ApprovalAction, ApprovalDecision, Item, Thread, Turn, TurnMode, TurnStatus } from "./items.js";
 import { RpcMessage } from "./jsonrpc.js";
 import { ClientRequests, ServerNotifications, ServerRequests } from "./methods.js";
+import { APP_NAME } from "./names.js";
 import { PROTOCOL_VERSION } from "./version.js";
 
 /** Метод "thread/start" → "ThreadStart" (имя определения в JSON Schema). */
@@ -73,7 +74,7 @@ export function protocolJsonSchema(): Record<string, unknown> {
 
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
-    title: "local_harness protocol",
+    title: `${APP_NAME} protocol`,
     version: PROTOCOL_VERSION,
     transport: "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
     clientRequests,

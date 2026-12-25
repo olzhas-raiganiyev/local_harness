@@ -1,4 +1,4 @@
-import type { Thread, ThreadInfo } from "@harness/protocol";
+import { APP_NAME, type Thread, type ThreadInfo } from "@harness/protocol";
 import { useMemo, useState } from "react";
 import type { Page } from "./App.js";
 import type { Snapshot } from "./connection.js";
@@ -134,7 +134,7 @@ export function Sidebar({
       <div className="sidebar-foot">
         <span className={`dot status-${snap.status}`} />
         <span className="foot-text" title={snap.error ?? current?.model ?? ""}>
-          <span>{current ? modelName(current.model) : "Local Harness"}</span>
+          <span>{current ? modelName(current.model) : APP_NAME}</span>
           <span className="muted">{STATUS[snap.status]}</span>
         </span>
         <Menu
