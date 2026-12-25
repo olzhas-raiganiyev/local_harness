@@ -1,6 +1,19 @@
 import type { BrowserCommand, BrowserEvent } from "@harness/protocol";
+import {
+  chooseOption,
+  fieldValue,
+  findSpot,
+  inspectElement,
+  prepareField,
+  type Spot,
+  scrollDown,
+  showFrame,
+  stayHere,
+  type Target,
+  throughFrame,
+} from "./act-page.js";
 import { BrowserError, netError, pageUrl } from "./errors.js";
-import type { BrowserHost, SendOptions } from "./host.js";
+import type { BrowserHost, Downloaded, SendOptions } from "./host.js";
 import { type FrameRead, readPage } from "./read-page.js";
 import { assemble, type FrameAt, type FrameTree, framesIn, type Snapshot } from "./snapshot.js";
 
@@ -13,6 +26,8 @@ export interface TabTimes {
   quietMs: number;
   /** Сколько ждать, пока со страницы уйдёт «Загрузка…». */
   busyMs: number;
+  /** Сколько после нажатия ждать, что на странице хоть что-то изменится (P5-05). */
+  changeMs: number;
   /** Ответ на одну команду: страница может зависнуть. */
   commandMs: number;
 }
@@ -22,6 +37,7 @@ export const TAB_TIMES: TabTimes = {
   restMs: 4_000,
   quietMs: 2_000,
   busyMs: 6_000,
+  changeMs: 2_000,
   commandMs: 10_000,
 };
 
@@ -32,6 +48,41 @@ export interface Visit {
   /** Страница не догрузилась за отведённое время. */
   partial: boolean;
 }
+
+/** Чем кончилось действие (P5-05). */
+export interface Acted {
+  snapshot: Snapshot;
+  /** Строки страницы до действия. */
+  before: string[];
+  /** Открылась другая страница. */
+  moved: boolean;
+  partial: boolean;
+  status?: number;
+  /** Сайт отдал файл; он не сохранён. */
+  file?: OfferedFile;
+  /** Вопросы страницы (`alert`, `confirm`) и что им ответили. */
+  asked: { text: string; yes: boolean; confirm: boolean }[];
+  /** Отправку формы остановило приложение: человек её не разрешал. */
+  held?: string;
+  /** Сайт просил выбрать файл на Mac. */
+  chooser: boolean;
+  /** Что теперь в поле, куда вводили. */
+  value?: string;
+}
+
+export interface OfferedFile {
+  url: string;
+  name: string;
+  type: string;
+}
+
+export interface ActOptions {
+  signal?: AbortSignal | undefined;
+  /** Человек разрешил отправку: форма может уйти, на `confirm` ответ «да». */
+  submit?: boolean;
+}
+
+const sameLines = (a: string[], b: string[]) => a.length === b.length && a.every((l, i) => l === b[i]);
 
 const localRefusal = (host: string) =>
   `Адрес ведёт на ${host}: это твой Mac или домашняя сеть, для сайтов она закрыта. Обхода нет`;
@@ -60,7 +111,7 @@ export class Tab {
   private readonly life = new Map<string, Set<string>>();
   private frame = "";
   private status: number | undefined;
-  private download: string | undefined;
+  private offered: OfferedFile | undefined;
   private gone: string | undefined;
   /** Локальные узлы, куда страницу не пустили: сама она или её части. */
   private closedPage: string | undefined;
@@ -68,6 +119,17 @@ export class Tab {
   /** Сессии фреймов с чужих сайтов; ключ — id сессии. */
   private readonly sessions = new Map<string, Session>();
   private readonly waiters = new Set<() => void>();
+  /** Последний снимок с номерами и следующий свободный номер. */
+  private last: Snapshot | undefined;
+  private nextRef = 1;
+  private guarded = false;
+  /** Что случилось за время действия. */
+  private started = false;
+  private submit = false;
+  private asked: Acted["asked"] = [];
+  private stopped: string | undefined;
+  private popup: string | undefined;
+  private chooser = false;
 
   constructor(host: BrowserHost, id: string, times: Partial<TabTimes> = {}) {
     this.host = host;
@@ -102,7 +164,7 @@ export class Tab {
     const url = pageUrl(address);
     const until = Date.now() + this.times.loadMs;
     this.status = undefined;
-    this.download = undefined;
+    this.offered = this.stopped = undefined;
     this.closedPage = undefined;
     this.closedParts.clear();
     try {
@@ -114,8 +176,10 @@ export class Tab {
       };
       this.frame = r.frameId;
       if (r.isDownload) {
-        await this.until(() => this.download !== undefined, Date.now() + 500, signal);
-        throw new BrowserError(`По этому адресу не страница, а файл${this.download ?? ""}. Он не сохранён`);
+        await this.until(() => this.offered !== undefined, Date.now() + 500, signal);
+        const f = this.offered as OfferedFile | undefined;
+        const what = f ? ` ${f.name}${f.type ? ` (${f.type})` : ""}` : "";
+        throw new BrowserError(`По этому адресу не страница, а файл${what}. Он не сохранён`);
       }
       if (this.closedPage) throw new BrowserError(localRefusal(this.closedPage));
       if (r.errorText) throw new BrowserError(`${netError(r.errorText)}: ${url}`);
@@ -145,6 +209,148 @@ export class Tab {
       const s = await this.capture(reading, signal);
       if (!s.busy || Date.now() >= until) return s;
       await this.sleep(300, signal);
+    }
+  }
+
+  // ───────────────────────── действия (P5-05) ─────────────────────────
+
+  /** Последний снимок страницы с номерами. */
+  get seen(): Snapshot | undefined {
+    return this.last;
+  }
+
+  /** Файл, который сайт отдал вместо страницы. */
+  get file(): OfferedFile | undefined {
+    return this.offered;
+  }
+
+  /**
+   * Узел, которому страница сама, не в ответ на действие, хотела отправить форму; отправка остановлена.
+   * Сообщается один раз.
+   */
+  takeHeld(): string | undefined {
+    const to = this.stopped;
+    this.stopped = undefined;
+    return to;
+  }
+
+  /** Что за элемент под номером из последнего снимка и что сделает нажатие. */
+  async inspect(ref: number, signal?: AbortSignal): Promise<Target> {
+    return await this.call(this.frameOf(ref), inspectElement, [ref], signal);
+  }
+
+  /** Строки фрейма, в котором стоит элемент: что человек увидит рядом с кнопкой. */
+  around(ref: number): string[] {
+    const frame = this.frameOf(ref);
+    const mine = new Set(frame.refs);
+    return (this.last?.lines ?? [])
+      .filter((l) => [...l.matchAll(/#(\d+)/g)].some((m) => mine.has(Number(m[1]))))
+      .map((l) => l.trim());
+  }
+
+  async click(ref: number, o: ActOptions = {}): Promise<Acted> {
+    const frame = this.frameOf(ref);
+    return await this.act(o, this.times.changeMs, async () => {
+      await this.call(frame, stayHere, [ref], o.signal);
+      const { x, y } = await this.spot(frame, ref, o.signal);
+      const mouse = (type: string, more: object = {}) =>
+        this.input("Input.dispatchMouseEvent", { type, x, y, ...more }, o.signal);
+      await mouse("mouseMoved");
+      await mouse("mousePressed", { button: "left", buttons: 1, clickCount: 1 });
+      await mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
+    });
+  }
+
+  /** Заменить текст поля; `enter` — после этого нажать Enter. */
+  async type(ref: number, text: string, enter: boolean, o: ActOptions = {}): Promise<Acted> {
+    const frame = this.frameOf(ref);
+    const r = await this.act(o, enter ? this.times.changeMs : 300, async () => {
+      const ready = await this.call(frame, prepareField, [ref, text], o.signal);
+      if (typeof ready === "object") throw new BrowserError(ready.error);
+      if (ready === "insert") await this.input("Input.insertText", { text }, o.signal);
+      if (!enter) return;
+      const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+      await this.input("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...key }, o.signal);
+      await this.input("Input.dispatchKeyEvent", { type: "keyUp", ...key }, o.signal);
+    });
+    if (r.moved) return r;
+    const value = await this.call(frame, fieldValue, [ref], o.signal).catch(() => undefined);
+    return value === undefined ? r : { ...r, value };
+  }
+
+  async select(ref: number, option: string, o: ActOptions = {}): Promise<Acted> {
+    const frame = this.frameOf(ref);
+    return await this.act(o, 300, async () => {
+      const r = await this.call(frame, chooseOption, [ref, option], o.signal);
+      if ("error" in r) throw new BrowserError(r.error);
+    });
+  }
+
+  /** Прокрутить до конца: на длинных лентах там появляется продолжение. */
+  async scroll(o: ActOptions = {}): Promise<Acted> {
+    return await this.act(o, this.times.changeMs, async () => {
+      await this.call(this.main(), scrollDown, [], o.signal);
+    });
+  }
+
+  async back(o: ActOptions = {}): Promise<Acted> {
+    const h = (await this.send("Page.getNavigationHistory", {}, { signal: o.signal })) as {
+      currentIndex: number;
+      entries: { id: number; url: string }[];
+    };
+    const prev = h.entries[h.currentIndex - 1];
+    if (!prev || prev.url === "about:blank") throw new BrowserError("Назад идти некуда: это первая страница");
+    return await this.act(o, this.times.changeMs, async () => {
+      await this.send("Page.navigateToHistoryEntry", { entryId: prev.id }, { signal: o.signal });
+    });
+  }
+
+  /** Прочитать страницу с номерами элементов и запомнить их для действий. */
+  async look(signal?: AbortSignal): Promise<Snapshot> {
+    // дальше на странице могут быть данные от агента: формы — только с согласия человека
+    if (!this.guarded) await this.send("Host.allowSubmit", { allow: false }, { signal });
+    this.guarded = true;
+    this.last = await this.read(signal);
+    return this.last;
+  }
+
+  /** Прокрутить к элементу. */
+  async show(ref: number, signal?: AbortSignal): Promise<void> {
+    await this.spot(this.frameOf(ref), ref, signal, true);
+  }
+
+  /** Видимая часть страницы картинкой. Точек столько же, сколько на странице: на Retina их вчетверо больше. */
+  async screenshot(signal?: AbortSignal): Promise<{ data: string; width: number; height: number }> {
+    const size = await this.evaluate(
+      () => ({
+        width: innerWidth,
+        height: innerHeight,
+        x: scrollX,
+        y: scrollY,
+        scale: 1 / devicePixelRatio,
+      }),
+      signal,
+    );
+    const r = (await this.send(
+      "Page.captureScreenshot",
+      { format: "jpeg", quality: 80, clip: size },
+      { signal },
+    )) as { data: string };
+    return { data: r.data, width: size.width, height: size.height };
+  }
+
+  /** Скачать адрес в файл `file` — от имени открытой страницы, с её куками. */
+  async download(
+    url: string,
+    file: string,
+    o: { maxBytes: number; signal?: AbortSignal | undefined },
+  ): Promise<Downloaded> {
+    if (!this.host.download) throw new BrowserError("Скачивания здесь нет");
+    try {
+      return await this.host.download(this.id, url, file, o);
+    } catch (e) {
+      if (o.signal?.aborted || e instanceof BrowserError) throw e;
+      throw new BrowserError((e as Error).message);
     }
   }
 
@@ -178,11 +384,31 @@ export class Tab {
         break;
       case "Page.javascriptDialogOpening":
         // alert закрываем, на вопросы страницы отвечаем «нет»; уйти со страницы можно
-        void this.send(
-          "Page.handleJavaScriptDialog",
-          { accept: p.type === "alert" || p.type === "beforeunload" },
-          e.session ? { session: e.session } : {},
-        ).catch(() => {});
+        {
+          const yes =
+            p.type === "alert" || p.type === "beforeunload" || (this.submit && p.type === "confirm");
+          void this.send(
+            "Page.handleJavaScriptDialog",
+            { accept: yes },
+            e.session ? { session: e.session } : {},
+          ).catch(() => {});
+          if (p.type !== "beforeunload" && this.asked.length < 5)
+            this.asked.push({
+              text: String(p.message ?? "").slice(0, 300),
+              yes,
+              confirm: p.type === "confirm",
+            });
+        }
+        break;
+      case "Page.frameStartedLoading":
+      case "Page.frameStoppedLoading":
+        if (!e.session && p.frameId === this.frame) this.started = e.name === "Page.frameStartedLoading";
+        break;
+      case "Page.fileChooserOpened":
+        this.chooser = true;
+        break;
+      case "Host.popup":
+        this.popup = String(p.url);
         break;
       case "Target.attachedToTarget": {
         const info = p.targetInfo as { targetId: string; type: string };
@@ -200,11 +426,16 @@ export class Tab {
         break;
       case "Host.download":
         // имя файла придумал сайт: длинный текст в нём модели не нужен
-        this.download = ` ${String(p.name ?? "").slice(0, 100)}${p.type ? ` (${p.type})` : ""}`;
+        this.offered = {
+          url: String(p.url ?? ""),
+          name: String(p.name ?? "").slice(0, 100),
+          type: String(p.type ?? "").slice(0, 100),
+        };
         break;
       case "Host.blocked": {
         const host = URL.parse(String(p.url))?.host ?? "локальный адрес";
-        if (p.type === "mainFrame") this.closedPage = host;
+        if (p.type === "submit") this.stopped = host;
+        else if (p.type === "mainFrame") this.closedPage = host;
         else if (this.closedParts.size < 20) this.closedParts.add(host);
         break;
       }
@@ -241,6 +472,154 @@ export class Tab {
       { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
       o,
     );
+  }
+
+  private main(): FrameAt {
+    const f = this.last?.frames[0];
+    if (!f) throw new BrowserError("Страница ещё не открыта: начни с open");
+    return f;
+  }
+
+  private frameOf(ref: number): FrameAt {
+    this.main();
+    const f = this.last?.frames.find((x) => x.refs?.includes(ref));
+    if (!f)
+      throw new BrowserError(
+        `Элемента #${ref} на странице нет. Возьми номер из последнего ответа или покажи страницу заново: read`,
+      );
+    return f;
+  }
+
+  /** Выполнить функцию в среде, где прочитаны номера: другая среда — уже другая страница. */
+  private async call<A extends unknown[], R>(
+    frame: FrameAt,
+    fn: (...args: A) => R,
+    args: A,
+    signal?: AbortSignal,
+  ): Promise<R> {
+    try {
+      const o = { ...(frame.session ? { session: frame.session } : {}), signal };
+      const list = args.map((a) => JSON.stringify(a)).join(",");
+      return (await this.run(`(${String(fn)})(${list})`, frame.context, o)) as R;
+    } catch (e) {
+      if (signal?.aborted || this.gone || !/context|session|navigated or closed/i.test((e as Error).message))
+        throw e;
+      throw new BrowserError("Страница успела смениться: номера старые, покажи её заново через read");
+    }
+  }
+
+  /** Нажатия и ввод принимает вся вкладка: Chromium сам передаёт их фрейму под курсором или с фокусом. */
+  private async input(
+    method: BrowserCommand,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const loader = this.loader;
+    await this.send(method, params, { signal }).catch((e) => {
+      // страница ушла раньше, чем ответила на нажатие
+      if (signal?.aborted || this.gone || (!this.started && this.loader === loader)) throw e;
+    });
+  }
+
+  /** Точка элемента на странице; ждёт, пока он перестанет двигаться. */
+  private async spot(frame: FrameAt, ref: number, signal?: AbortSignal, look = false): Promise<Spot> {
+    const chain: FrameAt[] = [];
+    for (let f = frame; f.parent; f = f.parent) chain.push(f);
+    for (const f of [...chain].reverse())
+      await this.call(f.parent as FrameAt, showFrame, [f.index ?? 0], signal);
+    await this.call(frame, findSpot, [ref, true], signal);
+    let prev: Spot | undefined;
+    for (let i = 0; ; i++) {
+      await this.sleep(50, signal);
+      let p = await this.call(frame, findSpot, [ref, false], signal);
+      for (const f of chain) {
+        if (p.hidden || p.covered) break;
+        p = await this.call(f.parent as FrameAt, throughFrame, [f.index ?? 0, p.x, p.y], signal);
+      }
+      const still = prev && Math.abs(prev.x - p.x) + Math.abs(prev.y - p.y) < 2;
+      if ((still && !p.hidden && !p.covered) || i >= 6) {
+        if (look) return p;
+        if (p.hidden) throw new BrowserError(`Элемент #${ref} не виден на странице, нажать его нельзя`);
+        if (p.covered)
+          throw new BrowserError(
+            `Элемент #${ref} не нажать: поверх него «${p.covered}». Сначала закрой это или ответь на него`,
+          );
+        return p;
+      }
+      prev = p;
+    }
+  }
+
+  private async act(o: ActOptions, changeMs: number, work: () => Promise<void>): Promise<Acted> {
+    const before = this.last?.lines ?? [];
+    const loader = this.loader;
+    this.asked = [];
+    this.stopped = this.popup = this.offered = this.closedPage = undefined;
+    this.chooser = this.started = false;
+    this.submit = o.submit === true;
+    if (this.submit) await this.send("Host.allowSubmit", { allow: true }, { signal: o.signal });
+    try {
+      await work();
+      return await this.outcome(before, loader, changeMs, o.signal);
+    } finally {
+      if (this.submit) await this.send("Host.allowSubmit", { allow: false }).catch(() => {});
+      this.submit = false;
+    }
+  }
+
+  /** Дождаться, чем кончилось действие: новой страницей, изменениями на этой или ничем. */
+  private async outcome(
+    before: string[],
+    loader: string,
+    changeMs: number,
+    signal?: AbortSignal,
+  ): Promise<Acted> {
+    const start = Date.now();
+    const until = start + this.times.loadMs;
+    const done = (snapshot: Snapshot, moved: boolean, partial = false): Acted => {
+      const held = this.takeHeld();
+      return {
+        snapshot,
+        before,
+        moved,
+        partial,
+        ...(moved && this.status !== undefined ? { status: this.status } : {}),
+        ...(this.offered ? { file: this.offered } : {}),
+        asked: this.asked,
+        ...(held ? { held } : {}),
+        chooser: this.chooser,
+      };
+    };
+    let seen = before;
+    let changed = false;
+    await this.sleep(60, signal);
+    for (;;) {
+      if (this.started && this.loader === loader)
+        await this.until(() => !this.started || this.loader !== loader, until, signal);
+      if (this.loader !== loader) {
+        const partial = !(await this.settle(until, signal));
+        if (this.closedPage) throw new BrowserError(localRefusal(this.closedPage));
+        if (partial) await this.stop();
+        return done(await this.look(signal), true, partial);
+      }
+      if (this.closedPage) throw new BrowserError(localRefusal(this.closedPage));
+      const popup = this.popup as string | undefined;
+      if (popup) {
+        const visit = await this.goto(popup, signal);
+        return done(await this.look(signal), true, visit.partial);
+      }
+      const s = await this.capture(false, signal);
+      this.last = s;
+      changed ||= !sameLines(s.lines, before);
+      const spent = Date.now() - start;
+      const quiet = changed
+        ? sameLines(s.lines, seen) && spent >= Math.min(changeMs, 300)
+        : spent >= changeMs;
+      const over = this.offered || this.stopped || this.chooser;
+      if ((quiet && !s.busy) || (over && spent >= 300) || spent >= this.times.busyMs) return done(s, false);
+      seen = s.lines;
+      await this.sleep(150, signal, true);
+    }
   }
 
   private async stop(): Promise<void> {
@@ -291,8 +670,10 @@ export class Tab {
 
   private capture(reading: boolean, signal?: AbortSignal): Promise<Snapshot> {
     return this.retry(async (frame) => {
-      const count = { frames: 0, next: 1 };
-      return assemble(await this.frameTree(frame, undefined, 0, count, reading, signal));
+      const count = { frames: 0, next: reading ? 1 : this.nextRef };
+      const tree = await this.frameTree(frame, undefined, 0, count, reading, signal);
+      if (!reading) this.nextRef = count.next;
+      return assemble(tree);
     }, signal);
   }
 
@@ -337,7 +718,13 @@ export class Tab {
       context,
       o,
     )) as FrameRead;
-    const at: FrameAt = { ...(session ? { session } : {}), context, first: count.next, next: read.next };
+    const at: FrameAt = {
+      ...(session ? { session } : {}),
+      context,
+      first: count.next,
+      next: read.next,
+      ...(read.refs ? { refs: read.refs } : {}),
+    };
     count.next = read.next;
     const inside = new Map<number, FrameTree>();
     for (const index of framesIn(read.lines)) {
@@ -358,7 +745,11 @@ export class Tab {
         if (signal?.aborted || this.gone) throw e;
         return null;
       });
-      if (tree) inside.set(index, tree);
+      if (tree) {
+        tree.at.parent = at;
+        tree.at.index = index;
+        inside.set(index, tree);
+      }
     }
     return { read, at, inside };
   }

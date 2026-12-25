@@ -1,3 +1,4 @@
+export type { Field, Target } from "./act-page.js";
 export * from "./browser.js";
 export * from "./errors.js";
 export * from "./host.js";

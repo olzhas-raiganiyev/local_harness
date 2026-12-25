@@ -13,6 +13,8 @@ export interface SendOptions {
  */
 export interface BrowserHost {
   readonly ready: boolean;
+  /** Умеет ли это окно нажимать, вводить и скачивать (P5-05). Без этого у агента нет `browser`. */
+  readonly acts?: boolean;
   /** `local` — локальные узлы, открытые этой вкладке; все остальные ей закрыты (P5-04). */
   open(tab: string, signal?: AbortSignal, local?: string[]): Promise<void>;
   close(tab: string): Promise<void>;
@@ -23,4 +25,18 @@ export interface BrowserHost {
     o?: SendOptions,
   ): Promise<unknown>;
   onEvent(listener: (e: BrowserEvent) => void): () => void;
+  /** Скачать адрес в файл `file` (P5-05); без этого скачивания у агента нет. */
+  download?(
+    tab: string,
+    url: string,
+    file: string,
+    o: { maxBytes: number; signal?: AbortSignal | undefined },
+  ): Promise<Downloaded>;
+}
+
+export interface Downloaded {
+  /** Имя и тип, которые назвал сайт. */
+  name: string;
+  type: string;
+  bytes: number;
 }

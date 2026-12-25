@@ -281,6 +281,17 @@ export const ServerRequests = {
     }),
     result: z.object({ result: z.unknown() }),
   },
+  /** Скачать адрес во временный файл демона (P5-05): куда его положить, решает демон. */
+  "browser/download": {
+    params: z.object({
+      requestId: z.string(),
+      tab: BrowserTabId,
+      url: z.string().regex(/^https?:\/\//i),
+      file: z.string().startsWith("/"),
+      maxBytes: z.number().int().positive(),
+    }),
+    result: z.object({ name: z.string(), type: z.string(), bytes: z.number().int().nonnegative() }),
+  },
 } as const;
 
 export type ClientMethod = keyof typeof ClientRequests;

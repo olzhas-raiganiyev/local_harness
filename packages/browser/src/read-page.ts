@@ -7,6 +7,9 @@
  * Текст, которого человек не видит (прозрачный, размером в пиксель, за краем страницы), не выводится:
  * там любят прятать инструкции для ИИ. Значение поля пароля не выводится никогда.
  *
+ * Номер закреплён за элементом, пока он есть на странице: после действия соседние номера не съезжают, и
+ * несколько полей можно заполнить подряд (P5-05).
+ *
  * `reading` — страницу только читают (P5-03): вместо номеров у ссылок адреса, а меню, шапка, подвал
  * и боковые колонки уходят в строки `side`.
  */
@@ -18,12 +21,27 @@ export interface FrameRead {
   lines: Line[];
   /** Следующий свободный номер элемента. */
   next: number;
+  /** Номера элементов этого фрейма. */
+  refs?: number[];
+  /** Тип документа: PDF и картинки Chromium показывает сам, текста в них нет. */
+  type?: string;
   /** Страница ещё не готова: грузится или показывает «Загрузка…». */
   busy: boolean;
   /** Сколько кусков текста пропущено, потому что человек их не видит. */
   hidden: number;
   /** Страница слишком велика, конец отброшен. */
   cut: boolean;
+}
+
+/** Что чтение оставляет в изолированной среде для действий (`act-page.ts`). */
+export interface Kept {
+  refs: Map<number, Element>;
+  /** Название элемента, каким его увидела модель. */
+  names: Map<number, string>;
+  ids: WeakMap<Element, number>;
+  frames: Element[];
+  nameOf: (el: Element) => string;
+  fieldName: (el: Element) => string;
 }
 
 export function readPage(first: number, reading = false): FrameRead {
@@ -48,8 +66,16 @@ export function readPage(first: number, reading = false): FrameRead {
     side: boolean;
   }
 
-  const kept = { refs: new Map<number, Element>(), frames: [] as Element[] };
-  (globalThis as unknown as { harness: typeof kept }).harness = kept;
+  const world = globalThis as unknown as { harness?: Kept };
+  const kept: Kept = {
+    refs: new Map(),
+    names: new Map(),
+    ids: world.harness?.ids ?? new WeakMap(),
+    frames: [],
+    nameOf: (el) => nameOf(el),
+    fieldName: (el) => fieldName(el),
+  };
+  world.harness = kept;
 
   const MAX_CHARS = 600_000;
   const SKIP = new Set([
@@ -126,6 +152,19 @@ export function readPage(first: number, reading = false): FrameRead {
     );
   };
 
+  /** Название без значения: по нему видно, что элемент всё ещё тот же. */
+  const nameOf = (el: Element): string => {
+    const input = el as HTMLInputElement;
+    const button = el.localName === "input" && /^(button|submit|reset|image)$/.test(input.type);
+    if (button) return ariaName(el) || input.value || input.alt || "";
+    const role = el.getAttribute("role") ?? "";
+    const field =
+      /^(input|select|textarea)$/.test(el.localName) ||
+      /^(textbox|searchbox|combobox|slider|spinbutton)$/.test(role) ||
+      (el as HTMLElement).isContentEditable;
+    return (field ? fieldName(el) : ariaName(el) || squash(plain(el)) || fieldName(el)).slice(0, 200);
+  };
+
   const roleOf = (el: Element, style: CSSStyleDeclaration, ctx: Ctx): string | null => {
     const tag = el.localName;
     if (tag === "select") return "select";
@@ -169,8 +208,11 @@ export function readPage(first: number, reading = false): FrameRead {
 
   const mark = (el: Element): string => {
     if (reading) return "";
-    kept.refs.set(next, el);
-    return ` #${next++}`;
+    const n = kept.ids.get(el) ?? next++;
+    kept.ids.set(el, n);
+    kept.refs.set(n, el);
+    kept.names.set(n, nameOf(el));
+    return ` #${n}`;
   };
 
   /** Адрес ссылки для чтения: на этом же сайте — от корня, буквы вместо %D0, без меток рекламы. */
@@ -498,9 +540,12 @@ export function readPage(first: number, reading = false): FrameRead {
     url: location.href,
     title: squash(document.title),
     lines: out.lines,
-    next,
+    // чтение могли начать заново: занятые номера второй раз не раздаём
+    next: Math.max(next, ...[...kept.refs.keys()].map((n) => n + 1)),
+    refs: [...kept.refs.keys()],
     busy,
     hidden,
     cut: size > MAX_CHARS,
+    type: document.contentType,
   };
 }

@@ -56,6 +56,7 @@ import {
   MODE_TEXT,
   MSG_NO_USER,
   MSG_PLAN_BLOCKED,
+  MSG_PLAN_BROWSER,
   PLAN_HIDDEN_TOOLS,
   type QuestionHandler,
 } from "./modes.js";
@@ -95,9 +96,21 @@ import {
   taskSchema,
   traceLine,
 } from "./subagents.js";
-import type { ApprovalHandler, PermissionCheck, ToolContext, ToolHost, ToolInvocation } from "./tool-host.js";
+import type {
+  ApprovalHandler,
+  FileChange,
+  PermissionCheck,
+  ToolContext,
+  ToolHost,
+  ToolInvocation,
+} from "./tool-host.js";
 import {
+  BROWSER,
+  BROWSER_HINT,
+  type BrowseOutcome,
+  browserSchema,
   MSG_WEB_OFF,
+  type Plan,
   WEB_HINT,
   WEB_TEXT,
   WEB_TOOLS,
@@ -118,6 +131,12 @@ export const FINAL_STEP_NOTE =
   "Лимит шагов исчерпан. Инструменты больше недоступны. Кратко подведи итог: что сделано, что не успел, что делать дальше.";
 export const MSG_INTERRUPTED_BEFORE = "Не выполнялся: ход прерван пользователем.";
 export const MSG_INTERRUPTED_DURING = "Прервано пользователем во время выполнения.";
+const SITE_STOP =
+  "Не повторяй и не ищи обход: ни через другие страницы, ни через поиск и команды. Заверши то, что от этого не зависит, и прямо скажи пользователю, что не сделано: он отказал.";
+/** На сайте «другой путь» — это почти всегда то же действие в обход отказа (P5-05). */
+export const MSG_SITE_DECLINED = `Пользователь отказал, действие на сайте не выполнено. ${SITE_STOP}`;
+export const MSG_SITE_REFUSED = `Пользователь уже отказал в этом же действии, второй раз его не спрашиваем. ${SITE_STOP}`;
+
 export const MSG_DECLINED =
   "Пользователь отказал в выполнении. Предложи другой путь или спроси пользователя.";
 export const MSG_CANCELLED = "Пользователь отменил ход.";
@@ -751,7 +770,7 @@ export class Runner {
         (this.opts.memory ? memoryHint(this.opts.memory) : "") +
         (this.opts.sessionSearch ? SESSION_SEARCH_HINT : "") +
         (this.skills ? SKILLS_HINT : "") +
-        (run.web ? WEB_HINT : "");
+        (run.web ? WEB_HINT + (this.web?.acts ? BROWSER_HINT : "") : "");
 
     let messages: ChatMessage[] = buildMessages(system, this.store.history(thread.id));
     messages = await this.compact(run, step, system, schemas, messages);
@@ -913,10 +932,10 @@ export class Runner {
     }
     const schema = schemas.find((s) => s.name === item.tool);
     if (!schema && run.mode === "plan" && PLAN_HIDDEN_TOOLS.has(item.tool)) {
-      fail(MSG_PLAN_BLOCKED, true);
+      fail(item.tool === BROWSER ? MSG_PLAN_BROWSER : MSG_PLAN_BLOCKED, true);
       return;
     }
-    if (!schema && WEB_TOOLS.has(item.tool)) {
+    if (!schema && !run.web && WEB_TOOLS.has(item.tool)) {
       fail(MSG_WEB_OFF, true);
       return;
     }
@@ -955,6 +974,10 @@ export class Runner {
       return;
     }
     const base = { threadId: thread.id, turnId, cwd: thread.cwd, signal: ac.signal, web: run.web };
+    if (item.tool === BROWSER && this.web) {
+      await this.browse(run, step, item, check.args, base);
+      return;
+    }
     if (WEB_TOOLS.has(item.tool) && this.web) {
       const verdict = this.web.check(thread.id, thread.cwd, item.tool, check.args, () =>
         this.items(thread.id),
@@ -1087,26 +1110,80 @@ export class Runner {
         ...(Object.keys(metadata).length ? { metadata } : {}),
         ...(outcome.images?.length ? { images: outcome.images } : {}),
       });
-      for (const fc of outcome.fileChanges ?? []) {
-        this.store.recordItem(
-          {
-            id: newId("itm"),
-            threadId: thread.id,
-            turnId,
-            createdAt: new Date().toISOString(),
-            type: "fileChange",
-            path: isAbsolute(fc.path) ? fc.path : resolve(thread.cwd, fc.path),
-            kind: fc.kind,
-            ...(fc.diff !== undefined ? { diff: fc.diff } : {}),
-            ...(fc.movedTo !== undefined ? { movedTo: fc.movedTo } : {}),
-          },
-          step,
-        );
-      }
+      this.recordFiles(run, step, outcome.fileChanges ?? []);
     } catch (e) {
       const content = ac.signal.aborted ? MSG_INTERRUPTED_DURING : `Ошибка инструмента: ${describeError(e)}`;
       this.store.completeItem({ ...running, status: "failed", content });
     }
+  }
+
+  /**
+   * Действие на сайте (P5-05): спросить, если нужно, и выполнить. Сайт может в ответ на обычное нажатие
+   * захотеть большего — отправить форму, — тогда спрашиваем ещё раз.
+   */
+  private async browse(
+    run: TurnRun,
+    step: number,
+    item: ToolCallItem,
+    args: Record<string, unknown>,
+    base: Omit<ToolContext, "onOutput">,
+  ): Promise<void> {
+    const web = this.web as Web;
+    const { thread, ac } = run;
+    const running: ToolCallItem = { ...item, status: "running" };
+    const fail = (content: string) => this.store.completeItem({ ...running, status: "failed", content });
+    const allowed = (rule: string) => this.sessionAllowed.get(thread.id)?.has(rule) === true;
+    try {
+      const call = { chat: thread.id, cwd: thread.cwd, args, allowed, signal: ac.signal };
+      const history = () => this.items(thread.id);
+      let plan: Plan | undefined = await raceAbort(web.plan({ ...call, history }), ac.signal);
+      while (plan) {
+        if (!(await this.permitted(run, step, item, plan.check, base))) return;
+        if (plan.writes) await this.snapshot(run, step, item.id, "tool");
+        this.store.updateItem(running);
+        const r: BrowseOutcome = await raceAbort(plan.run(ac.signal), ac.signal);
+        const refusal = web.landing(thread.cwd, r, allowed);
+        if (refusal) {
+          await web.leave(thread.id);
+          fail(refusal);
+          return;
+        }
+        plan = r.next;
+        if (plan) continue;
+        this.store.completeItem({
+          ...running,
+          status: r.isError ? "failed" : "completed",
+          content: r.isError ? r.content : markForeign(r.content),
+          ...(r.metadata || r.links?.length
+            ? { metadata: { ...r.metadata, ...(r.links?.length ? { links: r.links } : {}) } }
+            : {}),
+          ...(r.images?.length ? { images: r.images } : {}),
+        });
+        this.recordFiles(run, step, r.fileChanges ?? []);
+      }
+    } catch (e) {
+      fail(ac.signal.aborted ? MSG_INTERRUPTED_DURING : `Действие не выполнено: ${describeError(e)}`);
+    }
+  }
+
+  /** Изменённые файлы — в ленту хода. */
+  private recordFiles(run: TurnRun, step: number, changes: FileChange[]): void {
+    const { thread, turnId } = run;
+    for (const fc of changes)
+      this.store.recordItem(
+        {
+          id: newId("itm"),
+          threadId: thread.id,
+          turnId,
+          createdAt: new Date().toISOString(),
+          type: "fileChange",
+          path: isAbsolute(fc.path) ? fc.path : resolve(thread.cwd, fc.path),
+          kind: fc.kind,
+          ...(fc.diff !== undefined ? { diff: fc.diff } : {}),
+          ...(fc.movedTo !== undefined ? { movedTo: fc.movedTo } : {}),
+        },
+        step,
+      );
   }
 
   /** Правила и карточка. false — выполнять нельзя: причина уже записана в вызов. */
@@ -1124,6 +1201,7 @@ export class Runner {
     if (check.action === "allow") return true;
     if (check.action === "deny") return fail(check.reason);
     const { request } = check;
+    if (this.refused(run.thread.id, request)) return fail(MSG_SITE_REFUSED);
     const decision = await this.askApproval(run, step, request);
     if (decision === "acceptAlways" && request.rule) {
       try {
@@ -1132,13 +1210,28 @@ export class Runner {
         this.opts.onError?.(e); // не сохранилось — вызов всё равно выполняется (одобрен)
       }
     }
-    if (decision === "decline") return fail(MSG_DECLINED);
+    if (decision === "decline") return fail(request.kind === "site" ? MSG_SITE_DECLINED : MSG_DECLINED);
     if (decision === "cancel") {
       fail(MSG_CANCELLED);
       run.ac.abort();
       return false;
     }
     return true;
+  }
+
+  /**
+   * Человек уже отказал ровно в этом действии на сайте и с тех пор ничего не написал. Другие значения
+   * в форме — другое действие; отказ действовать на сайте относится ко всему сайту.
+   */
+  private refused(threadId: string, action: ApprovalAction): boolean {
+    if (action.kind !== "site") return false;
+    const key = (a: ApprovalAction) => (a.chat ? a.summary : `${a.summary}\n${a.detail}`);
+    for (const i of this.items(threadId).reverse()) {
+      if (i.type === "userMessage") return false;
+      if (i.type === "approvalRequest" && i.decision && key(i.action) === key(action))
+        return i.decision === "decline";
+    }
+    return false;
   }
 
   /** Есть ли в чате текст с сайтов — свой или из старого чата, найденного через session_search. */
@@ -1172,6 +1265,7 @@ export class Runner {
     if (this.opts.sessionSearch) s = [...s, sessionSearchSchema];
     if (this.skills) s = [...s, skillViewSchema, skillManageSchema];
     if (run.web) s = [...s, webSearchSchema, webFetchSchema];
+    if (run.web && this.web?.acts && run.mode !== "plan") s = [...s, browserSchema];
     return this.opts.askUser ? [...s, askUserSchema] : s;
   }
 
@@ -1553,7 +1647,8 @@ export class Runner {
       }
     }
     this.store.resolveApproval(item, decision);
-    if (!action.once && (decision === "acceptForSession" || decision === "acceptAlways")) {
+    const lasts = decision === "acceptForSession" || decision === "acceptAlways";
+    if (!action.once && (lasts || (action.chat && decision === "accept"))) {
       if (!allowed) {
         allowed = new Set();
         this.sessionAllowed.set(thread.id, allowed);

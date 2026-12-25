@@ -239,7 +239,21 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     ...(opts.sessionSearch ? { sessionSearch: true } : {}),
     ...(opts.skills ? { skills: opts.skills } : {}),
     ...(opts.nudges ? { nudges: opts.nudges } : {}),
-    ...(opts.web ? { web: { rules, ...opts.web } } : {}),
+    ...(opts.web
+      ? {
+          web: {
+            rules,
+            images: {
+              dir:
+                opts.dbPath === ":memory:"
+                  ? join(tmpdir(), "harness-images")
+                  : join(opts.dbPath, "..", "images"),
+              vision: server?.vision,
+            },
+            ...opts.web,
+          },
+        }
+      : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),

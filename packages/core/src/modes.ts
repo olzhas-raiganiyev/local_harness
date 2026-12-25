@@ -9,7 +9,7 @@ import type { AgentMode } from "@harness/protocol";
  */
 
 /** Инструменты, которых нет у модели в режиме plan. Порядок остальных не меняется. */
-export const PLAN_HIDDEN_TOOLS = new Set(["write_file", "edit_file"]);
+export const PLAN_HIDDEN_TOOLS = new Set(["write_file", "edit_file", "browser"]);
 
 export const MODE_TEXT: Record<AgentMode, string> = {
   plan: "[Служебно: режим «план». Только изучай и планируй: инструменты записи (write_file, edit_file) недоступны, bash — только для чтения и проверок и только с одобрением пользователя. Итог — пошаговый план в todo и краткий ответ: что сделать, в каких файлах, какие риски и как проверить. К реализации не переходи.]",
@@ -19,6 +19,9 @@ export const MODE_TEXT: Record<AgentMode, string> = {
 
 export const MSG_PLAN_BLOCKED =
   "Не выполнено: режим «план» — файлы не меняются. Запиши это действие шагом плана в todo; пользователь переключит режим на «сборку».";
+
+export const MSG_PLAN_BROWSER =
+  "Не выполнено: режим «план» — на сайтах ничего не нажимается и не отправляется. Читать их можно через web_fetch. Запиши это действие шагом плана в todo.";
 
 /** Встроенный инструмент вопроса пользователю: выполняется runner, ответ приходит из UI. */
 export const ASK_USER = "ask_user";

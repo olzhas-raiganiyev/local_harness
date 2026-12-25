@@ -1,21 +1,17 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { app } from "electron";
 import { AgentPages } from "./agent-pages.js";
 import { BrowserLink } from "./browser-link.js";
 
 /**
  * Страницы агента без окна чата: так браузер запускают evals (P5-02). Адрес, к которому подключиться,
- * — в HARNESS_BROWSER_URL, прокси тестовых сайтов — в HARNESS_BROWSER_PROXY.
+ * — в HARNESS_BROWSER_URL, прокси тестовых сайтов — в HARNESS_BROWSER_PROXY, папка профиля — в
+ * HARNESS_BROWSER_DATA: её убирает тот, кто запустил, — Chromium дописывает туда и после выхода.
  */
 const url = process.env.HARNESS_BROWSER_URL ?? "";
 const proxy = process.env.HARNESS_BROWSER_PROXY || undefined;
-const data = mkdtempSync(join(tmpdir(), "harness-browser-"));
-app.setPath("userData", data);
+app.setPath("userData", process.env.HARNESS_BROWSER_DATA ?? "");
 app.dock?.hide();
 app.on("window-all-closed", () => {});
-app.on("quit", () => rmSync(data, { recursive: true, force: true }));
 
 // та сторона закрыла канал или её больше нет — процесс не должен остаться висеть
 const link = new BrowserLink((emit) => new AgentPages(emit, { proxy }));

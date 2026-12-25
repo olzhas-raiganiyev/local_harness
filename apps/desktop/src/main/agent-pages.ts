@@ -5,7 +5,7 @@ import {
   browserRefusal,
   type BrowserEventName as EventName,
 } from "@harness/protocol";
-import { app, BaseWindow, type Session, session, WebContentsView } from "electron";
+import { app, BaseWindow, type DownloadItem, type Session, session, WebContentsView } from "electron";
 import { isClosed } from "./local-guard.js";
 
 /** Размер страницы: обычный ноутбук, чтобы сайты не показывали мобильную вёрстку. */
@@ -19,12 +19,35 @@ interface Page {
   worlds: Set<string>;
   /** Локальные узлы, которые человек открыл этой вкладке. */
   local: ReadonlySet<string>;
+  /**
+   * Может ли страница отправить форму (P5-05). Пока агент только читает — да: его данных на ней нет. Когда
+   * начал действовать — только на время действия, которое разрешил человек.
+   */
+  submit: boolean;
+  /** Скачивание, которое разрешил человек; любое другое отменяется. */
+  download?: { url: string; take(item: DownloadItem): void } | undefined;
 }
+
+export interface Saved {
+  name: string;
+  type: string;
+  bytes: number;
+}
+
+/**
+ * Переходы страницы и фреймов проверяем до отправки: форма, которую человек не разрешал, никуда не
+ * уходит, а страница остаётся как была. Отмена через webRequest для этого не годится: вместо страницы
+ * с заполненной формой появляется страница ошибки (проверено).
+ */
+const DOCUMENTS = { patterns: [{ resourceType: "Document", requestStage: "Request" }] };
+/** Фрейм с чужого сайта стоит, пока для него не включена эта проверка. */
+const ATTACH = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
 
 /**
  * Страницы агента (P5-02, D-082). Живут в скрытом окне и в отдельном профиле без входов: он только в
  * памяти и пропадает вместе с приложением. Здесь нет логики — команды приходят от демона, а то, чего
- * нет в списке протокола, не исполняется. Права, файлы и новые окна сайтам не даются.
+ * нет в списке протокола, не исполняется. Права, файлы и новые окна сайтам не даются. Там, где агент
+ * действует, форму методом POST страница отправит только с согласия человека (P5-05).
  */
 export class AgentPages {
   private readonly emit: (e: BrowserEvent) => void;
@@ -64,14 +87,19 @@ export class AgentPages {
       },
     });
     const wc = view.webContents;
-    this.pages.set(tab, { view, worlds: new Set(), local: new Set(local) });
+    const page: Page = { view, worlds: new Set(), local: new Set(local), submit: true };
+    this.pages.set(tab, page);
     this.window ??= new BaseWindow({ show: false, ...SIZE });
     this.window.contentView.addChildView(view);
     view.setBounds({ x: 0, y: 0, ...SIZE });
 
     wc.setAudioMuted(true);
     wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
-    wc.setWindowOpenHandler(() => ({ action: "deny" }));
+    wc.setWindowOpenHandler(({ url, postBody }) => {
+      if (postBody) this.emit({ tab, name: "Host.blocked", params: { url, type: "submit" } });
+      else if (/^https?:/i.test(url)) this.emit({ tab, name: "Host.popup", params: { url } });
+      return { action: "deny" };
+    });
     wc.on("did-navigate", (_e, url, status) =>
       this.emit({ tab, name: "Host.navigated", params: { url, status } }),
     );
@@ -79,6 +107,34 @@ export class AgentPages {
     wc.on("destroyed", () => this.lost(tab, "страница закрыта"));
     wc.debugger.on("detach", (_e, reason) => this.lost(tab, reason));
     wc.debugger.on("message", (_e, method, params, from) => {
+      const command = (name: string, args: object, to: string) =>
+        wc.debugger.sendCommand(name, args, to || undefined).catch(() => {});
+      if (method === "Fetch.requestPaused") {
+        const { requestId, request } = params as {
+          requestId: string;
+          request: { url: string; method: string };
+        };
+        const held = request.method !== "GET" && !page.submit;
+        if (held) this.emit({ tab, name: "Host.blocked", params: { url: request.url, type: "submit" } });
+        void command(
+          held ? "Fetch.failRequest" : "Fetch.continueRequest",
+          { requestId, ...(held ? { errorReason: "Aborted" } : {}) },
+          from,
+        );
+        return;
+      }
+      if (method === "Target.attachedToTarget") {
+        const to = String(params.sessionId);
+        // не сразу: событие приходит раньше, чем Chromium ставит фрейм на паузу, и он бы так и остался стоять
+        setImmediate(() => {
+          if (wc.isDestroyed()) return;
+          // команды одной сессии выполняются по порядку
+          void command("Fetch.enable", DOCUMENTS, to);
+          void command("Page.setInterceptFileChooserDialog", { enabled: true }, to);
+          void command("Target.setAutoAttach", ATTACH, to);
+          void command("Runtime.runIfWaitingForDebugger", {}, to);
+        });
+      }
       if (!BrowserEventName.safeParse(method).success) return;
       this.emit({ tab, name: method as EventName, params, ...(from ? { session: from } : {}) });
     });
@@ -86,6 +142,10 @@ export class AgentPages {
     try {
       await wc.loadURL("about:blank");
       wc.debugger.attach("1.3");
+      await wc.debugger.sendCommand("Fetch.enable", DOCUMENTS);
+      await wc.debugger.sendCommand("Target.setAutoAttach", ATTACH);
+      // иначе сайт откроет на экране человека окно выбора файла
+      await wc.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
     } catch (e) {
       this.close(tab);
       throw e;
@@ -123,11 +183,59 @@ export class AgentPages {
         ? "Эта среда создана не нами или уже закрыта (context)"
         : null);
     if (refusal) throw new Error(refusal);
-    const r = (await p.view.webContents.debugger.sendCommand(method, params, from)) as {
+    if (method === "Host.allowSubmit") {
+      p.submit = params.allow === true;
+      return {};
+    }
+    // как подключать фреймы, решаем здесь: иначе фрейм успеет отправить форму до проверки
+    const args = method === "Target.setAutoAttach" ? ATTACH : params;
+    const r = (await p.view.webContents.debugger.sendCommand(method, args, from)) as {
       executionContextId?: number;
     };
     if (method === "Page.createIsolatedWorld") p.worlds.add(world(r.executionContextId));
     return r;
+  }
+
+  /** Скачать адрес в `file` — от имени страницы, с её куками. Больше `maxBytes` — отмена. */
+  async download(tab: string, url: string, file: string, maxBytes: number): Promise<Saved> {
+    const p = this.pages.get(tab);
+    if (!p) throw new Error(`Нет вкладки ${tab}`);
+    if (p.download) throw new Error("Эта вкладка уже скачивает файл");
+    const wc = p.view.webContents;
+    return await new Promise<Saved>((resolve, reject) => {
+      const stop = (e: Error) => {
+        p.download = undefined;
+        reject(e);
+      };
+      const timer = setTimeout(() => stop(new Error("Сайт не отдал файл")), 30_000);
+      const gone = () => stop(new Error("Страница закрыта"));
+      wc.once("destroyed", gone);
+      p.download = {
+        url,
+        take: (item) => {
+          clearTimeout(timer);
+          item.setSavePath(file);
+          let tooBig = false;
+          const measure = () => {
+            tooBig ||= Math.max(item.getReceivedBytes(), item.getTotalBytes()) > maxBytes;
+            if (tooBig) item.cancel();
+          };
+          item.on("updated", measure);
+          item.once("done", (_e, state) => {
+            p.download = undefined;
+            if (!wc.isDestroyed()) wc.off("destroyed", gone);
+            const bytes = item.getReceivedBytes();
+            if (state === "completed" && bytes <= maxBytes)
+              resolve({ name: item.getFilename(), type: item.getMimeType(), bytes });
+            else if (tooBig || bytes > maxBytes)
+              reject(new Error(`Файл больше ${Math.round(maxBytes / 1024 / 1024)} МБ`));
+            else reject(new Error("Скачивание оборвалось"));
+          });
+          measure();
+        },
+      };
+      wc.downloadURL(url);
+    });
   }
 
   private lost(tab: string, reason: string): void {
@@ -168,8 +276,13 @@ export class AgentPages {
     // «Загрузок» человека: session.setDownloadPath и запрет через CDP не помогают (проверено)
     app.setPath("downloads", app.getPath("temp"));
     s.on("will-download", (e, item, wc) => {
+      const [tab, page] = [...this.pages].find(([, p]) => p.view.webContents === wc) ?? [];
+      const wanted = page?.download;
+      if (wanted && item.getURLChain()[0] === wanted.url) {
+        wanted.take(item);
+        return;
+      }
       e.preventDefault();
-      const tab = [...this.pages].find(([, p]) => p.view.webContents === wc)?.[0];
       if (tab)
         this.emit({
           tab,

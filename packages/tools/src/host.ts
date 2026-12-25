@@ -228,7 +228,7 @@ function rootOf(cwd: string): string {
 }
 
 /** Имя — хэш содержимого: повторное чтение той же картинки места не занимает. */
-async function saveImage(im: RawImage, dir: string): Promise<ImageRef> {
+export async function saveImage(im: RawImage, dir: string): Promise<ImageRef> {
   const bytes = Buffer.from(im.data, "base64");
   const file = join(dir, `${createHash("sha256").update(bytes).digest("hex").slice(0, 32)}.jpg`);
   await mkdir(dir, { recursive: true, mode: 0o700 });

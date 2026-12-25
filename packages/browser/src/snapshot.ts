@@ -1,11 +1,15 @@
 import type { FrameRead, Line } from "./read-page.js";
 
-/** Фрейм, в котором прочитаны номера `first`…`next - 1`: туда же пойдут действия (P5-05). */
+/** Прочитанный фрейм: туда же пойдут действия (P5-05). Новые номера в нём — `first`…`next - 1`. */
 export interface FrameAt {
   session?: string;
   context: number;
   first: number;
   next: number;
+  refs?: number[];
+  /** Страница, на которой стоит фрейм, и его номер там; у самой страницы нет. */
+  parent?: FrameAt;
+  index?: number;
 }
 
 export interface Snapshot {
@@ -19,6 +23,8 @@ export interface Snapshot {
   hidden: number;
   busy: boolean;
   cut: boolean;
+  /** Не страница, а файл, который Chromium показал сам: его тип. */
+  file?: string;
 }
 
 /** Фрейм со вложенными: `inside[k]` — содержимое строки `{ frame: k }`. */
@@ -89,6 +95,7 @@ export function assemble(t: FrameTree): Snapshot {
     hidden: all.reduce((n, x) => n + x.read.hidden, 0),
     busy: all.some((x) => x.read.busy),
     cut: all.some((x) => x.read.cut),
+    ...(t.read.type && !/html|xml|^text\/|json/i.test(t.read.type) ? { file: t.read.type } : {}),
   };
 }
 

@@ -8,7 +8,7 @@ import { Markdown } from "./Markdown.js";
 import { DiffTable } from "./ReviewPanel.js";
 import { parseDiff } from "./review.js";
 import { DECISION_LABEL, itemText } from "./state.js";
-import { describeStep, plainAddress, planSteps, stepOutput, toolArgs } from "./steps.js";
+import { describeStep, plainAddress, planSteps, siteCard, stepOutput, toolArgs } from "./steps.js";
 import { taskView } from "./task.js";
 import { type Block, diffPreview, toolCount, type WorkEntry } from "./timeline.js";
 
@@ -152,11 +152,19 @@ function OtherStep({ entry }: { entry: Exclude<WorkEntry, { kind: "tool" }> }) {
           <span className="step-icon">
             <Icon name="ask" size={15} />
           </span>
-          <span className="step-verb">{i.decision ? DECISION_LABEL[i.decision] : ""}</span>
+          <span className="step-verb">
+            {i.decision === "accept" && i.action.chat
+              ? "Разрешено до конца чата"
+              : i.decision
+                ? DECISION_LABEL[i.decision]
+                : ""}
+          </span>
           <span className="step-target">
             {i.action.kind === "network"
               ? plainAddress(i.action.detail ?? "")
-              : (i.action.detail ?? i.action.summary)}
+              : i.action.kind === "site"
+                ? siteCard(i.action).title.replace(/^Агент хочет /, "")
+                : (i.action.detail ?? i.action.summary)}
           </span>
         </div>
       </div>

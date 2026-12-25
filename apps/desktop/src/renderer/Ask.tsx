@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { HarnessStore } from "./connection.js";
 import { Icon, type IconName } from "./icons.js";
 import type { ApprovalRequest, QuestionRequest } from "./state.js";
-import { plainAddress } from "./steps.js";
+import { plainAddress, siteCard } from "./steps.js";
 import { Menu, overlayOpen } from "./ui.js";
 
 /** О чём спрашивает агент: заголовок и кнопка по виду действия. */
@@ -12,6 +12,7 @@ const KINDS: Record<ApprovalRequest["action"]["kind"], { icon: IconName; title: 
   fileWrite: { icon: "doc", title: "Агент просит разрешение на изменение файла", ok: "Да, изменить" },
   network: { icon: "globe", title: "Агент просит разрешение открыть адрес", ok: "Да, открыть" },
   memory: { icon: "book", title: "Агент просит разрешение на запись в память", ok: "Да, записать" },
+  site: { icon: "globe", title: "Агент просит разрешение на действие на сайте", ok: "Да, разрешить" },
   tool: { icon: "ask", title: "Агент просит разрешение на действие", ok: "Да, разрешить" },
 };
 
@@ -35,7 +36,7 @@ export function ApprovalPanel({
   store: HarnessStore;
 }) {
   const { action } = request;
-  const kind = KINDS[action.kind];
+  const kind = { ...KINDS[action.kind], ...(action.kind === "site" ? siteCard(action) : {}) };
   const shown = useRef(0);
   const answer = (d: ApprovalDecision) => store.answerApproval(request.threadId, request.requestId, d);
   const answerRef = useRef(answer);
@@ -66,7 +67,9 @@ export function ApprovalPanel({
       ? planMode
         ? "Сейчас режим «План»: любая команда — только с твоего согласия."
         : `В папке «${folder}», без интернета.${canUndo ? " Изменения можно откатить." : ""}`
-      : `В папке «${folder}».${canUndo && action.kind === "fileWrite" ? " Изменения можно откатить." : ""}`;
+      : action.kind === "site"
+        ? "Отправку, покупку, удаление и скачивание подтверждаешь каждый раз."
+        : `В папке «${folder}».${canUndo && action.kind === "fileWrite" ? " Изменения можно откатить." : ""}`;
   // у адреса правило — на весь сайт: `web:site.kz`
   const site = action.kind === "network" ? action.rule?.replace(/^web:/, "") : undefined;
   const always = [
@@ -80,12 +83,17 @@ export function ApprovalPanel({
           },
         ]
       : []),
-    {
-      key: "session",
-      label: site ? `Весь ${site} в этом треде` : "Только в этом треде",
-      hint: "до перезапуска агента",
-      onSelect: () => answer("acceptForSession"),
-    },
+    // у действий на сайте и простое «да» — до конца чата
+    ...(action.chat
+      ? []
+      : [
+          {
+            key: "session",
+            label: site ? `Весь ${site} в этом треде` : "Только в этом треде",
+            hint: "до перезапуска агента",
+            onSelect: () => answer("acceptForSession"),
+          },
+        ]),
   ];
   return (
     <section className="ask approval" aria-label={kind.title}>

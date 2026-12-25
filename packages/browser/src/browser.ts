@@ -34,6 +34,11 @@ export class Browser {
     return this.host.ready;
   }
 
+  /** Можно ли на страницах действовать, а не только читать. */
+  get acts(): boolean {
+    return this.host.acts === true;
+  }
+
   /** Новая вкладка чата; `local` — локальные узлы, которые ей открыты. */
   async open(owner: string, signal?: AbortSignal, local?: string[]): Promise<Tab> {
     if (!this.host.ready)
@@ -78,6 +83,16 @@ export class Browser {
     if (!t || t.owner !== owner) throw new BrowserError(`Нет вкладки ${id}`);
     t.used = ++this.clock;
     return t.tab;
+  }
+
+  /** То же, но без ошибки, если вкладки уже нет. */
+  find(owner: string, id: string): Tab | undefined {
+    return this.tabs.get(id)?.owner === owner ? this.tab(owner, id) : undefined;
+  }
+
+  async closeTab(owner: string, id: string): Promise<void> {
+    const tab = this.find(owner, id);
+    if (tab) await this.drop(tab);
   }
 
   /** Последняя вкладка, с которой работал чат. */

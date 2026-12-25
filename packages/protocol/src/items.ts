@@ -102,7 +102,8 @@ export const ApprovalDecision = z.enum(["accept", "acceptForSession", "acceptAlw
 export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
 
 export const ApprovalAction = z.object({
-  kind: z.enum(["command", "fileWrite", "network", "memory", "tool"]),
+  /** `site` — действие на сайте: нажать, ввести, отправить, скачать (P5-05). */
+  kind: z.enum(["command", "fileWrite", "network", "memory", "tool", "site"]),
   /** Короткая строка для карточки: «bash: rm -rf build/». */
   summary: z.string(),
   /** Подробности: команда, путь, diff, URL. */
@@ -113,6 +114,8 @@ export const ApprovalAction = z.object({
   note: z.string().optional(),
   /** Спрашивать каждый раз: ответы «всегда» действуют как «один раз». */
   once: z.boolean().optional(),
+  /** Согласия хватает до конца чата: и простое «да» запоминается (P5-05). */
+  chat: z.boolean().optional(),
 });
 export type ApprovalAction = z.infer<typeof ApprovalAction>;
 

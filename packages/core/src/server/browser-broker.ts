@@ -1,4 +1,4 @@
-import { BrowserError, type BrowserHost, type SendOptions } from "@harness/browser";
+import { BrowserError, type BrowserHost, type Downloaded, type SendOptions } from "@harness/browser";
 import {
   type BrowserCommand,
   type BrowserEvent,
@@ -14,7 +14,7 @@ export interface BrowserPeer {
   askBrowser(requestId: string, method: string, params: object): void;
 }
 
-type Method = "browser/open" | "browser/close" | "browser/send";
+type Method = "browser/open" | "browser/close" | "browser/send" | "browser/download";
 
 interface Pending {
   peer: BrowserPeer;
@@ -24,6 +24,7 @@ interface Pending {
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * Страницы агента на другом конце протокола (P5-02, D-082). Окно одно: кто последним сказал
@@ -31,6 +32,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
  * Окно закрылось — ждущие команды получают ошибку, вкладки считаются закрытыми.
  */
 export class BrowserBroker implements BrowserHost {
+  readonly acts = true;
   private peer: BrowserPeer | undefined;
   private readonly pending = new Map<string, Pending>();
   private readonly tabs = new Set<string>();
@@ -101,6 +103,19 @@ export class BrowserBroker implements BrowserHost {
   ): Promise<unknown> {
     const body = { tab, method, params, ...(o.session ? { session: o.session } : {}) };
     return ((await this.ask("browser/send", body, o)) as { result: unknown }).result;
+  }
+
+  async download(
+    tab: string,
+    url: string,
+    file: string,
+    { maxBytes, signal }: { maxBytes: number; signal?: AbortSignal | undefined },
+  ): Promise<Downloaded> {
+    const body = { tab, url, file, maxBytes };
+    return (await this.ask("browser/download", body, {
+      signal,
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+    })) as Downloaded;
   }
 
   private emit(e: BrowserEvent): void {

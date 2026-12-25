@@ -18,6 +18,12 @@ export interface Pages {
     params?: Record<string, unknown>,
     session?: string,
   ): Promise<unknown>;
+  download?(
+    tab: string,
+    url: string,
+    file: string,
+    maxBytes: number,
+  ): Promise<{ name: string; type: string; bytes: number }>;
 }
 
 /**
@@ -71,6 +77,10 @@ export class BrowserLink {
     client.onServerRequest("browser/send", async (p) => ({
       result: (await pages.send(p.tab, p.method, p.params, p.session)) ?? null,
     }));
+    client.onServerRequest("browser/download", async (p) => {
+      if (!pages.download) throw new Error("Скачивания здесь нет");
+      return await pages.download(p.tab, p.url, p.file, p.maxBytes);
+    });
     client.onClose(() => {
       if (this.client !== client) return;
       this.client = undefined;

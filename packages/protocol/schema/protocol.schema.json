@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "local_harness protocol",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -266,6 +266,15 @@
       },
       "result": {
         "$ref": "#/$defs/BrowserSendResult"
+      },
+      "kind": "request"
+    },
+    "browser/download": {
+      "params": {
+        "$ref": "#/$defs/BrowserDownloadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BrowserDownloadResult"
       },
       "kind": "request"
     }
@@ -1221,7 +1230,8 @@
             "fileWrite",
             "network",
             "memory",
-            "tool"
+            "tool",
+            "site"
           ]
         },
         "summary": {
@@ -1237,6 +1247,9 @@
           "type": "string"
         },
         "once": {
+          "type": "boolean"
+        },
+        "chat": {
           "type": "boolean"
         }
       },
@@ -2883,11 +2896,15 @@
             "Page.frameNavigated",
             "Page.lifecycleEvent",
             "Page.javascriptDialogOpening",
+            "Page.frameStartedLoading",
+            "Page.frameStoppedLoading",
+            "Page.fileChooserOpened",
             "Target.attachedToTarget",
             "Target.detachedFromTarget",
             "Host.navigated",
             "Host.download",
             "Host.blocked",
+            "Host.popup",
             "Host.closed"
           ]
         },
@@ -3072,7 +3089,14 @@
             "DOM.describeNode",
             "Runtime.evaluate",
             "Target.setAutoAttach",
-            "Emulation.setFocusEmulationEnabled"
+            "Emulation.setFocusEmulationEnabled",
+            "Input.dispatchMouseEvent",
+            "Input.dispatchKeyEvent",
+            "Input.insertText",
+            "Page.captureScreenshot",
+            "Page.getNavigationHistory",
+            "Page.navigateToHistoryEntry",
+            "Host.allowSubmit"
           ]
         },
         "params": {
@@ -3099,6 +3123,60 @@
       },
       "required": [
         "result"
+      ]
+    },
+    "BrowserDownloadParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?:\\/\\/"
+        },
+        "file": {
+          "type": "string",
+          "format": "starts_with",
+          "pattern": "^\\/.*"
+        },
+        "maxBytes": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "requestId",
+        "tab",
+        "url",
+        "file",
+        "maxBytes"
+      ]
+    },
+    "BrowserDownloadResult": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "bytes"
       ]
     },
     "ThreadInfoNotification": {

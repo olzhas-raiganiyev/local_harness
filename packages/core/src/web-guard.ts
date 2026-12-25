@@ -20,7 +20,7 @@ import type { PermissionCheck } from "./tool-host.js";
 /** Узел без `www.` → пути с параметрами. */
 export type SeenAddresses = Map<string, Set<string>>;
 
-const siteOf = (u: URL) => u.host.replace(/^www\./, "");
+export const siteOf = (u: URL) => u.host.replace(/^www\./, "");
 
 /** Один и тот же адрес пишут по-разному: кириллицей и кодом, со слешем в конце и без него. */
 function pathOf(u: URL): string {
@@ -61,9 +61,10 @@ export function addressesIn(text: string, base?: string): string[] {
 
 /**
  * Адреса, которые в чате назвал человек, нашёл поиск или показала страница. Слова самой модели, вывод
- * команд и файлы не в счёт: через них можно «узнать» адрес, который она сама и составила.
+ * команд и файлы не в счёт: через них можно «узнать» адрес, который она сама и составила. `more` —
+ * адреса, известные помимо истории.
  */
-export function seenAddresses(items: Iterable<Item>): SeenAddresses {
+export function seenAddresses(items: Iterable<Item>, more: string[] = []): SeenAddresses {
   const seen: SeenAddresses = new Map();
   const add = (list: unknown) => {
     for (const a of Array.isArray(list) ? list : []) {
@@ -73,6 +74,7 @@ export function seenAddresses(items: Iterable<Item>): SeenAddresses {
       seen.set(site, (seen.get(site) ?? new Set()).add(pathOf(u)));
     }
   };
+  add(more);
   for (const i of items) {
     if (i.type === "userMessage") add(addressesIn(i.text));
     else if (i.type === "approvalRequest") {
@@ -104,10 +106,17 @@ export function wasSeen(seen: SeenAddresses, url: string): boolean {
 
 // ───────────────────────── решение по адресу ─────────────────────────
 
-/** Правило для сайта — последнее подошедшее. `*.site.kz` — и сам `site.kz`; схема и путь не важны. */
-export function siteRule(rules: PermissionRule[], site: string): PermissionRule | undefined {
+/**
+ * Правило для сайта — последнее подошедшее. `*.site.kz` — и сам `site.kz`; схема и путь не важны.
+ * `web` — открывать, `browser` — действовать.
+ */
+export function siteRule(
+  rules: PermissionRule[],
+  site: string,
+  permission: "web" | "browser" = "web",
+): PermissionRule | undefined {
   return rules.findLast((r) => {
-    if (r.permission !== "web" && r.permission !== "*") return false;
+    if (r.permission !== permission && r.permission !== "*") return false;
     const p = r.pattern
       .toLowerCase()
       .replace(/^https?:\/\//, "")
@@ -122,14 +131,15 @@ export const NOTE_UNSEEN =
 export const NOTE_LOCAL = "Это адрес на твоём Mac или в домашней сети. Сайтам такие адреса закрыты.";
 const NOTE_RULE = "Для этого сайта стоит правило «спрашивать».";
 
-const denied = (site: string, r: PermissionRule) =>
-  `Сайт ${site} закрыт правилами (${r.source}: web «${r.pattern}»). Обхода не ищи: возьми другой источник или скажи пользователю.`;
+export const denied = (site: string, r: PermissionRule) =>
+  `Сайт ${site} закрыт правилами (${r.source}: ${r.permission} «${r.pattern}»). Обхода не ищи: возьми другой источник или скажи пользователю.`;
 
 /** Можно ли открыть адрес: сразу, никогда или спросив человека. */
 export function checkAddress(
   url: string,
   rules: PermissionRule[],
   seen: () => SeenAddresses,
+  tool = WEB_FETCH,
 ): PermissionCheck {
   const u = new URL(url);
   const site = siteOf(u);
@@ -139,7 +149,7 @@ export function checkAddress(
     action: "ask",
     request: {
       kind: "network",
-      summary: `web_fetch: ${site}`,
+      summary: `${tool}: ${site}`,
       detail: readableUrl(url),
       rule: `web:${site}`,
       note,
@@ -182,7 +192,8 @@ export function markForeign(text: string, mark = randomBytes(4).toString("hex"))
 
 export const WEB_SEARCH = "web_search";
 export const WEB_FETCH = "web_fetch";
-export const WEB_TOOLS = new Set([WEB_SEARCH, WEB_FETCH]);
+export const BROWSER = "browser";
+export const WEB_TOOLS = new Set([WEB_SEARCH, WEB_FETCH, BROWSER]);
 
 /** Есть ли в чате текст с сайтов. */
 export const hasWebText = (items: Iterable<Item>): boolean => {

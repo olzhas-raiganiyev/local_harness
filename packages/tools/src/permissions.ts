@@ -18,7 +18,7 @@ import type { ToolInvocation } from "./types.js";
 export type PermissionAction = "allow" | "ask" | "deny";
 
 /** Разрешение — группа инструментов; значение, с которым сравнивается шаблон. */
-export type Permission = "read" | "edit" | "bash" | "todo" | "web";
+export type Permission = "read" | "edit" | "bash" | "todo" | "web" | "browser";
 
 export interface PermissionRule {
   permission: Permission | "*";
@@ -42,8 +42,11 @@ export const TOOL_PERMISSION: Record<string, Permission> = {
   todo: "todo",
 };
 
-/** `web` — сайты (P5-04): шаблон сравнивается с узлом, решает `core/src/web-guard.ts`. */
-const PERMISSIONS = new Set<string>([...Object.values(TOOL_PERMISSION), "web"]);
+/**
+ * `web` — открывать сайты (P5-04), `browser` — действовать на них (P5-05): шаблон сравнивается с узлом,
+ * решает `core/src/web-guard.ts`.
+ */
+const PERMISSIONS = new Set<string>([...Object.values(TOOL_PERMISSION), "web", "browser"]);
 
 /** Папки, которые агент не меняет никогда (и ОС тоже не даст, D-043). */
 export const PROTECTED_DIRS = [".git", ".harness"];

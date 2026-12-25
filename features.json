@@ -251,7 +251,7 @@
       "id": "P5-05",
       "phase": 5,
       "name": "Действия на странице: инструмент browser",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-06",

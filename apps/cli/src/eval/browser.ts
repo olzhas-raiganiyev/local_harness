@@ -1,8 +1,9 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BrowserHost } from "@harness/browser";
 import { BrowserBroker, browserOnlyServer, listenWebSocket } from "@harness/core";
@@ -45,12 +46,14 @@ export async function startHiddenBrowser(
   const ticket = randomBytes(24).toString("base64url");
   const ws = await listenWebSocket(browserOnlyServer(broker), { ticket });
   const { ELECTRON_RUN_AS_NODE: _drop, ...env } = process.env;
+  const data = mkdtempSync(join(tmpdir(), "harness-browser-"));
   const child = spawn(electronPath(), [resolve(DESKTOP, "dist/main/hidden-browser.js"), ...(o.flags ?? [])], {
     stdio: ["ignore", "ignore", "pipe"],
     env: {
       ...env,
       HARNESS_BROWSER_URL: `${ws.url}?ticket=${ticket}`,
       HARNESS_BROWSER_PROXY: o.proxy ?? "",
+      HARNESS_BROWSER_DATA: data,
     },
   });
   let log = "";
@@ -61,6 +64,7 @@ export async function startHiddenBrowser(
     // канал закрыт — процесс выходит сам; не вышел за 3 с — останавливаем
     await ws.close();
     await exited(child, 3_000);
+    rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   };
   const until = Date.now() + (o.timeoutMs ?? 20_000);
   while (!broker.ready) {
