@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "local_harness protocol",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -1220,6 +1220,7 @@
             "command",
             "fileWrite",
             "network",
+            "memory",
             "tool"
           ]
         },
@@ -1231,6 +1232,12 @@
         },
         "rule": {
           "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "once": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2880,6 +2887,7 @@
             "Target.detachedFromTarget",
             "Host.navigated",
             "Host.download",
+            "Host.blocked",
             "Host.closed"
           ]
         },
@@ -3002,6 +3010,12 @@
         "tab": {
           "type": "string",
           "minLength": 1
+        },
+        "local": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

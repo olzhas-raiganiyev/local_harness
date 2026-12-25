@@ -8,7 +8,7 @@ import { Markdown } from "./Markdown.js";
 import { DiffTable } from "./ReviewPanel.js";
 import { parseDiff } from "./review.js";
 import { DECISION_LABEL, itemText } from "./state.js";
-import { describeStep, planSteps, toolArgs } from "./steps.js";
+import { describeStep, plainAddress, planSteps, stepOutput, toolArgs } from "./steps.js";
 import { taskView } from "./task.js";
 import { type Block, diffPreview, toolCount, type WorkEntry } from "./timeline.js";
 
@@ -119,7 +119,7 @@ function StepDetails({ item, output }: { item: ToolEntry["item"]; output: string
     );
   }
   if (item.tool === "todo") return <PlanList item={item} />;
-  const out = item.content ?? output;
+  const out = stepOutput(item, item.content ?? output);
   const args = toolArgs(item);
   const input =
     typeof args.command === "string" ? args.command : typeof args.path === "string" ? args.path : "";
@@ -153,7 +153,11 @@ function OtherStep({ entry }: { entry: Exclude<WorkEntry, { kind: "tool" }> }) {
             <Icon name="ask" size={15} />
           </span>
           <span className="step-verb">{i.decision ? DECISION_LABEL[i.decision] : ""}</span>
-          <span className="step-target">{i.action.detail ?? i.action.summary}</span>
+          <span className="step-target">
+            {i.action.kind === "network"
+              ? plainAddress(i.action.detail ?? "")
+              : (i.action.detail ?? i.action.summary)}
+          </span>
         </div>
       </div>
     );

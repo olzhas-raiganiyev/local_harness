@@ -102,13 +102,17 @@ export const ApprovalDecision = z.enum(["accept", "acceptForSession", "acceptAlw
 export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
 
 export const ApprovalAction = z.object({
-  kind: z.enum(["command", "fileWrite", "network", "tool"]),
+  kind: z.enum(["command", "fileWrite", "network", "memory", "tool"]),
   /** Короткая строка для карточки: «bash: rm -rf build/». */
   summary: z.string(),
   /** Подробности: команда, путь, diff, URL. */
   detail: z.string().optional(),
   /** Правило, которое сработало (allow/ask/deny), для варианта «всегда для этого правила». */
   rule: z.string().optional(),
+  /** Почему спрашиваем: одна-две фразы для карточки. */
+  note: z.string().optional(),
+  /** Спрашивать каждый раз: ответы «всегда» действуют как «один раз». */
+  once: z.boolean().optional(),
 });
 export type ApprovalAction = z.infer<typeof ApprovalAction>;
 

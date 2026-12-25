@@ -102,6 +102,29 @@ export function describeStep(item: ToolCall): StepView {
   return { icon, verb, target, note };
 }
 
+/**
+ * Адрес словами: `%20` и `%3B` прячут от глаз то, что в нём уходит (P5-04). Невидимые знаки убраны, а
+ * пробелы и пустые строки сжаты: ими можно увести данные за край карточки.
+ */
+export function plainAddress(url: string): string {
+  try {
+    return decodeURIComponent(url)
+      .replace(/(?!\s)[\p{Cc}\p{Cf}]/gu, "")
+      .replace(/\s*\n\s*/g, "\n")
+      .replace(/[^\S\n]+/g, " ");
+  } catch {
+    return url;
+  }
+}
+
+/** Вывод шага для человека: метки вокруг текста с сайта нужны только модели (P5-04). */
+export const stepOutput = (item: ToolCall, text: string): string =>
+  item.tool === "web_search" || item.tool === "web_fetch"
+    ? text
+        .replace(/^<<< текст с сайта, метка \w+\n/, "")
+        .replace(/\nконец текста с сайта, метка \w+ >>>\n[^\n]*$/, "")
+    : text;
+
 export interface PlanStep {
   content: string;
   status: "pending" | "in_progress" | "completed";

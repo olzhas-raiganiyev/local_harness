@@ -18,7 +18,7 @@ import type { ToolInvocation } from "./types.js";
 export type PermissionAction = "allow" | "ask" | "deny";
 
 /** Разрешение — группа инструментов; значение, с которым сравнивается шаблон. */
-export type Permission = "read" | "edit" | "bash" | "todo";
+export type Permission = "read" | "edit" | "bash" | "todo" | "web";
 
 export interface PermissionRule {
   permission: Permission | "*";
@@ -41,6 +41,9 @@ export const TOOL_PERMISSION: Record<string, Permission> = {
   bash: "bash",
   todo: "todo",
 };
+
+/** `web` — сайты (P5-04): шаблон сравнивается с узлом, решает `core/src/web-guard.ts`. */
+const PERMISSIONS = new Set<string>([...Object.values(TOOL_PERMISSION), "web"]);
 
 /** Папки, которые агент не меняет никогда (и ОС тоже не даст, D-043). */
 export const PROTECTED_DIRS = [".git", ".harness"];
@@ -231,7 +234,7 @@ export function checkPermission(call: ToolInvocation, cwd: string, rules: Permis
 export function parseRuleKey(rule: string): { permission: Permission; pattern: string } | null {
   const i = rule.indexOf(":");
   if (i <= 0) return null;
-  const permission = rule.slice(0, i) as Permission;
-  if (!Object.values(TOOL_PERMISSION).includes(permission)) return null;
-  return { permission, pattern: rule.slice(i + 1) };
+  const permission = rule.slice(0, i);
+  if (!PERMISSIONS.has(permission)) return null;
+  return { permission: permission as Permission, pattern: rule.slice(i + 1) };
 }

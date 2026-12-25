@@ -1,5 +1,5 @@
 import type { Browser } from "./browser.js";
-import { BrowserError } from "./errors.js";
+import { BrowserError, localPart } from "./errors.js";
 
 /**
  * Поисковик (P5-03, D-079, D-083): всё, что известно о нём, — в этом файле. Другой поисковик —
@@ -62,6 +62,8 @@ export async function search(
       return await tab.evaluate(readResults, o.signal);
     },
     o.signal,
+    // свой поисковик на этом Mac: его адрес указал в настройках сам человек
+    localPart(at.href),
   );
   if (page.robot)
     throw new BrowserError(

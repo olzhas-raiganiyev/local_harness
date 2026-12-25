@@ -33,6 +33,8 @@ export const BrowserEventName = z.enum([
   "Host.navigated",
   /** Вместо страницы пришёл файл, он не сохранён: { url, name, type }. */
   "Host.download",
+  /** Запрос страницы к локальному адресу отменён (P5-04): { url, type }. */
+  "Host.blocked",
   /** Вкладки больше нет: { reason }. */
   "Host.closed",
 ]);

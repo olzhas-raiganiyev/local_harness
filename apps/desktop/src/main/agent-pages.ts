@@ -6,6 +6,7 @@ import {
   type BrowserEventName as EventName,
 } from "@harness/protocol";
 import { app, BaseWindow, type Session, session, WebContentsView } from "electron";
+import { isClosed } from "./local-guard.js";
 
 /** Размер страницы: обычный ноутбук, чтобы сайты не показывали мобильную вёрстку. */
 const SIZE = { width: 1280, height: 900 };
@@ -16,6 +17,8 @@ interface Page {
   view: WebContentsView;
   /** Изолированные среды, созданные нами: `сессия:номер`. Только в них можно запускать скрипты. */
   worlds: Set<string>;
+  /** Локальные узлы, которые человек открыл этой вкладке. */
+  local: ReadonlySet<string>;
 }
 
 /**
@@ -45,7 +48,7 @@ export class AgentPages {
     return this.pages.size;
   }
 
-  async open(tab: string): Promise<void> {
+  async open(tab: string, local: string[] = []): Promise<void> {
     if (this.pages.has(tab)) throw new Error(`Вкладка ${tab} уже есть`);
     if (this.pages.size >= MAX_TABS) throw new Error(`Открыто слишком много вкладок (${MAX_TABS})`);
     this.profile ??= this.createProfile();
@@ -61,7 +64,7 @@ export class AgentPages {
       },
     });
     const wc = view.webContents;
-    this.pages.set(tab, { view, worlds: new Set() });
+    this.pages.set(tab, { view, worlds: new Set(), local: new Set(local) });
     this.window ??= new BaseWindow({ show: false, ...SIZE });
     this.window.contentView.addChildView(view);
     view.setBounds({ x: 0, y: 0, ...SIZE });
@@ -133,12 +136,34 @@ export class AgentPages {
     this.emit({ tab, name: "Host.closed", params: { reason } });
   }
 
+  /**
+   * Локальные адреса закрыты всему, что делает страница: переходам, перенаправлениям, фреймам,
+   * картинкам, скриптам и WebSocket (P5-04). Через `proxy` имена узнаёт он, а не этот Mac.
+   */
+  private closeLocal(s: Session): void {
+    const lookup = this.proxy
+      ? undefined
+      : async (host: string) => (await s.resolveHost(host)).endpoints.map((e) => e.address);
+    s.webRequest.onBeforeRequest((d, done) => {
+      const [tab, page] = [...this.pages].find(([, p]) => p.view.webContents.id === d.webContentsId) ?? [];
+      isClosed(d.url, page?.local, lookup).then(
+        (closed) => {
+          if (closed && tab)
+            this.emit({ tab, name: "Host.blocked", params: { url: d.url, type: d.resourceType } });
+          done({ cancel: closed });
+        },
+        () => done({ cancel: true }),
+      );
+    });
+  }
+
   private async createProfile(): Promise<Session> {
     // без приставки persist: профиль живёт в памяти
     const s = session.fromPartition("agent-pages");
     s.setPermissionRequestHandler((_wc, _permission, allow) => allow(false));
     s.setPermissionCheckHandler(() => false);
     s.setDevicePermissionHandler(() => false);
+    this.closeLocal(s);
     // Chromium заводит временный файл ещё до отмены, и только эта настройка уводит его из
     // «Загрузок» человека: session.setDownloadPath и запрет через CDP не помогают (проверено)
     app.setPath("downloads", app.getPath("temp"));

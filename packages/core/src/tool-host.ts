@@ -33,6 +33,8 @@ export interface ToolOutcome {
   content: string;
   isError?: boolean;
   metadata?: Record<string, unknown>;
+  /** Адреса, которые модель увидела в ответе: открыть их можно без вопроса (P5-04). */
+  links?: string[];
   fileChanges?: FileChange[];
   /** Картинки, которые модель увидит вместе с content (P4-03). */
   images?: { file: string; width: number; height: number; tokens: number }[];

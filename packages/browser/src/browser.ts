@@ -34,8 +34,8 @@ export class Browser {
     return this.host.ready;
   }
 
-  /** Новая вкладка чата. */
-  async open(owner: string, signal?: AbortSignal): Promise<Tab> {
+  /** Новая вкладка чата; `local` — локальные узлы, которые ей открыты. */
+  async open(owner: string, signal?: AbortSignal, local?: string[]): Promise<Tab> {
     if (!this.host.ready)
       throw new BrowserError("Браузер доступен, только когда открыто приложение Local Harness");
     const mine = this.list(owner);
@@ -46,7 +46,7 @@ export class Browser {
     // в таблицу — до открытия: события приходят раньше ответа
     this.tabs.set(id, { owner, used: ++this.clock, tab });
     try {
-      await tab.start(signal);
+      await tab.start(signal, local);
       return tab;
     } catch (e) {
       await this.drop(tab);
@@ -58,8 +58,13 @@ export class Browser {
    * Вкладка на одно дело: открыть, прочитать и сразу закрыть. Пока модель думает, страница не должна
    * держать память: тяжёлая занимает до 1,4 ГБ.
    */
-  async visit<T>(owner: string, work: (tab: Tab) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    const tab = await this.open(owner, signal);
+  async visit<T>(
+    owner: string,
+    work: (tab: Tab) => Promise<T>,
+    signal?: AbortSignal,
+    local?: string[],
+  ): Promise<T> {
+    const tab = await this.open(owner, signal, local);
     try {
       return await work(tab);
     } finally {

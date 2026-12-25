@@ -13,7 +13,8 @@ export interface SendOptions {
  */
 export interface BrowserHost {
   readonly ready: boolean;
-  open(tab: string, signal?: AbortSignal): Promise<void>;
+  /** `local` — локальные узлы, открытые этой вкладке; все остальные ей закрыты (P5-04). */
+  open(tab: string, signal?: AbortSignal, local?: string[]): Promise<void>;
   close(tab: string): Promise<void>;
   send(
     tab: string,

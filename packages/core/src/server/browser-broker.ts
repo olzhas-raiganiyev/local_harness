@@ -77,10 +77,10 @@ export class BrowserBroker implements BrowserHost {
     return () => this.listeners.delete(listener);
   }
 
-  async open(tab: string, signal?: AbortSignal): Promise<void> {
+  async open(tab: string, signal?: AbortSignal, local: string[] = []): Promise<void> {
     this.tabs.add(tab);
     try {
-      await this.ask("browser/open", { tab }, { signal });
+      await this.ask("browser/open", { tab, ...(local.length ? { local } : {}) }, { signal });
     } catch (e) {
       // прервали или не дождались: вкладка всё равно могла появиться
       void this.close(tab).catch(() => {});

@@ -106,6 +106,7 @@ import {
   webFetchSchema,
   webSearchSchema,
 } from "./web.js";
+import { hasWebText, lastingRequest, markForeign } from "./web-guard.js";
 
 type ToolCallItem = Extract<Item, { type: "toolCall" }>;
 type TextItem = Extract<Item, { type: "agentMessage" | "reasoning" }>;
@@ -953,23 +954,47 @@ export class Runner {
       }
       return;
     }
+    const base = { threadId: thread.id, turnId, cwd: thread.cwd, signal: ac.signal, web: run.web };
     if (WEB_TOOLS.has(item.tool) && this.web) {
+      const verdict = this.web.check(thread.id, thread.cwd, item.tool, check.args, () =>
+        this.items(thread.id),
+      );
+      if (!(await this.permitted(run, step, item, verdict, base))) return;
       const running: ToolCallItem = { ...item, status: "running" };
       this.store.updateItem(running);
       try {
         const r = await raceAbort(this.web.run(thread.id, item.tool, check.args, ac.signal), ac.signal);
+        const refusal = this.web.landing(
+          thread.cwd,
+          r,
+          (rule) => this.sessionAllowed.get(thread.id)?.has(rule) === true,
+        );
+        if (refusal) {
+          fail(refusal);
+          return;
+        }
         this.store.completeItem({
           ...running,
           status: r.isError ? "failed" : "completed",
-          content: r.content,
-          ...(r.metadata ? { metadata: r.metadata } : {}),
+          content: r.isError ? r.content : markForeign(r.content),
+          ...(r.metadata
+            ? { metadata: { ...r.metadata, ...(r.links?.length ? { links: r.links } : {}) } }
+            : {}),
         });
       } catch (e) {
         fail(ac.signal.aborted ? MSG_INTERRUPTED_DURING : `Страница не прочитана: ${describeError(e)}`);
       }
       return;
     }
+    // запись, которая переживёт чат: после чтения сайтов — только с согласия человека (P5-04)
+    const lasting = lastingRequest(item.tool, check.args);
+    const askLasting = lasting !== null && this.readWeb(thread.id) ? lasting : null;
     if ((item.tool === SKILL_VIEW || item.tool === SKILL_MANAGE) && this.skills) {
+      if (
+        askLasting &&
+        !(await this.permitted(run, step, item, { action: "ask", request: askLasting }, base))
+      )
+        return;
       this.store.updateItem({ ...item, status: "running" });
       try {
         const r =
@@ -995,6 +1020,11 @@ export class Runner {
       return;
     }
     if (item.tool === MEMORY && this.memory) {
+      if (
+        askLasting &&
+        !(await this.permitted(run, step, item, { action: "ask", request: askLasting }, base))
+      )
+        return;
       this.store.updateItem({ ...item, status: "running" });
       try {
         const r = this.memory.apply(check.args, { threadId: thread.id, turnId, itemId: item.id });
@@ -1017,8 +1047,6 @@ export class Runner {
       return;
     }
     const call: ToolInvocation = { callId: item.callId, name: item.tool, args: check.args };
-    const base = { threadId: thread.id, turnId, cwd: thread.cwd, signal: ac.signal, web: run.web };
-
     const verdict = this.tools.permission
       ? this.tools.permission(call, base)
       : ((a) => (a ? { action: "ask" as const, request: a } : { action: "allow" as const }))(
@@ -1028,31 +1056,10 @@ export class Runner {
     const effective: PermissionCheck =
       run.mode === "plan" && item.tool === "bash" && verdict.action === "allow"
         ? { action: "ask", request: planBashRequest(String(call.args.command ?? "")) }
-        : verdict;
-    if (effective.action === "deny") {
-      fail(effective.reason);
-      return;
-    }
-    if (effective.action === "ask") {
-      const action = effective.request;
-      const decision = await this.askApproval(run, step, action);
-      if (decision === "acceptAlways" && action.rule) {
-        try {
-          this.tools.remember?.(action.rule, base);
-        } catch (e) {
-          this.opts.onError?.(e); // не сохранилось — вызов всё равно выполняется (одобрен)
-        }
-      }
-      if (decision === "decline") {
-        fail(MSG_DECLINED);
-        return;
-      }
-      if (decision === "cancel") {
-        fail(MSG_CANCELLED);
-        ac.abort();
-        return;
-      }
-    }
+        : askLasting && verdict.action !== "deny"
+          ? { action: "ask", request: askLasting }
+          : verdict;
+    if (!(await this.permitted(run, step, item, effective, base))) return;
 
     // точка восстановления до побочных эффектов (P2-05)
     const before = MUTATING_TOOLS.has(item.tool)
@@ -1100,6 +1107,58 @@ export class Runner {
       const content = ac.signal.aborted ? MSG_INTERRUPTED_DURING : `Ошибка инструмента: ${describeError(e)}`;
       this.store.completeItem({ ...running, status: "failed", content });
     }
+  }
+
+  /** Правила и карточка. false — выполнять нельзя: причина уже записана в вызов. */
+  private async permitted(
+    run: TurnRun,
+    step: number,
+    item: ToolCallItem,
+    check: PermissionCheck,
+    ctx: Omit<ToolContext, "onOutput">,
+  ): Promise<boolean> {
+    const fail = (content: string) => {
+      this.store.completeItem({ ...item, status: "failed", content });
+      return false;
+    };
+    if (check.action === "allow") return true;
+    if (check.action === "deny") return fail(check.reason);
+    const { request } = check;
+    const decision = await this.askApproval(run, step, request);
+    if (decision === "acceptAlways" && request.rule) {
+      try {
+        this.tools.remember?.(request.rule, ctx);
+      } catch (e) {
+        this.opts.onError?.(e); // не сохранилось — вызов всё равно выполняется (одобрен)
+      }
+    }
+    if (decision === "decline") return fail(MSG_DECLINED);
+    if (decision === "cancel") {
+      fail(MSG_CANCELLED);
+      run.ac.abort();
+      return false;
+    }
+    return true;
+  }
+
+  /** Есть ли в чате текст с сайтов — свой или из старого чата, найденного через session_search. */
+  private readWeb(threadId: string, checked = new Set<string>()): boolean {
+    if (checked.has(threadId)) return false;
+    checked.add(threadId);
+    const items = this.items(threadId);
+    if (hasWebText(items)) return true;
+    return items.some(
+      (i) =>
+        i.type === "toolCall" &&
+        i.tool === SESSION_SEARCH &&
+        ((i.metadata?.hits ?? []) as Array<{ threadId: string }>).some((h) =>
+          this.readWeb(h.threadId, checked),
+        ),
+    );
+  }
+
+  private items(threadId: string): Item[] {
+    return this.store.history(threadId).map((h) => h.item);
   }
 
   /** Инструменты для модели на этот ход: в «плане» без записи; ask_user — в конце, если есть UI. */
@@ -1466,7 +1525,7 @@ export class Runner {
     const { thread, turnId, ac } = run;
     const key = action.rule ?? `${action.kind}:${action.summary}`;
     let allowed = this.sessionAllowed.get(thread.id);
-    if (allowed?.has(key)) return "accept";
+    if (!action.once && allowed?.has(key)) return "accept";
 
     const item: Extract<Item, { type: "approvalRequest" }> = {
       id: newId("itm"),
@@ -1494,7 +1553,7 @@ export class Runner {
       }
     }
     this.store.resolveApproval(item, decision);
-    if (decision === "acceptForSession" || decision === "acceptAlways") {
+    if (!action.once && (decision === "acceptForSession" || decision === "acceptAlways")) {
       if (!allowed) {
         allowed = new Set();
         this.sessionAllowed.set(thread.id, allowed);

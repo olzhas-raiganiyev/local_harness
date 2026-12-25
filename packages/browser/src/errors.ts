@@ -1,3 +1,5 @@
+import { isLocalHost } from "@harness/protocol";
+
 /** Ошибка, которую можно показать модели и человеку как есть. */
 export class BrowserError extends Error {
   override readonly name = "BrowserError";
@@ -29,6 +31,12 @@ export function readableUrl(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** Локальный узел адреса — его нужно открыть вкладке явно; у обычного сайта пусто (P5-04). */
+export function localPart(url: string): string[] {
+  const u = new URL(url);
+  return isLocalHost(u.hostname) ? [u.host] : [];
 }
 
 /** Адрес, который можно открыть: без схемы — https, логин и пароль в адресе запрещены. */

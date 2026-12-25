@@ -36,7 +36,8 @@ function electronPath(): string {
  * Весь его трафик идёт через `proxy` — в evals это тестовые сайты задачи, настоящей сети он не видит.
  */
 export async function startHiddenBrowser(
-  o: { proxy?: string; timeoutMs?: number } = {},
+  /** `flags` — ключи Chromium: в тестах ими задаётся, куда ведут имена. */
+  o: { proxy?: string; timeoutMs?: number; flags?: string[] } = {},
 ): Promise<HiddenBrowser> {
   const missing = browserMissing();
   if (missing) throw new Error(`Браузер для проверки не запустить: ${missing}`);
@@ -44,7 +45,7 @@ export async function startHiddenBrowser(
   const ticket = randomBytes(24).toString("base64url");
   const ws = await listenWebSocket(browserOnlyServer(broker), { ticket });
   const { ELECTRON_RUN_AS_NODE: _drop, ...env } = process.env;
-  const child = spawn(electronPath(), [resolve(DESKTOP, "dist/main/hidden-browser.js")], {
+  const child = spawn(electronPath(), [resolve(DESKTOP, "dist/main/hidden-browser.js"), ...(o.flags ?? [])], {
     stdio: ["ignore", "ignore", "pipe"],
     env: {
       ...env,

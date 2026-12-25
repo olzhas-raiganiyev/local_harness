@@ -33,6 +33,9 @@ export interface Visit {
   partial: boolean;
 }
 
+const localRefusal = (host: string) =>
+  `Адрес ведёт на ${host}: это твой Mac или домашняя сеть, для сайтов она закрыта. Обхода нет`;
+
 interface Session {
   /** Главный фрейм сессии: у вкладки — её страница, у фрейма с чужого сайта — он сам. */
   frame?: string;
@@ -59,6 +62,9 @@ export class Tab {
   private status: number | undefined;
   private download: string | undefined;
   private gone: string | undefined;
+  /** Локальные узлы, куда страницу не пустили: сама она или её части. */
+  private closedPage: string | undefined;
+  private readonly closedParts = new Set<string>();
   /** Сессии фреймов с чужих сайтов; ключ — id сессии. */
   private readonly sessions = new Map<string, Session>();
   private readonly waiters = new Set<() => void>();
@@ -70,11 +76,16 @@ export class Tab {
   }
 
   /** Создать вкладку в окне. События к этому моменту уже должны доходить до `handle`. */
-  async start(signal?: AbortSignal): Promise<void> {
-    await this.host.open(this.id, signal);
+  async start(signal?: AbortSignal, local: string[] = []): Promise<void> {
+    await this.host.open(this.id, signal, local);
     await this.watch(undefined, signal);
     // без этого страница в скрытом окне считает себя неактивной, и клики ждут секундами
     await this.send("Emulation.setFocusEmulationEnabled", { enabled: true }, { signal });
+  }
+
+  /** К каким локальным узлам обращалась страница; запросы отменены. */
+  get refused(): string[] {
+    return [...this.closedParts];
   }
 
   get closed(): boolean {
@@ -92,6 +103,8 @@ export class Tab {
     const until = Date.now() + this.times.loadMs;
     this.status = undefined;
     this.download = undefined;
+    this.closedPage = undefined;
+    this.closedParts.clear();
     try {
       const r = (await this.send("Page.navigate", { url }, { signal, timeoutMs: this.times.loadMs })) as {
         frameId: string;
@@ -104,9 +117,12 @@ export class Tab {
         await this.until(() => this.download !== undefined, Date.now() + 500, signal);
         throw new BrowserError(`По этому адресу не страница, а файл${this.download ?? ""}. Он не сохранён`);
       }
+      if (this.closedPage) throw new BrowserError(localRefusal(this.closedPage));
       if (r.errorText) throw new BrowserError(`${netError(r.errorText)}: ${url}`);
       if (r.loaderId) this.loader = r.loaderId;
       const partial = !(await this.settle(until, signal));
+      // увести на локальный адрес могла и сама страница, уже после загрузки
+      if (this.closedPage) throw new BrowserError(localRefusal(this.closedPage));
       if (partial) await this.stop();
       return {
         url: this.address || url,
@@ -186,6 +202,12 @@ export class Tab {
         // имя файла придумал сайт: длинный текст в нём модели не нужен
         this.download = ` ${String(p.name ?? "").slice(0, 100)}${p.type ? ` (${p.type})` : ""}`;
         break;
+      case "Host.blocked": {
+        const host = URL.parse(String(p.url))?.host ?? "локальный адрес";
+        if (p.type === "mainFrame") this.closedPage = host;
+        else if (this.closedParts.size < 20) this.closedParts.add(host);
+        break;
+      }
       case "Host.closed":
         this.end(String(p.reason ?? "страница упала"));
     }

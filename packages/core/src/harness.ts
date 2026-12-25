@@ -199,6 +199,12 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       : (opts.snapshots ??
         (opts.dbPath === ":memory:" ? null : { dir: join(opts.dbPath, "..", "snapshots") }));
   const permissionHome = opts.permissionHome === undefined ? defaultHarnessHome() : opts.permissionHome;
+  const rules = (cwd: string) =>
+    loadRules(cwd, {
+      home: permissionHome,
+      mode: opts.approval ?? "auto",
+      ...(opts.permissionRules ? { extra: opts.permissionRules } : {}),
+    });
   const tools =
     opts.toolHost ??
     createToolHost({
@@ -214,12 +220,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
             transcriptDir: join(opts.dbPath, "..", "transcripts"),
           }),
       documentsEnv: opts.documentsEnv ?? join(defaultHarnessHome(), "python"),
-      permissions: (cwd: string) =>
-        loadRules(cwd, {
-          home: permissionHome,
-          mode: opts.approval ?? "auto",
-          ...(opts.permissionRules ? { extra: opts.permissionRules } : {}),
-        }),
+      permissions: rules,
       permissionHome,
     });
   const store = new SessionStore({ path: opts.dbPath });
@@ -238,7 +239,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     ...(opts.sessionSearch ? { sessionSearch: true } : {}),
     ...(opts.skills ? { skills: opts.skills } : {}),
     ...(opts.nudges ? { nudges: opts.nudges } : {}),
-    ...(opts.web ? { web: opts.web } : {}),
+    ...(opts.web ? { web: { rules, ...opts.web } } : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),

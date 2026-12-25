@@ -260,7 +260,15 @@ export const ServerRequests = {
     result: z.object({ answer: z.string().optional(), skipped: z.boolean().optional() }),
   },
   /** Страницы агента (P5-02): новая пустая вкладка, закрыть её, команда движку Chromium. */
-  "browser/open": { params: z.object({ requestId: z.string(), tab: BrowserTabId }), result: Empty },
+  "browser/open": {
+    params: z.object({
+      requestId: z.string(),
+      tab: BrowserTabId,
+      /** Локальные узлы (`localhost:3000`), которые человек разрешил этой вкладке; остальные закрыты. */
+      local: z.array(z.string()).optional(),
+    }),
+    result: Empty,
+  },
   "browser/close": { params: z.object({ requestId: z.string(), tab: BrowserTabId }), result: Empty },
   "browser/send": {
     params: z.object({

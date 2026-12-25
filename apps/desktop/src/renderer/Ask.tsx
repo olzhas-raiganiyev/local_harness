@@ -3,13 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import type { HarnessStore } from "./connection.js";
 import { Icon, type IconName } from "./icons.js";
 import type { ApprovalRequest, QuestionRequest } from "./state.js";
+import { plainAddress } from "./steps.js";
 import { Menu, overlayOpen } from "./ui.js";
 
 /** О чём спрашивает агент: заголовок и кнопка по виду действия. */
 const KINDS: Record<ApprovalRequest["action"]["kind"], { icon: IconName; title: string; ok: string }> = {
   command: { icon: "term", title: "Агент просит разрешение на запуск команды", ok: "Да, запустить" },
   fileWrite: { icon: "doc", title: "Агент просит разрешение на изменение файла", ok: "Да, изменить" },
-  network: { icon: "globe", title: "Агент просит разрешение на доступ к сайту", ok: "Да, открыть" },
+  network: { icon: "globe", title: "Агент просит разрешение открыть адрес", ok: "Да, открыть" },
+  memory: { icon: "book", title: "Агент просит разрешение на запись в память", ok: "Да, записать" },
   tool: { icon: "ask", title: "Агент просит разрешение на действие", ok: "Да, разрешить" },
 };
 
@@ -58,18 +60,21 @@ export function ApprovalPanel({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [request.requestId]);
   const planMode = action.summary.includes("режим «план»");
-  const where =
-    action.kind === "command"
+  const where = action.note
+    ? action.note
+    : action.kind === "command"
       ? planMode
         ? "Сейчас режим «План»: любая команда — только с твоего согласия."
         : `В папке «${folder}», без интернета.${canUndo ? " Изменения можно откатить." : ""}`
       : `В папке «${folder}».${canUndo && action.kind === "fileWrite" ? " Изменения можно откатить." : ""}`;
+  // у адреса правило — на весь сайт: `web:site.kz`
+  const site = action.kind === "network" ? action.rule?.replace(/^web:/, "") : undefined;
   const always = [
     ...(action.rule
       ? [
           {
             key: "always",
-            label: "Всегда в этой папке",
+            label: site ? `Весь ${site} всегда в этой папке` : "Всегда в этой папке",
             hint: `запомню правило «${action.rule}»`,
             onSelect: () => answer("acceptAlways"),
           },
@@ -77,7 +82,7 @@ export function ApprovalPanel({
       : []),
     {
       key: "session",
-      label: "Только в этом треде",
+      label: site ? `Весь ${site} в этом треде` : "Только в этом треде",
       hint: "до перезапуска агента",
       onSelect: () => answer("acceptForSession"),
     },
@@ -96,14 +101,19 @@ export function ApprovalPanel({
           </p>
         </div>
       </header>
-      <pre className="ask-code">{action.detail || action.summary}</pre>
+      <pre className="ask-code">
+        {site ? plainAddress(action.detail ?? "") : action.detail || action.summary}
+      </pre>
       <div className="ask-actions">
         <button type="button" className="btn btn-ask" onClick={() => answer("accept")}>
           {kind.ok} <kbd>Enter</kbd>
         </button>
-        <Menu className="btn btn-outline" up items={always} title="Больше не спрашивать о таком">
-          {action.rule ? "Всегда в папке" : "Всегда в треде"} <Icon name="down" size={12} />
-        </Menu>
+        {action.once ? null : (
+          <Menu className="btn btn-outline" up items={always} title="Больше не спрашивать о таком">
+            {site ? "Весь сайт" : action.rule ? "Всегда в папке" : "Всегда в треде"}{" "}
+            <Icon name="down" size={12} />
+          </Menu>
+        )}
         <span className="spacer" />
         <button type="button" className="btn btn-quiet" onClick={() => answer("decline")}>
           Отказать <kbd>Esc</kbd>
