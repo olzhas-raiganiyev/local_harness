@@ -233,7 +233,7 @@
       "id": "P5-02",
       "phase": 5,
       "name": "Движок браузера: WebContentsView, CDP через webContents.debugger, снимок страницы",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-03",

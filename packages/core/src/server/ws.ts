@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { WebSocketServer } from "ws";
-import type { RpcServer } from "./rpc-server.js";
+import type { ServerTransport } from "./rpc-server.js";
 
 export interface WsListenOptions {
   /** Только 127.0.0.1: демон не слушает сеть. */
@@ -42,7 +42,12 @@ export function allowedOrigin(origin: string | undefined): boolean {
   }
 }
 
-export function listenWebSocket(server: RpcServer, opts: WsListenOptions): Promise<WsListener> {
+/** Кому отдавать соединения: RpcServer демона или один браузер в evals. */
+export interface WsServer {
+  connect(transport: ServerTransport): void;
+}
+
+export function listenWebSocket(server: WsServer, opts: WsListenOptions): Promise<WsListener> {
   const host = opts.host ?? "127.0.0.1";
   const wss = new WebSocketServer({
     host,

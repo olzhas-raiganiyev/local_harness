@@ -24,6 +24,7 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
+    "@harness/browser": "workspace:*",
     "@harness/model": "workspace:*",
     "@harness/protocol": "workspace:*",
     "@harness/tools": "workspace:*",

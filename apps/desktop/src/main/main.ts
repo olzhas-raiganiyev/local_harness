@@ -1,5 +1,7 @@
 import { basename, join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell, webContents } from "electron";
+import { AgentPages } from "./agent-pages.js";
+import { BrowserLink } from "./browser-link.js";
 import { type DaemonConn, devLaunch, ensureDaemon, packagedLaunch } from "./daemon.js";
 import { canPreview, PasteStore } from "./files.js";
 import { type OpenRequest, TerminalHost } from "./terminal.js";
@@ -51,11 +53,25 @@ const launch = app.isPackaged ? packagedLaunch(process.resourcesPath, process.ex
 // окно спрашивает адрес и при переподключении: вопрос о старой версии — один на всех
 let connecting: Promise<DaemonConn> | undefined;
 ipcMain.handle("harness:connection", () => {
-  connecting ??= ensureDaemon(launch, undefined, askReplace).finally(() => {
-    connecting = undefined;
-  });
+  connecting ??= ensureDaemon(launch, undefined, askReplace)
+    .then((conn) => {
+      attachBrowser(conn);
+      return conn;
+    })
+    .finally(() => {
+      connecting = undefined;
+    });
   return connecting;
 });
+
+// страницы агента (P5-02): соединение с демоном отдельное, чат от браузера не зависит
+const browser = new BrowserLink((emit) => new AgentPages(emit));
+function attachBrowser(conn: DaemonConn): void {
+  const url = new URL(conn.url);
+  url.searchParams.set("ticket", conn.ticket);
+  // демон прежней версии про браузер не знает — тогда просто нет веб-инструментов
+  browser.attach(url.href).catch((e: Error) => console.warn(`Браузер агента: ${e.message}`));
+}
 
 async function askReplace(): Promise<boolean> {
   const r = await dialog.showMessageBox({
@@ -115,6 +131,7 @@ ipcMain.on("harness:term:resize", (e, id: string, cols: number, rows: number) =>
 );
 ipcMain.on("harness:term:close", (e, id: string) => terminals.close(e.sender.id, id));
 app.on("before-quit", () => {
+  browser.detach();
   terminals.dispose();
   pasted.dispose();
 });

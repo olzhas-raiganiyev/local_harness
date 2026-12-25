@@ -203,6 +203,9 @@ importers:
 
   apps/cli:
     dependencies:
+      '@harness/browser':
+        specifier: workspace:*
+        version: link:../../packages/browser
       '@harness/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -262,8 +265,17 @@ importers:
         specifier: 8.4.4
         version: 8.4.4(@types/node@26.6.12)(jiti@2.7.0)
 
+  packages/browser:
+    dependencies:
+      '@harness/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/core:
     dependencies:
+      '@harness/browser':
+        specifier: workspace:*
+        version: link:../browser
       '@harness/model':
         specifier: workspace:*
         version: link:../model

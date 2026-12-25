@@ -26,7 +26,8 @@
     "harness": "./dist/main.js"
   },
   "dependencies": {
-    "@harness/protocol": "workspace:*",
-    "@harness/core": "workspace:*"
+    "@harness/browser": "workspace:*",
+    "@harness/core": "workspace:*",
+    "@harness/protocol": "workspace:*"
   }
 }

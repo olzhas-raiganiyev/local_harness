@@ -16,6 +16,11 @@
       "inputs": ["src/**", "schema/**", "python/*", "skills/**", "vitest.config.*"],
       "outputs": []
     },
+    "@harness/cli#test": {
+      "dependsOn": ["^build", "build", "@harness/desktop#build"],
+      "inputs": ["src/**", "vitest.config.*"],
+      "outputs": []
+    },
     "clean": {
       "cache": false
     }

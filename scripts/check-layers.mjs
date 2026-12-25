@@ -8,8 +8,10 @@ const ALLOWED = {
   "@harness/protocol": [],
   "@harness/model": ["@harness/protocol"],
   "@harness/tools": ["@harness/protocol"],
-  "@harness/core": ["@harness/protocol", "@harness/model", "@harness/tools"],
-  "@harness/cli": ["@harness/protocol", "@harness/core"],
+  // браузер агента: вся логика на стороне демона, страницы — в приложении за протоколом (D-082)
+  "@harness/browser": ["@harness/protocol"],
+  "@harness/core": ["@harness/protocol", "@harness/model", "@harness/tools", "@harness/browser"],
+  "@harness/cli": ["@harness/protocol", "@harness/core", "@harness/browser"],
   // UI никогда не импортирует core — только протокол (и общие UI-компоненты)
   "@harness/desktop": ["@harness/protocol", "@harness/ui-kit"],
   "@harness/ui-kit": ["@harness/protocol"],

@@ -1,0 +1,87 @@
+import {
+  type BrowserCommand,
+  type BrowserEvent,
+  connectWebSocket,
+  RpcClient,
+  type Transport,
+} from "@harness/protocol";
+
+/** То, что умеет AgentPages; отдельный тип — чтобы проверять канал без Electron. */
+export interface Pages {
+  open(tab: string): Promise<void>;
+  close(tab: string): void;
+  closeAll(): void;
+  send(
+    tab: string,
+    method: BrowserCommand,
+    params?: Record<string, unknown>,
+    session?: string,
+  ): Promise<unknown>;
+}
+
+/**
+ * Своё соединение главного процесса с демоном: по нему приходят команды страницам агента и уходят
+ * события (P5-02). Окно чата в этом не участвует. Связь оборвалась — страницы закрываются.
+ */
+export class BrowserLink {
+  private readonly makePages: (emit: (e: BrowserEvent) => void) => Pages;
+  private readonly connect: (url: string) => Promise<Transport>;
+  private pages: Pages | undefined;
+  private client: RpcClient | undefined;
+  private url = "";
+
+  constructor(
+    makePages: (emit: (e: BrowserEvent) => void) => Pages,
+    connect: (url: string) => Promise<Transport> = connectWebSocket,
+  ) {
+    this.makePages = makePages;
+    this.connect = connect;
+  }
+
+  get attached(): boolean {
+    return this.client !== undefined && !this.client.isClosed;
+  }
+
+  /** Подключиться к демону. С тем же живым демоном второй раз ничего не делает. */
+  async attach(url: string): Promise<void> {
+    if (this.attached && this.url === url) return;
+    this.detach();
+    this.url = url;
+    const client = new RpcClient(await this.connect(url));
+    if (this.url !== url || this.attached) {
+      client.close();
+      return;
+    }
+    this.client = client;
+    this.pages ??= this.makePages((e) => {
+      this.client?.request("browser/event", e).catch(() => {});
+    });
+    const pages = this.pages;
+    client.onServerRequest("browser/open", async ({ tab }) => {
+      await pages.open(tab);
+      // пока вкладка открывалась, связь могла оборваться: закрыть её больше некому
+      if (this.client !== client) pages.close(tab);
+      return {};
+    });
+    client.onServerRequest("browser/close", ({ tab }) => {
+      pages.close(tab);
+      return {};
+    });
+    client.onServerRequest("browser/send", async (p) => ({
+      result: (await pages.send(p.tab, p.method, p.params, p.session)) ?? null,
+    }));
+    client.onClose(() => {
+      if (this.client !== client) return;
+      this.client = undefined;
+      pages.closeAll();
+    });
+    await client.request("browser/attach", {});
+  }
+
+  detach(): void {
+    const c = this.client;
+    this.client = undefined;
+    this.pages?.closeAll();
+    c?.close();
+  }
+}

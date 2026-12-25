@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BrowserCommand, BrowserEvent, BrowserTabId } from "./browser.js";
 import { DurableEvent, ItemDelta } from "./events.js";
 import {
   AgentMode,
@@ -207,6 +208,10 @@ export const ClientRequests = {
       ),
     }),
   },
+  /** Клиент берётся открывать страницы агента (P5-02). Окно одно: новое заменяет прежнее. */
+  "browser/attach": { params: Empty, result: Empty },
+  /** Событие страницы. Принимается только от того, кто сделал browser/attach. */
+  "browser/event": { params: BrowserEvent, result: Empty },
 } as const;
 
 /** Уведомления сервер → клиент. */
@@ -246,6 +251,20 @@ export const ServerRequests = {
       options: z.array(z.string()).optional(),
     }),
     result: z.object({ answer: z.string().optional(), skipped: z.boolean().optional() }),
+  },
+  /** Страницы агента (P5-02): новая пустая вкладка, закрыть её, команда движку Chromium. */
+  "browser/open": { params: z.object({ requestId: z.string(), tab: BrowserTabId }), result: Empty },
+  "browser/close": { params: z.object({ requestId: z.string(), tab: BrowserTabId }), result: Empty },
+  "browser/send": {
+    params: z.object({
+      requestId: z.string(),
+      tab: BrowserTabId,
+      method: BrowserCommand,
+      params: z.record(z.string(), z.unknown()).optional(),
+      /** Фрейм с другого сайта живёт в своём процессе, у него своя сессия. */
+      session: z.string().optional(),
+    }),
+    result: z.object({ result: z.unknown() }),
   },
 } as const;
 

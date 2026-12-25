@@ -4,7 +4,7 @@
 //
 // Почему через папку stage, а не electron-builder прямо по apps/desktop: в pnpm-монорепо
 // node_modules — симлинки на общий store, и сборщик тянет лишнее. В stage кладём только то,
-// что нужно приложению: main + preload + renderer и один нативный пакет node-pty.
+// что нужно приложению: main (бандл вместе с протоколом) + preload + renderer и node-pty.
 // Демон (CLI + ядро) упакован отдельным бандлом в Resources/cli и запускается бинарником
 // Electron в режиме node — пользователю не нужны ни node 26, ни монорепо.
 
@@ -29,7 +29,8 @@ import { build as viteBuild } from "vite";
 
 const desktop = resolve(import.meta.dirname, "..");
 const repo = resolve(desktop, "../..");
-const release = join(desktop, "release");
+// HARNESS_RELEASE_DIR — собрать в другую папку, не трогая приложение, которое сейчас открыто
+const release = resolve(process.env.HARNESS_RELEASE_DIR ?? join(desktop, "release"));
 const stage = join(release, "stage");
 const res = join(release, "resources");
 const arch = process.arch;
@@ -57,7 +58,10 @@ mkdirSync(join(res, "cli"), { recursive: true });
 
 // ── 1. приложение: main, preload, renderer ───────────────────────────────────
 step("stage: main, preload, renderer");
-cpSync(join(desktop, "dist/main"), join(stage, "dist/main"), { recursive: true });
+await bundle(join(desktop, "dist/main/main.js"), "main.js", join(stage, "dist/main"), [
+  "electron",
+  "node-pty",
+]);
 cpSync(join(desktop, "dist/renderer"), join(stage, "dist/renderer"), { recursive: true });
 // лицензия OFL требует прикладывать свой текст к шрифтам
 for (const font of ["onest", "jetbrains-mono"]) {
@@ -113,7 +117,7 @@ writeFileSync(
 // ── 3. демон: CLI и воркер песочницы — два самодостаточных ESM-бандла ────────
 // Воркер ищется рядом с модулем пула как ./main.js (workerEntry в packages/tools),
 // поэтому CLI — harness.mjs, а воркер — main.js в одной папке.
-async function bundle(entry, fileName) {
+async function bundle(entry, fileName, outDir = join(res, "cli"), external = []) {
   await viteBuild({
     configFile: false,
     logLevel: "warn",
@@ -121,14 +125,14 @@ async function bundle(entry, fileName) {
     ssr: { noExternal: true, target: "node" },
     build: {
       ssr: entry,
-      outDir: join(res, "cli"),
+      outDir,
       emptyOutDir: false,
       target: "node24",
       minify: false,
       sourcemap: false,
       rollupOptions: {
         // необязательные нативные ускорители ws: подгружаются в try/catch, если установлены
-        external: ["bufferutil", "utf-8-validate"],
+        external: ["bufferutil", "utf-8-validate", ...external],
         output: {
           format: "es",
           entryFileNames: fileName,

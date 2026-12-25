@@ -36,6 +36,7 @@ export * from "./memory-scan.js";
 export * from "./modes.js";
 export * from "./nudges.js";
 export * from "./runner.js";
+export * from "./server/browser-broker.js";
 export * from "./server/daemon.js";
 export * from "./server/rpc-server.js";
 export * from "./server/ws.js";

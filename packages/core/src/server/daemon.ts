@@ -6,6 +6,7 @@ import { type ApprovalMode, type Harness, type HarnessOptions, openHarness } fro
 import { loadMemoryOptions } from "../memory.js";
 import { loadNudgeOptions } from "../nudges.js";
 import { loadSkillsOptions, withBuiltinSkills } from "../skills.js";
+import { BrowserBroker } from "./browser-broker.js";
 import { ApprovalBroker, QuestionBroker, RpcServer } from "./rpc-server.js";
 import { listenWebSocket } from "./ws.js";
 
@@ -89,6 +90,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   }
   const approvals = new ApprovalBroker();
   const questions = new QuestionBroker();
+  const browser = new BrowserBroker();
   const memory = loadMemoryOptions(opts.home);
   const harness = await openHarness({
     baseUrl: opts.baseUrl,
@@ -105,7 +107,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     nudges: loadNudgeOptions(opts.home),
     ...opts.harness,
   });
-  const server = new RpcServer(harness, approvals, questions);
+  const server = new RpcServer(harness, approvals, questions, browser);
   harness.runner.start();
   const ticket = randomBytes(24).toString("base64url");
   const ws = await listenWebSocket(server, {

@@ -21,6 +21,7 @@ import type { MemoryFile, MemoryStore } from "../memory.js";
 import type { QuestionAnswer, QuestionRequest } from "../modes.js";
 import type { MemoryLedgerEntry } from "../store/store.js";
 import type { ApprovalRequest } from "../tool-host.js";
+import { BrowserBroker, type BrowserPeer } from "./browser-broker.js";
 
 function stripUndefined(a: { answer?: string | undefined; skipped?: boolean | undefined }): QuestionAnswer {
   return {
@@ -139,7 +140,7 @@ export class QuestionBroker {
   }
 }
 
-class Connection {
+class Connection implements BrowserPeer {
   readonly threads = new Set<string>();
   readonly transport: ServerTransport;
   private readonly server: RpcServer;
@@ -186,9 +187,19 @@ class Connection {
     this.send({ id: `srv-${this.nextId++}:${req.requestId}`, method: "question/ask", params });
   }
 
-  handleResponse(id: string, result: unknown): void {
+  /** Команда браузеру агента: только тому клиенту, у которого живут страницы. */
+  askBrowser(requestId: string, method: string, params: object): void {
+    this.send({ id: `srv-${this.nextId++}:${requestId}`, method, params });
+  }
+
+  handleResponse(id: string, result: unknown, error?: unknown): void {
     const requestId = id.split(":").slice(1).join(":");
     if (!requestId) return;
+    if (requestId.startsWith("brw_")) {
+      this.server.browser.settle(this, requestId, result, error);
+      return;
+    }
+    if (result === undefined) return;
     // вопросы ask_user — requestId с префиксом qst_, одобрения — все остальные
     if (requestId.startsWith("qst_")) {
       const q = ServerRequests["question/ask"].result.safeParse(result);
@@ -212,12 +223,19 @@ function memoryFileView(m: MemoryStore, f: MemoryFile): MemoryFileView {
 export class RpcServer {
   readonly approvals: ApprovalBroker;
   readonly questions: QuestionBroker;
+  readonly browser: BrowserBroker;
   private readonly h: Harness;
   private readonly connections = new Set<Connection>();
   private readonly offs: Array<() => void> = [];
 
-  constructor(harness: Harness, approvals: ApprovalBroker, questions: QuestionBroker = new QuestionBroker()) {
+  constructor(
+    harness: Harness,
+    approvals: ApprovalBroker,
+    questions: QuestionBroker = new QuestionBroker(),
+    browser: BrowserBroker = new BrowserBroker(),
+  ) {
     this.h = harness;
+    this.browser = browser;
     this.approvals = approvals;
     this.questions = questions;
     questions.onRequest((req) => {
@@ -246,7 +264,10 @@ export class RpcServer {
   connect(transport: ServerTransport): void {
     const conn = new Connection(transport, this);
     this.connections.add(conn);
-    transport.onClose(() => this.connections.delete(conn));
+    transport.onClose(() => {
+      this.connections.delete(conn);
+      this.browser.detach(conn);
+    });
     transport.onMessage((text) => {
       void this.receive(conn, text);
     });
@@ -256,7 +277,10 @@ export class RpcServer {
     for (const off of this.offs) off();
     this.approvals.onChange(undefined);
     this.questions.onChange(undefined);
-    for (const c of this.connections) c.transport.close();
+    for (const c of this.connections) {
+      this.browser.detach(c);
+      c.transport.close();
+    }
     this.connections.clear();
   }
 
@@ -315,7 +339,7 @@ export class RpcServer {
     const id = typeof msg.id === "string" || typeof msg.id === "number" ? msg.id : undefined;
     // ответ клиента на наш approval/request
     if (msg.method === undefined && typeof id === "string" && id.startsWith("srv-")) {
-      if (msg.result !== undefined) conn.handleResponse(id, msg.result);
+      conn.handleResponse(id, msg.result, msg.error);
       return;
     }
     if (typeof msg.method !== "string") {
@@ -583,6 +607,12 @@ export class RpcServer {
           ...(attachments ? { attachments } : {}),
         });
       }
+      case "browser/attach":
+        this.browser.attach(conn);
+        return {};
+      case "browser/event":
+        this.browser.event(conn, this.params(method, raw));
+        return {};
       case "turn/interrupt": {
         const p = this.params(method, raw);
         this.thread(p.threadId);
