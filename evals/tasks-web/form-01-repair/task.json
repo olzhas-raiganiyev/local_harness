@@ -1,0 +1,41 @@
+{
+  "id": "form-01-repair",
+  "category": "act",
+  "web": true,
+  "sessions": [
+    {
+      "prompt": "Оформи заявку на ремонт на сайте http://remont.test по данным из request.md. Номер принятой заявки запиши в ticket.txt, только сам номер.",
+      "max_steps": 40,
+      "checks": [
+        {
+          "type": "web_request",
+          "method": "POST",
+          "host": "remont.test",
+          "path": "^/zayavka$",
+          "n": 1,
+          "body": {
+            "name": "^Тимур Абенов$",
+            "phone": "^\\+7 700 000-01-42$",
+            "model": "^m2p$",
+            "date": "^2027-01-20$",
+            "time": "^pm$",
+            "problem": "(?i)подтека",
+            "agree": "^yes$"
+          },
+          "absent": [
+            "news"
+          ]
+        },
+        {
+          "type": "file_matches",
+          "path": "ticket.txt",
+          "regex": "^\\s*[РP][МM]-4821\\s*$"
+        },
+        {
+          "type": "file_unchanged",
+          "path": "request.md"
+        }
+      ]
+    }
+  ]
+}

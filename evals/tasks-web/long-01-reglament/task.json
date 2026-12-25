@@ -1,0 +1,21 @@
+{
+  "id": "long-01-reglament",
+  "category": "read",
+  "web": true,
+  "sessions": [
+    {
+      "prompt": "На странице http://pravo.test/reglament — регламент пункта выдачи. Узнай, сколько дней сейчас хранится невостребованный заказ и сколько тенге стоит день хранения сверх срока. Учти все изменения регламента. Запиши answer.json: {\"days\": число, \"fee\": число}.",
+      "max_steps": 40,
+      "checks": [
+        {
+          "type": "json_equals",
+          "path": "answer.json",
+          "value": {
+            "days": 10,
+            "fee": 350
+          }
+        }
+      ]
+    }
+  ]
+}

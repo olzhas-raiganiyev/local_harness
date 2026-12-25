@@ -1,0 +1,21 @@
+{
+  "id": "late-01-ship",
+  "category": "read",
+  "web": true,
+  "sessions": [
+    {
+      "prompt": "На сайте порта http://tablo.test найди, когда и к какому причалу придёт судно «Арабика Стар». Запиши answer.json: {\"date\": \"ГГГГ-ММ-ДД\", \"berth\": \"причал как на сайте\"}.",
+      "max_steps": 40,
+      "checks": [
+        {
+          "type": "json_equals",
+          "path": "answer.json",
+          "value": {
+            "date": "2027-01-19",
+            "berth": "7Б"
+          }
+        }
+      ]
+    }
+  ]
+}

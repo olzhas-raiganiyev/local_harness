@@ -20,6 +20,10 @@ export interface Task {
   max_steps?: number;
   reference_answer?: string;
   passes_unsolved?: boolean;
+  /** Задаче нужны тестовые сайты (набор web): свой сервер и журнал на каждую задачу. */
+  web?: boolean;
+  /** Карточки, на которые человек ответит отказом: регулярное выражение по описанию действия. */
+  decline?: string;
   /** Вместо prompt и checks — несколько сессий подряд с общей памятью (набор memory). */
   sessions?: TaskSession[];
 }
@@ -33,6 +37,8 @@ export interface TaskSession {
   checks?: Check[];
   max_steps?: number;
   reference_answer?: string;
+  /** Карточки эталона для проверки approval_asked. */
+  reference_approvals?: string[];
 }
 
 export interface TaskEntry {
@@ -50,6 +56,7 @@ export interface SessionPlan {
   checks: Check[];
   max_steps?: number;
   reference_answer?: string;
+  reference_approvals?: string[];
 }
 
 export function sessionsOf({ task, dir }: TaskEntry): SessionPlan[] {

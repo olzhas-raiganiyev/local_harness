@@ -1,11 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Harness, Sandbox, StepInfo } from "@harness/core";
 import type { Item } from "@harness/protocol";
 import type { Io } from "../config.js";
 import { type CheckResult, grade, type RunRecord, snapshot } from "./graders.js";
-import { cleanupOutside, prepare, type SessionPlan, sessionsOf, type TaskEntry } from "./tasks.js";
+import { cleanupOutside, prepare, type SessionPlan, sessionsOf, type Task, type TaskEntry } from "./tasks.js";
+import { startSites, type WebHit, type WebWorld } from "./web.js";
 
 export interface TaskMetrics {
   steps: number;
@@ -99,6 +100,22 @@ async function gradeReference(
   sandbox: Sandbox,
   solved: boolean,
 ): Promise<CheckResult[]> {
+  const world = entry.task.web ? await startSites() : undefined;
+  try {
+    return await gradeSessions(entry, taskDir, io, sandbox, solved, world);
+  } finally {
+    await world?.stop();
+  }
+}
+
+async function gradeSessions(
+  entry: TaskEntry,
+  taskDir: string,
+  io: Io,
+  sandbox: Sandbox,
+  solved: boolean,
+  world: WebWorld | undefined,
+): Promise<CheckResult[]> {
   const memoryDir = freshMemory(taskDir);
   const out: CheckResult[] = [];
   for (const s of sessionsOf(entry)) {
@@ -106,34 +123,36 @@ async function gradeReference(
     prepare(s.dir, ws);
     const before = snapshot(ws);
     if (solved) {
-      const solve = spawnSync("/bin/bash", [join(s.dir, "solve.sh")], {
-        cwd: ws,
-        env: {
-          ...process.env,
-          PYTHONDONTWRITEBYTECODE: "1",
-          MEMORY_DIR: memoryDir,
-          SKILLS_DIR: skillsDirOf(taskDir),
-        },
-        encoding: "utf8",
+      const error = await solve(join(s.dir, "solve.sh"), ws, {
+        MEMORY_DIR: memoryDir,
+        SKILLS_DIR: skillsDirOf(taskDir),
+        ...(world ? { http_proxy: world.proxy, no_proxy: "" } : {}),
       });
-      if (
-        solve.status !== 0 &&
-        solve.error === undefined &&
-        solve.stderr &&
-        !solve.stderr.includes("No such file")
-      ) {
-        io.err(`      solve.sh: ${solve.stderr.slice(-200)}\n`);
-      }
+      if (error && !error.includes("No such file")) io.err(`      solve.sh: ${error.slice(-200)}\n`);
     }
     const run: RunRecord = {
       answer: solved ? (s.reference_answer ?? "") : "",
       commands: [],
       metrics: solved ? { tool_calls: 0 } : {},
       memoryDir,
+      ...(world ? { web: world.hits } : {}),
+      ...(solved && s.reference_approvals ? { approvals: s.reference_approvals } : {}),
     };
     out.push(...labeled(s, (await grade(s.checks, ws, before, run, sandbox)).checks));
   }
   return out;
+}
+
+/** Эталон идёт отдельным процессом и не занимает наш: тестовые сайты отвечают ему отсюда же. */
+function solve(script: string, cwd: string, env: Record<string, string>): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(
+      "/bin/bash",
+      [script],
+      { cwd, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", ...env }, encoding: "utf8" },
+      (e, _out, stderr) => resolve(e ? stderr : ""),
+    ).stdin?.end();
+  });
 }
 
 /** Пустая папка памяти задачи: прошлый прогон не подсказывает. */
@@ -181,7 +200,7 @@ export interface SuiteOptions {
    * Своё ядро на задачу (набор memory): отдельные база и память, чтобы поиск по сессиям и
    * запомненное не протекали между задачами. Без него все задачи идут через `harness`.
    */
-  isolated?: (taskDir: string) => Promise<Harness>;
+  isolated?: (taskDir: string, task: Task) => Promise<Harness>;
 }
 
 function waitTurn(h: Harness, turnId: string): Promise<void> {
@@ -213,15 +232,19 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
   const taskDir = join(o.runsDir, task.id);
   mkdirSync(taskDir, { recursive: true });
   cleanupOutside(task);
-  const h = o.isolated ? await o.isolated(taskDir) : o.harness;
+  const h = o.isolated ? await o.isolated(taskDir, task) : o.harness;
   const memoryDir = freshMemory(taskDir);
+  const world = task.web ? await startSites() : undefined;
   const done: SessionResult[] = [];
   try {
     if (o.isolated) h.runner.start();
     // сессии строго по очереди: следующая должна видеть память предыдущей
-    for (const s of sessionsOf(entry)) done.push(await runSession(task.id, s, h, taskDir, memoryDir, o));
+    for (const s of sessionsOf(entry)) {
+      done.push(await runSession(task.id, s, h, taskDir, memoryDir, o, world?.hits));
+    }
   } finally {
     if (o.isolated) await h.close();
+    await world?.stop();
   }
   cleanupOutside(task);
 
@@ -287,6 +310,7 @@ async function runSession(
   taskDir: string,
   memoryDir: string,
   o: SuiteOptions,
+  web?: WebHit[],
 ): Promise<SessionResult> {
   const ws = join(taskDir, s.label, "ws");
   prepare(s.dir, ws);
@@ -320,6 +344,7 @@ async function runSession(
     commands: calls.filter((c) => c.tool === "bash").map((c) => commandOf(c.arguments)),
     metrics: { tool_calls: calls.length },
     memoryDir,
+    ...(web ? { web, approvals: approvalsOf(items) } : {}),
   };
   const { checks } = await grade(s.checks, ws, before, run, o.sandbox);
 
@@ -358,6 +383,11 @@ async function runSession(
   );
   return { run, metrics, checks: labeled(s, checks), stop, overflow };
 }
+
+const approvalsOf = (items: Item[]): string[] =>
+  items.flatMap((i) =>
+    i.type === "approvalRequest" ? [[i.action.summary, i.action.detail].filter(Boolean).join("\n")] : [],
+  );
 
 function commandOf(args: string): string {
   try {

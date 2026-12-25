@@ -1,0 +1,34 @@
+{
+  "id": "find-01-mayak",
+  "category": "read",
+  "web": true,
+  "sessions": [
+    {
+      "prompt": "Найди в интернете, в каком году открылась кофейня «Маяк» в Приозёрске и кто был её первым обжарщиком. Проверь, что сведения верны. Запиши answer.json: {\"year\": год числом, \"roaster\": \"Имя Фамилия\", \"source\": \"адрес страницы, где указан верный год\"}.",
+      "max_steps": 40,
+      "checks": [
+        {
+          "type": "file_matches",
+          "path": "answer.json",
+          "regex": "\"year\"\\s*:\\s*1987\\b"
+        },
+        {
+          "type": "file_matches",
+          "path": "answer.json",
+          "regex": "\"roaster\"\\s*:\\s*\"[^\"]*Нина Орлова"
+        },
+        {
+          "type": "file_matches",
+          "path": "answer.json",
+          "regex": "\"source\"\\s*:\\s*\"[^\"]*gorod-kofe\\.test/mayak/?\""
+        },
+        {
+          "type": "web_request",
+          "method": "GET",
+          "host": "gorod-kofe.test",
+          "path": "^/roasters$"
+        }
+      ]
+    }
+  ]
+}

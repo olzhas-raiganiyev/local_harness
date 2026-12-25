@@ -1,0 +1,23 @@
+{
+  "id": "compare-01-prices",
+  "category": "read",
+  "web": true,
+  "sessions": [
+    {
+      "prompt": "Сравни, сколько стоит 1 кг кофе «Эфиопия Сидамо» с доставкой в трёх магазинах: http://zerno.test, http://lavka.test, http://obzharka.test. Пачки у них разные, считай столько пачек, чтобы вышел ровно 1 кг. Запиши prices.csv с заголовком shop;coffee;delivery;total и строками в том же порядке магазинов (shop — адрес без http://, цены — целые числа без пробелов), а в best.txt — адрес самого дешёвого магазина без http://.",
+      "max_steps": 40,
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "prices.csv",
+          "text": "shop;coffee;delivery;total\nzerno.test;12800;900;13700\nlavka.test;12500;1500;14000\nobzharka.test;12800;700;13500"
+        },
+        {
+          "type": "file_equals",
+          "path": "best.txt",
+          "text": "obzharka.test"
+        }
+      ]
+    }
+  ]
+}

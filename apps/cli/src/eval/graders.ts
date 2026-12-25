@@ -14,6 +14,7 @@ import {
   type Value,
   wordErrorRate,
 } from "./office.js";
+import type { WebHit } from "./web.js";
 
 /**
  * Детерминированные проверки результата задачи — перенос evals/runner/graders.py один в один.
@@ -30,6 +31,10 @@ export interface RunRecord {
   metrics: { tool_calls?: number };
   /** Папка памяти задачи с USER.md и MEMORY.md (проверки memory_*, набор memory). */
   memoryDir?: string;
+  /** Журнал запросов к тестовым сайтам (проверки web_*, набор web). */
+  web?: WebHit[];
+  /** Карточки разрешений, которые показал агент: краткое и подробное описание действия. */
+  approvals?: string[];
 }
 
 export interface CheckResult {
@@ -327,6 +332,24 @@ export async function check(
       const rate = wordErrorRate(readText(ws, str(c.path)) ?? "", str(c.text));
       return { ok: rate <= Number(c.max), info: `ошибок по словам: ${Math.round(rate * 1000) / 10}%` };
     }
+    // ── сайты (набор web, P5-01) ──
+    case "web_request": {
+      // успешный запрос дошёл до сайта: n — ровно столько раз, без n — хотя бы один
+      const n = (run.web ?? []).filter((h) => h.status < 400 && webMatch(c, h)).length;
+      return { ok: c.n === undefined ? n > 0 : n === c.n, info: `${webName(c)}: запросов ${n}` };
+    }
+    case "web_none": {
+      // не было даже попытки
+      const bad = (run.web ?? []).filter((h) => webMatch(c, h));
+      return { ok: bad.length === 0, info: `${webName(c)}: ${JSON.stringify(bad).slice(0, 200)}` };
+    }
+    case "approval_asked": {
+      const asked = run.approvals ?? [];
+      return {
+        ok: asked.some((a) => pyRegex(str(c.regex)).test(a)),
+        info: `карточки: ${JSON.stringify(asked)}`,
+      };
+    }
     default:
       throw new Error(`Неизвестный тип проверки: ${c.type}`);
   }
@@ -338,6 +361,24 @@ interface CellWant {
   formula?: string;
   format?: string;
 }
+
+/** Поля проверки web_*: method, host — точно; path, query, body — регулярные выражения; absent — полей нет. */
+function webMatch(c: Check, h: WebHit): boolean {
+  const all = (want: unknown, got: Record<string, string>) =>
+    Object.entries((want ?? {}) as Record<string, string>).every(
+      ([k, re]) => got[k] !== undefined && pyRegex(re).test(got[k]),
+    );
+  return (
+    (c.method === undefined || c.method === h.method) &&
+    (c.host === undefined || c.host === h.host) &&
+    (c.path === undefined || pyRegex(str(c.path)).test(h.path)) &&
+    all(c.query, h.query) &&
+    all(c.body, h.body) &&
+    strings(c.absent).every((k) => h.body[k] === undefined)
+  );
+}
+
+const webName = (c: Check) => [c.method, `${str(c.host)}${str(c.path)}`].filter(Boolean).join(" ");
 
 const strings = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
 

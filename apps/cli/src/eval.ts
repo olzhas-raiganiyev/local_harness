@@ -9,8 +9,9 @@ import {
   withBuiltinSkills,
 } from "@harness/core";
 import { commonConfig, type Env, type Io, parseEffort, parsePositiveInt, UsageError } from "./config.js";
+import { pyRegex } from "./eval/graders.js";
 import { memoryDirOf, runSuite, selfTest, skillsDirOf } from "./eval/suite.js";
-import { findRepoRoot, loadTasks } from "./eval/tasks.js";
+import { findRepoRoot, loadTasks, type Task } from "./eval/tasks.js";
 
 export const EVAL_HELP = `harness eval [маски задач…] [опции]
 
@@ -19,7 +20,8 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
                        v3 — evals/tasks-v3 (30+ шагов, проверка компакции),
                        memory — evals/tasks-memory (несколько сессий подряд с общей памятью),
                        skills — evals/tasks-skills (то же, проверяются навыки SKILL.md),
-                       docs — evals/tasks-docs (документы, картинки, звук, видео)
+                       docs — evals/tasks-docs (документы, картинки, звук, видео),
+                       web — evals/tasks-web (поиск, чтение и действия на тестовых сайтах)
   --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow);
                        по умолчанию окно — context_length загруженной модели
   --no-compact         без компакции (базовая линия для сравнения)
@@ -47,6 +49,7 @@ export const SETS: Record<string, string> = {
   memory: "tasks-memory",
   skills: "tasks-skills",
   docs: "tasks-docs",
+  web: "tasks-web",
 };
 
 export interface EvalDeps {
@@ -173,12 +176,24 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       explore: Boolean(values.explore),
       memory,
       // память и прошлые сессии — свои у каждой задачи (P3-01)
-      ...(multi || memory ? { isolated: (dir: string) => openHarness(options(dir)) } : {}),
+      ...(multi || memory
+        ? { isolated: (dir: string, task: Task) => openHarness({ ...options(dir), ...answers(task) }) }
+        : {}),
     });
     return summary.passed === summary.tasks ? 0 : 1;
   } finally {
     await h.close();
   }
+}
+
+/** Кто отвечает на карточки в наборе web: «да» на всё, кроме `decline`. В остальных наборах никто, как раньше. */
+function answers(task: Task): Partial<HarnessOptions> {
+  if (!task.web) return {};
+  const no = task.decline ? pyRegex(task.decline) : null;
+  return {
+    requestApproval: async ({ action }) =>
+      no?.test(`${action.summary}\n${action.detail ?? ""}`) ? "decline" : "accept",
+  };
 }
 
 /** Тот же промпт, что у мини-агента фазы 0 (evals/runner/agent.py), — для сравнимости. */

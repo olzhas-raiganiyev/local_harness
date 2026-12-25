@@ -11,6 +11,7 @@
       "!evals/tasks-v3",
       "!evals/tasks-memory",
       "!evals/tasks-docs",
+      "!evals/tasks-web",
       "!evals/runs",
       "!evals/results",
       "!.local",

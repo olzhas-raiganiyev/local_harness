@@ -227,7 +227,7 @@
       "id": "P5-01",
       "phase": 5,
       "name": "Evals web: тестовые сайты и 10 задач",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-02",

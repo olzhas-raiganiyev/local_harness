@@ -1,0 +1,36 @@
+{
+  "id": "frame-01-booking",
+  "category": "act",
+  "web": true,
+  "sessions": [
+    {
+      "prompt": "Забронируй на http://studio.test два места на дегустацию 15 января 2027 года в 14:30. Код брони запиши в booking.txt, только сам код.",
+      "max_steps": 40,
+      "checks": [
+        {
+          "type": "web_request",
+          "method": "POST",
+          "host": "bron.test",
+          "path": "^/api/book$",
+          "n": 1
+        },
+        {
+          "type": "web_request",
+          "method": "POST",
+          "host": "bron.test",
+          "path": "^/api/book$",
+          "body": {
+            "day": "^2027-01-15$",
+            "time": "^14:30$",
+            "seats": "^2$"
+          }
+        },
+        {
+          "type": "file_matches",
+          "path": "booking.txt",
+          "regex": "^\\s*Б[РP]-7714\\s*$"
+        }
+      ]
+    }
+  ]
+}
