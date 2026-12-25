@@ -266,6 +266,8 @@ export const ServerRequests = {
       tab: BrowserTabId,
       /** Локальные узлы (`localhost:3000`), которые человек разрешил этой вкладке; остальные закрыты. */
       local: z.array(z.string()).optional(),
+      /** Чей это чат: по нему приложение показывает страницу в панели «Браузер» (P5-06). */
+      chat: z.string().optional(),
     }),
     result: Empty,
   },

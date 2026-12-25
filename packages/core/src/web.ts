@@ -52,6 +52,8 @@ export interface WebOptions {
   /** Куда складывать снимки экрана и видит ли модель картинки (P5-05). */
   images?: Images;
   times?: Partial<TabTimes>;
+  /** Сколько страница, на которой агент действовал, ждёт следующего хода (P5-06). */
+  keepMs?: number;
 }
 
 /** `config.json`: `{"web": {"search": "http://localhost:8080/html/"}}`. */
@@ -95,13 +97,20 @@ export class Web {
     this.browsing = new Browsing(this.browser, {
       ...(opts.rules ? { rules: opts.rules } : {}),
       ...(opts.images ? { images: opts.images } : {}),
+      ...(opts.keepMs === undefined ? {} : { keepMs: opts.keepMs }),
     });
   }
 
-  /** Ход закончился: вкладки закрыть, прочитанное забыть. */
+  /** Ход закончился: прочитанное забыть, вкладки закрыть — кроме той, где агент действовал (P5-06). */
   async end(chat: string): Promise<void> {
     this.chats.delete(chat);
-    this.browsing.forget(chat);
+    await this.browsing.rest(chat);
+  }
+
+  /** В чате больше нет интернета: закрыть всё. */
+  async close(chat: string): Promise<void> {
+    this.chats.delete(chat);
+    await this.browsing.leave(chat);
     await this.browser.close(chat);
   }
 
@@ -122,6 +131,7 @@ export class Web {
 
   async dispose(): Promise<void> {
     this.chats.clear();
+    this.browsing.dispose();
     await this.browser.dispose();
   }
 

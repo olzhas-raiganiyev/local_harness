@@ -1,4 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { BrowserPanel } from "./BrowserPanel.js";
+import { browserBridge, onPanelEvent, usePanel } from "./browser.js";
 import { Chat } from "./Chat.js";
 import type { HarnessStore } from "./connection.js";
 import { folderOf, shortFolder, threadTitle } from "./format.js";
@@ -42,6 +44,10 @@ export function App({ store }: { store: HarnessStore }) {
   const [terminal, toggleTerminal] = useStoredFlag(TERMINAL_KEY);
   const [hidden, toggleSidebar] = useStoredFlag(SIDEBAR_KEY);
   const [reviewTurn, setReviewTurn] = useState<string | null>(null);
+  // панель «Браузер» (P5-06): место то же, что у «Изменений», поэтому открыто что-то одно
+  const [browser, setBrowser] = useState(false);
+  const panel = usePanel();
+  useEffect(() => onPanelEvent((e) => e.type === "note" && showInfo(e.text)), []);
   const view = snap.currentId ? snap.views[snap.currentId] : undefined;
   const blocks = useMemo(() => (view ? buildTimeline(view) : []), [view]);
   const changed = changedTurn(blocks);
@@ -83,6 +89,24 @@ export function App({ store }: { store: HarnessStore }) {
   }, [toggleTerminal, toggleSidebar]);
 
   const chat = page === "chat" && view;
+  const site = chat ? panel.pages.find((p) => p.chat === chat.thread.id) : undefined;
+  const canBrowse = Boolean(chat && browserBridge() && (chat.thread.web || site));
+  const showBrowser = () => {
+    setReviewTurn(null);
+    setBrowser(true);
+  };
+  const hideBrowser = () => {
+    // без панели управлять нечем: иначе агент ждал бы вечно
+    if (site?.human) {
+      browserBridge()?.control(site.chat, false);
+      showInfo("Страницей снова управляет агент");
+    }
+    setBrowser(false);
+  };
+  const showReview = (turnId: string | null) => {
+    if (turnId && browser) hideBrowser();
+    setReviewTurn(turnId);
+  };
   return (
     <div className={`app${hidden ? " no-sidebar" : ""}`}>
       {hidden ? null : (
@@ -122,10 +146,25 @@ export function App({ store }: { store: HarnessStore }) {
                 aria-pressed={Boolean(reviewTurn)}
                 disabled={!changed && !reviewTurn}
                 title={changed ? "Что изменил последний ход" : "Агент ещё ничего не менял"}
-                onClick={() => setReviewTurn(reviewTurn ? null : (changed ?? null))}
+                onClick={() => showReview(reviewTurn ? null : (changed ?? null))}
               >
                 <Icon name="diff" /> Изменения
               </button>
+              {canBrowse ? (
+                <button
+                  type="button"
+                  className={`tab-btn${site ? " has-page" : ""}`}
+                  aria-pressed={browser}
+                  title={
+                    site
+                      ? `Открыта страница: ${site.title || site.url}`
+                      : "Страница, на которой работает агент"
+                  }
+                  onClick={browser ? hideBrowser : showBrowser}
+                >
+                  <Icon name="globe" /> Браузер
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="tab-btn"
@@ -155,7 +194,9 @@ export function App({ store }: { store: HarnessStore }) {
               blocks={blocks}
               info={snap.info[chat.thread.id]}
               store={store}
-              onReview={setReviewTurn}
+              onReview={showReview}
+              page={site}
+              onShowPage={browser ? undefined : showBrowser}
             />
             {reviewTurn ? (
               <ReviewPanel
@@ -165,6 +206,15 @@ export function App({ store }: { store: HarnessStore }) {
                 busy={Boolean(activeTurn(chat))}
                 store={store}
                 onClose={() => setReviewTurn(null)}
+              />
+            ) : browser && canBrowse ? (
+              <BrowserPanel
+                key={chat.thread.id}
+                chat={chat.thread.id}
+                page={site}
+                last={panel.last[chat.thread.id]}
+                asking={Object.keys(chat.approvals).length + Object.keys(chat.questions).length > 0}
+                onClose={hideBrowser}
               />
             ) : null}
           </div>

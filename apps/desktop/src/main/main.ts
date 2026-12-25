@@ -40,8 +40,12 @@ function createWindow(): BrowserWindow {
   const owner = win.webContents.id;
   win.webContents.on("destroyed", () => terminals.closeOwner(owner));
   win.webContents.on("did-start-navigation", (d) => {
-    if (d.isMainFrame && !d.isSameDocument) terminals.closeOwner(owner);
+    if (!d.isMainFrame || d.isSameDocument) return;
+    terminals.closeOwner(owner);
+    void agentPages?.leave();
   });
+  // страница из панели не должна пропасть вместе с окном: агент может ещё работать
+  win.on("close", () => void agentPages?.leave());
   const dev = process.env.VITE_DEV_SERVER_URL;
   if (dev) void win.loadURL(dev);
   else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
@@ -65,13 +69,50 @@ ipcMain.handle("harness:connection", () => {
 });
 
 // страницы агента (P5-02): соединение с демоном отдельное, чат от браузера не зависит
-const browser = new BrowserLink((emit) => new AgentPages(emit));
+let agentPages: AgentPages | undefined;
+const browser = new BrowserLink((emit) => {
+  const pages = new AgentPages(emit);
+  pages.listen({
+    state: (s) => tellPanel({ type: "state", ...s }),
+    nudge: (chat) => {
+      // набранное дальше пусть попадёт в окно, а не пропадёт
+      BrowserWindow.getAllWindows()[0]?.webContents.focus();
+      tellPanel({ type: "nudge", chat });
+    },
+    note: (chat, text) => tellPanel({ type: "note", chat, text }),
+  });
+  agentPages = pages;
+  return pages;
+});
+function tellPanel(event: object): void {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send("harness:browser", event);
+}
 function attachBrowser(conn: DaemonConn): void {
   const url = new URL(conn.url);
   url.searchParams.set("ticket", conn.ticket);
   // демон прежней версии про браузер не знает — тогда просто нет веб-инструментов
   browser.attach(url.href).catch((e: Error) => console.warn(`Браузер агента: ${e.message}`));
 }
+
+// панель «Браузер» (P5-06)
+ipcMain.handle("harness:browser:state", () => agentPages?.state() ?? { pages: [], last: {} });
+ipcMain.on("harness:browser:place", (e, chat: string, box: Electron.Rectangle | null) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win || !box) return void agentPages?.place();
+  // размеры — в точках страницы окна, а его масштаб меняют Cmd+ и Cmd−
+  const zoom = e.sender.getZoomFactor();
+  const px = (n: number) => Math.round(Number(n) * zoom);
+  const bounds = { x: px(box.x), y: px(box.y), width: px(box.width), height: px(box.height) };
+  void agentPages?.place({ chat: String(chat), win, bounds });
+});
+ipcMain.handle("harness:browser:cover", (_e, chat: string) => agentPages?.cover(chat) ?? null);
+ipcMain.on("harness:browser:control", (_e, chat: string, human: unknown) => {
+  void agentPages?.control(chat, human === true);
+});
+ipcMain.on("harness:browser:go", (_e, chat: string, where: unknown) =>
+  agentPages?.go(chat, where === "back" ? "back" : "reload"),
+);
+ipcMain.handle("harness:browser:clear", () => agentPages?.clear());
 
 async function askReplace(): Promise<boolean> {
   const r = await dialog.showMessageBox({

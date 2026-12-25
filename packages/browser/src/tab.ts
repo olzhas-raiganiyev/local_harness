@@ -94,6 +94,8 @@ interface Session {
   ready: Promise<unknown>;
 }
 
+/** Снимок выше этого только занимает контекст. */
+const SHOT_HEIGHT = 900;
 const MAX_FRAMES = 12;
 const MAX_DEPTH = 3;
 const WORLD = "harness";
@@ -130,6 +132,9 @@ export class Tab {
   private stopped: string | undefined;
   private popup: string | undefined;
   private chooser = false;
+  /** Страницей управляет человек (P5-06). */
+  private taken = false;
+  private changed = false;
 
   constructor(host: BrowserHost, id: string, times: Partial<TabTimes> = {}) {
     this.host = host;
@@ -138,8 +143,8 @@ export class Tab {
   }
 
   /** Создать вкладку в окне. События к этому моменту уже должны доходить до `handle`. */
-  async start(signal?: AbortSignal, local: string[] = []): Promise<void> {
-    await this.host.open(this.id, signal, local);
+  async start(signal?: AbortSignal, local: string[] = [], chat?: string): Promise<void> {
+    await this.host.open(this.id, signal, local, chat);
     await this.watch(undefined, signal);
     // без этого страница в скрытом окне считает себя неактивной, и клики ждут секундами
     await this.send("Emulation.setFocusEmulationEnabled", { enabled: true }, { signal });
@@ -152,6 +157,26 @@ export class Tab {
 
   get closed(): boolean {
     return this.gone !== undefined;
+  }
+
+  /** Страницей сейчас управляет человек. */
+  get human(): boolean {
+    return this.taken;
+  }
+
+  /** Человек управлял страницей, и агент с тех пор её не видел: номера и форма могли стать другими. */
+  get touched(): boolean {
+    return this.changed;
+  }
+
+  /** Адрес страницы, даже если агент её ещё не видел. */
+  get url(): string {
+    return this.address;
+  }
+
+  /** Дождаться, пока человек вернёт управление. Срока нет: сколько ему нужно, знает только он. */
+  async free(signal?: AbortSignal): Promise<void> {
+    while (this.taken && !this.gone) await this.sleep(60_000, signal, true);
   }
 
   async close(): Promise<void> {
@@ -310,17 +335,21 @@ export class Tab {
     // дальше на странице могут быть данные от агента: формы — только с согласия человека
     if (!this.guarded) await this.send("Host.allowSubmit", { allow: false }, { signal });
     this.guarded = true;
+    this.changed = this.taken;
     this.last = await this.read(signal);
     return this.last;
   }
 
-  /** Прокрутить к элементу. */
-  async show(ref: number, signal?: AbortSignal): Promise<void> {
-    await this.spot(this.frameOf(ref), ref, signal, true);
+  /** Прокрутить к элементу; ответ — на какой он теперь высоте. */
+  async show(ref: number, signal?: AbortSignal): Promise<number> {
+    return (await this.spot(this.frameOf(ref), ref, signal, true)).y;
   }
 
-  /** Видимая часть страницы картинкой. Точек столько же, сколько на странице: на Retina их вчетверо больше. */
-  async screenshot(signal?: AbortSignal): Promise<{ data: string; width: number; height: number }> {
+  /**
+   * Видимая часть страницы картинкой. Точек столько же, сколько на странице: на Retina их вчетверо больше.
+   * В панели «Браузер» страница бывает выше обычного: тогда берём часть вокруг высоты `near`.
+   */
+  async screenshot(signal?: AbortSignal, near = 0): Promise<{ data: string; width: number; height: number }> {
     const size = await this.evaluate(
       () => ({
         width: innerWidth,
@@ -331,12 +360,14 @@ export class Tab {
       }),
       signal,
     );
+    const height = Math.min(size.height, SHOT_HEIGHT);
+    const y = size.y + Math.max(0, Math.min(near - height / 2, size.height - height));
     const r = (await this.send(
       "Page.captureScreenshot",
-      { format: "jpeg", quality: 80, clip: size },
+      { format: "jpeg", quality: 80, clip: { ...size, height, y } },
       { signal },
     )) as { data: string };
-    return { data: r.data, width: size.width, height: size.height };
+    return { data: r.data, width: size.width, height };
   }
 
   /** Скачать адрес в файл `file` — от имени открытой страницы, с её куками. */
@@ -383,6 +414,8 @@ export class Tab {
         }
         break;
       case "Page.javascriptDialogOpening":
+        // человеку страница показывает свой вопрос сама
+        if (this.taken) break;
         // alert закрываем, на вопросы страницы отвечаем «нет»; уйти со страницы можно
         {
           const yes =
@@ -439,6 +472,10 @@ export class Tab {
         else if (this.closedParts.size < 20) this.closedParts.add(host);
         break;
       }
+      case "Host.control":
+        this.taken = p.human === true;
+        this.changed ||= this.taken;
+        break;
       case "Host.closed":
         this.end(String(p.reason ?? "страница упала"));
     }
@@ -458,6 +495,8 @@ export class Tab {
     o: SendOptions = {},
   ): Promise<unknown> {
     if (this.gone) throw new BrowserError(`Вкладки больше нет: ${this.gone}`);
+    if (this.taken && /^Input\./.test(method) && params.type !== "mouseReleased")
+      throw new BrowserError("Страницей начал управлять пользователь, действие не закончено");
     return await this.host.send(this.id, method, params, { timeoutMs: this.times.commandMs, ...o });
   }
 

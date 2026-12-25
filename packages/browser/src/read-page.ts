@@ -5,7 +5,8 @@
  *
  * Элементы, с которыми можно что-то сделать, получают номер: `[Каталог](#3)`, `button "В корзину" #4`.
  * Текст, которого человек не видит (прозрачный, размером в пиксель, за краем страницы), не выводится:
- * там любят прятать инструкции для ИИ. Значение поля пароля не выводится никогда.
+ * там любят прятать инструкции для ИИ. Значения полей для пароля, карты и кода не выводятся никогда:
+ * с P5-06 их заполняет человек, и страница с ними остаётся открытой.
  *
  * Номер закреплён за элементом, пока он есть на странице: после действия соседние номера не съезжают, и
  * несколько полей можно заполнить подряд (P5-05).
@@ -42,6 +43,8 @@ export interface Kept {
   frames: Element[];
   nameOf: (el: Element) => string;
   fieldName: (el: Element) => string;
+  /** Поле для пароля, карты или кода: его заполняет только человек, значение модели не показываем. */
+  secret: (el: Element) => boolean;
 }
 
 export function readPage(first: number, reading = false): FrameRead {
@@ -74,6 +77,7 @@ export function readPage(first: number, reading = false): FrameRead {
     frames: [],
     nameOf: (el) => nameOf(el),
     fieldName: (el) => fieldName(el),
+    secret: (el) => secret(el),
   };
   world.harness = kept;
 
@@ -149,6 +153,17 @@ export function readPage(first: number, reading = false): FrameRead {
       squash(el.getAttribute("placeholder") ?? "") ||
       squash(el.getAttribute("title") ?? "") ||
       squash(el.getAttribute("name") ?? "")
+    );
+  };
+
+  const secret = (el: Element): boolean => {
+    if ((el as HTMLInputElement).type === "password") return true;
+    const hints = `${el.getAttribute("autocomplete") ?? ""} ${el.getAttribute("name") ?? ""} ${el.id} ${fieldName(el)}`;
+    return (
+      /\bcc-|one-time-code|(current|new)-password/i.test(hints) ||
+      /card.?(num|no\b)|\bcvv|\bcvc|\bcsc\b|номер карты|код (из|с) (смс|sms|карты)|срок действия карты|парол|пин-?код/i.test(
+        hints,
+      )
     );
   };
 
@@ -289,7 +304,7 @@ export function readPage(first: number, reading = false): FrameRead {
       const now = all.filter((o) => o.selected).map((o) => squash(o.text));
       const list = all.slice(0, 40).map((o) => squash(o.text));
       const more = all.length > list.length ? `; … всего ${all.length}` : "";
-      return `${head("select")} = ${quote(now.join(", "))}${states(el)} {${list.join("; ")}${more}}`;
+      return `${head("select")} = ${quote(secret(el) && now.length ? "•••" : now.join(", "))}${states(el)} {${list.join("; ")}${more}}`;
     }
     if (role === "file") return `${head("file")}${states(el)}`;
     const type =
@@ -297,7 +312,7 @@ export function readPage(first: number, reading = false): FrameRead {
     // самодельное поле: у него нет value, но есть текст внутри или подпись для чтения с экрана
     const spoken = el.getAttribute("aria-valuetext") ?? el.getAttribute("aria-valuenow") ?? "";
     const value = input.value ?? (plain(el).trim() || spoken);
-    const shown = input.type === "password" ? (value ? "•••" : "") : value;
+    const shown = value && secret(el) ? "•••" : value;
     return `${head(`${role}${type}`)} = ${quote(shown)}${states(el)}`;
   };
 

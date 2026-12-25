@@ -48,6 +48,8 @@ const PATHS = {
     </>
   ),
   undo: <path d="M5.5 3.2 2.6 6.1l2.9 2.9M2.8 6.1h6.4a3.5 3.5 0 0 1 0 7H6.5" />,
+  back: <path d="M13 8H3.4M7.4 3.8 3.2 8l4.2 4.2" />,
+  reload: <path d="M13 8a5 5 0 1 1-1.6-3.7M13.2 2.4v3.2H10" />,
   x: <path d="m4 4 8 8M12 4l-8 8" />,
   stop: <rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4" />,
   eye: (

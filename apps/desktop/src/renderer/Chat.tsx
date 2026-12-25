@@ -1,6 +1,7 @@
 import type { Item, ThreadInfo, TokenUsage } from "@harness/protocol";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnsweredQuestion, ApprovalPanel, QuestionPanel } from "./Ask.js";
+import { browserBridge, type PageInfo } from "./browser.js";
 import { Composer } from "./Composer.js";
 import type { HarnessStore } from "./connection.js";
 import { FileChip, TurnChanges } from "./Files.js";
@@ -23,12 +24,18 @@ export function Chat({
   info,
   store,
   onReview,
+  page,
+  onShowPage,
 }: {
   view: ThreadView;
   blocks: Block[];
   info: ThreadInfo | undefined;
   store: HarnessStore;
   onReview: (turnId: string) => void;
+  /** Открытая страница этого чата (P5-06). */
+  page?: PageInfo | undefined;
+  /** Открыть панель «Браузер»; нет — она уже открыта. */
+  onShowPage?: (() => void) | undefined;
 }) {
   const scroller = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -100,6 +107,7 @@ export function Chat({
               waited={waitedMs(view, turn.id)}
               usage={info?.usage}
               waiting={Boolean(approval || question)}
+              held={page?.human ? page.chat : undefined}
             />
           ) : null}
         </div>
@@ -127,6 +135,7 @@ export function Chat({
             more={approvals.length - 1}
             folder={baseName(folderOf(view.thread))}
             canUndo={canUndo}
+            onShowPage={page && onShowPage}
             store={store}
           />
         ) : question ? (
@@ -176,17 +185,33 @@ function LiveStatus({
   waited,
   usage,
   waiting,
+  held,
 }: {
   since: string | undefined;
   waited: number;
   usage: TokenUsage | undefined;
   waiting: boolean;
+  /** Чат, страницей которого управляет человек. */
+  held: string | undefined;
 }) {
   const now = useNow(!waiting);
   if (waiting)
     return (
       <div className="live waiting">
         <span className="dot" /> Ждёт твоего ответа
+      </div>
+    );
+  if (held)
+    return (
+      <div className="live waiting">
+        <span className="dot" /> Страницей управляешь ты
+        <button
+          type="button"
+          className="text-btn strong"
+          onClick={() => browserBridge()?.control(held, false)}
+        >
+          Вернуть агенту
+        </button>
       </div>
     );
   return (

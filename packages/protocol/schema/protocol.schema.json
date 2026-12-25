@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "local_harness protocol",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -2905,6 +2905,7 @@
             "Host.download",
             "Host.blocked",
             "Host.popup",
+            "Host.control",
             "Host.closed"
           ]
         },
@@ -3033,6 +3034,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "chat": {
+          "type": "string"
         }
       },
       "required": [

@@ -12,6 +12,20 @@ contextBridge.exposeInMainWorld("harness", {
     thumbnail: (path, side) => ipcRenderer.invoke("harness:files:thumbnail", path, side),
     preview: (path) => ipcRenderer.invoke("harness:files:preview", path),
   },
+  // панель «Браузер» (P5-06): где место под страницу, кто управляет, очистка; сама страница — в main
+  browser: {
+    state: () => ipcRenderer.invoke("harness:browser:state"),
+    place: (chat, box) => ipcRenderer.send("harness:browser:place", chat, box),
+    cover: (chat) => ipcRenderer.invoke("harness:browser:cover", chat),
+    control: (chat, human) => ipcRenderer.send("harness:browser:control", chat, human),
+    go: (chat, where) => ipcRenderer.send("harness:browser:go", chat, where),
+    clear: () => ipcRenderer.invoke("harness:browser:clear"),
+    onEvent: (cb) => {
+      const h = (_e, ev) => cb(ev);
+      ipcRenderer.on("harness:browser", h);
+      return () => ipcRenderer.removeListener("harness:browser", h);
+    },
+  },
   // терминал (P2-10): открыть shell в папке, ввод, размер, закрыть, поток событий
   terminal: {
     open: (req) => ipcRenderer.invoke("harness:term:open", req),

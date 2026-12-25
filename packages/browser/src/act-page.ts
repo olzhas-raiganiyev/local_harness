@@ -71,14 +71,8 @@ export function inspectElement(ref: number): Target {
   else if (tag === "input" || tag === "textarea" || editable || /^(textbox|searchbox|combobox)$/.test(role))
     kind = "field";
 
-  const hints = `${real.getAttribute("autocomplete") ?? ""} ${real.getAttribute("name") ?? ""} ${real.id} ${kept.fieldName(real)}`;
-  const secret =
-    kind === "field" &&
-    (type === "password" ||
-      /\bcc-|one-time-code|(current|new)-password/i.test(hints) ||
-      /card.?(num|no\b)|\bcvv|\bcvc|\bcsc\b|номер карты|код (из|с) (смс|sms|карты)|срок действия карты|парол|пин-?код/i.test(
-        hints,
-      ));
+  const hints = `${real.getAttribute("name") ?? ""} ${real.id} ${kept.fieldName(real)}`;
+  const secret = kind === "field" && kept.secret(real);
 
   const form = real.form ?? null;
   const submitter = /^(submit|image)$/.test(type) && form ? real : null;
@@ -104,7 +98,7 @@ export function inspectElement(ref: number): Target {
       if (t === "radio" && !f.checked) continue;
       let value = f.value;
       if (t === "checkbox") value = f.checked ? "да" : "нет";
-      else if (t === "password") value = f.value ? "•••" : "";
+      else if (!/^(radio|file)$/.test(t) && kept.secret(f)) value = f.value ? "•••" : "";
       else if (t === "file") value = [...(f.files ?? [])].map((x) => x.name).join(", ");
       else if (t === "select")
         value = [...(e as unknown as HTMLSelectElement).selectedOptions]

@@ -39,3 +39,15 @@ export async function isClosed(
   const ips = await lookup(host).catch(() => []); // имени нет — страница не откроется и сама
   return ips.some((ip) => isLocalIp(ip) || isOwnIp(ip));
 }
+
+/** Куда ведёт ответ с перенаправлением; не перенаправление — undefined. */
+export function redirectTarget(r: {
+  url: string;
+  statusCode: number;
+  responseHeaders?: Record<string, string[]>;
+}): string | undefined {
+  if (![301, 302, 303, 307, 308].includes(r.statusCode)) return undefined;
+  const to = Object.entries(r.responseHeaders ?? {}).find(([k]) => k.toLowerCase() === "location")?.[1][0];
+  // адрес, который не разобрать, isClosed закроет
+  return to === undefined ? undefined : (URL.parse(to, r.url)?.href ?? to);
+}

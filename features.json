@@ -257,7 +257,7 @@
       "id": "P5-06",
       "phase": 5,
       "name": "UI: панель «Браузер»",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-07",

@@ -529,8 +529,15 @@ export class Runner {
       else this.store.finishTurn(turn.id, "failed", describeError(e), run.usage);
     } finally {
       this.active.delete(thread.id);
-      if (run.web) this.web?.end(thread.id).catch((e) => this.opts.onError?.(e));
+      const now = this.store.getThread(thread.id);
+      if (run.web && now?.web && !now.archived) this.web?.end(thread.id).catch((e) => this.opts.onError?.(e));
+      else if (run.web) this.closePages(thread.id);
     }
+  }
+
+  /** Интернет в чате выключили или чат ушёл в архив: страницы закрыть. Идущий ход закроет их сам. */
+  closePages(threadId: string): void {
+    if (!this.active.has(threadId)) this.web?.close(threadId).catch((e) => this.opts.onError?.(e));
   }
 
   /**

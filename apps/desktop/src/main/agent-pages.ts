@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import {
   type BrowserCommand,
   type BrowserEvent,
@@ -5,16 +6,27 @@ import {
   browserRefusal,
   type BrowserEventName as EventName,
 } from "@harness/protocol";
-import { app, BaseWindow, type DownloadItem, type Session, session, WebContentsView } from "electron";
-import { isClosed } from "./local-guard.js";
+import {
+  app,
+  BaseWindow,
+  type DownloadItem,
+  type Rectangle,
+  type Session,
+  session,
+  type WebContents,
+  WebContentsView,
+} from "electron";
+import { isClosed, redirectTarget } from "./local-guard.js";
+import { PageView, SIZE } from "./page-view.js";
 
-/** Размер страницы: обычный ноутбук, чтобы сайты не показывали мобильную вёрстку. */
-const SIZE = { width: 1280, height: 900 };
 /** Запас на несколько чатов сразу; больше — значит, вкладки забывают закрывать. */
 const MAX_TABS = 12;
 
 interface Page {
-  view: WebContentsView;
+  wc: WebContents;
+  face: PageView;
+  /** Чат, в котором человек видит эту страницу. */
+  chat: string | undefined;
   /** Изолированные среды, созданные нами: `сессия:номер`. Только в них можно запускать скрипты. */
   worlds: Set<string>;
   /** Локальные узлы, которые человек открыл этой вкладке. */
@@ -27,6 +39,33 @@ interface Page {
   /** Скачивание, которое разрешил человек; любое другое отменяется. */
   download?: { url: string; take(item: DownloadItem): void } | undefined;
 }
+
+/** Страница для панели «Браузер» (P5-06). */
+export interface PageInfo {
+  chat: string;
+  url: string;
+  title: string;
+  loading: boolean;
+  /** Управляет человек, а не агент. */
+  human: boolean;
+  back: boolean;
+}
+
+export interface PanelState {
+  pages: PageInfo[];
+  /** Адрес последней закрытой страницы каждого чата. */
+  last: Record<string, string>;
+}
+
+/** Что панели узнать от страниц. */
+export interface PanelEvents {
+  state(s: PanelState): void;
+  /** Человек нажал на страницу, которой управляет агент. */
+  nudge(chat: string): void;
+  note(chat: string, text: string): void;
+}
+
+type Request = Pick<Electron.OnBeforeRequestListenerDetails, "webContentsId" | "resourceType">;
 
 export interface Saved {
   name: string;
@@ -48,6 +87,9 @@ const ATTACH = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }
  * памяти и пропадает вместе с приложением. Здесь нет логики — команды приходят от демона, а то, чего
  * нет в списке протокола, не исполняется. Права, файлы и новые окна сайтам не даются. Там, где агент
  * действует, форму методом POST страница отправит только с согласия человека (P5-05).
+ *
+ * Открыта панель «Браузер» — страница её чата переезжает в окно приложения, и человек может взять
+ * управление (P5-06): тогда отправка форм, выбор файла и вопросы страницы — его, а агент ждёт.
  */
 export class AgentPages {
   private readonly emit: (e: BrowserEvent) => void;
@@ -55,13 +97,18 @@ export class AgentPages {
   private readonly pages = new Map<string, Page>();
   private window: BaseWindow | undefined;
   private profile: Promise<Session> | undefined;
+  private panel: PanelEvents | undefined;
+  /** Где сейчас панель и чей чат в ней. */
+  private seat: { chat: string; win: BaseWindow; bounds: Rectangle } | undefined;
+  private readonly last = new Map<string, string>();
+  private telling = false;
 
   constructor(emit: (e: BrowserEvent) => void, o: { proxy?: string | undefined } = {}) {
     this.emit = emit;
     this.proxy = o.proxy;
     // иначе Electron сам отдаст сайту первый сертификат из Keychain
     app.on("select-client-certificate", (e, wc, _url, _list, choose) => {
-      if (![...this.pages.values()].some((p) => p.view.webContents === wc)) return;
+      if (![...this.pages.values()].some((p) => p.wc === wc)) return;
       e.preventDefault();
       choose();
     });
@@ -71,7 +118,7 @@ export class AgentPages {
     return this.pages.size;
   }
 
-  async open(tab: string, local: string[] = []): Promise<void> {
+  async open(tab: string, local: string[] = [], chat?: string): Promise<void> {
     if (this.pages.has(tab)) throw new Error(`Вкладка ${tab} уже есть`);
     if (this.pages.size >= MAX_TABS) throw new Error(`Открыто слишком много вкладок (${MAX_TABS})`);
     this.profile ??= this.createProfile();
@@ -87,22 +134,36 @@ export class AgentPages {
       },
     });
     const wc = view.webContents;
-    const page: Page = { view, worlds: new Set(), local: new Set(local), submit: true };
+    const face = new PageView(view, {
+      home: () => this.home(),
+      nudge: () => chat && this.panel?.nudge(chat),
+    });
+    const page: Page = { wc, face, chat, worlds: new Set(), local: new Set(local), submit: true };
     this.pages.set(tab, page);
-    this.window ??= new BaseWindow({ show: false, ...SIZE });
-    this.window.contentView.addChildView(view);
-    view.setBounds({ x: 0, y: 0, ...SIZE });
 
     wc.setAudioMuted(true);
     wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
-    wc.setWindowOpenHandler(({ url, postBody }) => {
-      if (postBody) this.emit({ tab, name: "Host.blocked", params: { url, type: "submit" } });
+    wc.setWindowOpenHandler(({ url, postBody, referrer }) => {
+      // человеку новое окно открываем на этом же месте
+      if (page.face.human && /^https?:/i.test(url)) {
+        const form = postBody && {
+          postData: postBody.data as Electron.UploadRawData[],
+          extraHeaders: `Content-Type: ${postBody.contentType}`,
+        };
+        void wc.loadURL(url, { httpReferrer: referrer, ...form }).catch(() => {});
+      } else if (postBody) this.emit({ tab, name: "Host.blocked", params: { url, type: "submit" } });
       else if (/^https?:/i.test(url)) this.emit({ tab, name: "Host.popup", params: { url } });
       return { action: "deny" };
     });
-    wc.on("did-navigate", (_e, url, status) =>
-      this.emit({ tab, name: "Host.navigated", params: { url, status } }),
-    );
+    wc.on("did-navigate", (_e, url, status) => {
+      this.emit({ tab, name: "Host.navigated", params: { url, status } });
+      this.tell();
+    });
+    const tell = () => this.tell();
+    wc.on("did-navigate-in-page", tell);
+    wc.on("page-title-updated", tell);
+    wc.on("did-start-loading", tell);
+    wc.on("did-stop-loading", tell);
     wc.on("render-process-gone", (_e, d) => this.lost(tab, `страница упала (${d.reason})`));
     wc.on("destroyed", () => this.lost(tab, "страница закрыта"));
     wc.debugger.on("detach", (_e, reason) => this.lost(tab, reason));
@@ -114,7 +175,7 @@ export class AgentPages {
           requestId: string;
           request: { url: string; method: string };
         };
-        const held = request.method !== "GET" && !page.submit;
+        const held = request.method !== "GET" && !page.submit && !page.face.human;
         if (held) this.emit({ tab, name: "Host.blocked", params: { url: request.url, type: "submit" } });
         void command(
           held ? "Fetch.failRequest" : "Fetch.continueRequest",
@@ -125,16 +186,18 @@ export class AgentPages {
       }
       if (method === "Target.attachedToTarget") {
         const to = String(params.sessionId);
+        page.face.frames.add(to);
         // не сразу: событие приходит раньше, чем Chromium ставит фрейм на паузу, и он бы так и остался стоять
         setImmediate(() => {
           if (wc.isDestroyed()) return;
           // команды одной сессии выполняются по порядку
           void command("Fetch.enable", DOCUMENTS, to);
-          void command("Page.setInterceptFileChooserDialog", { enabled: true }, to);
+          void command("Page.setInterceptFileChooserDialog", { enabled: !page.face.human }, to);
           void command("Target.setAutoAttach", ATTACH, to);
           void command("Runtime.runIfWaitingForDebugger", {}, to);
         });
       }
+      if (method === "Target.detachedFromTarget") page.face.frames.delete(String(params.sessionId));
       if (!BrowserEventName.safeParse(method).success) return;
       this.emit({ tab, name: method as EventName, params, ...(from ? { session: from } : {}) });
     });
@@ -150,14 +213,18 @@ export class AgentPages {
       this.close(tab);
       throw e;
     }
+    await this.arrange();
   }
 
   close(tab: string): void {
     const p = this.pages.get(tab);
     if (!p) return;
     this.pages.delete(tab);
-    this.window?.contentView.removeChildView(p.view);
-    if (!p.view.webContents.isDestroyed()) p.view.webContents.close();
+    const url = p.wc.isDestroyed() ? "" : p.wc.getURL();
+    if (p.chat && /^https?:/.test(url)) this.last.set(p.chat, url);
+    p.face.remove();
+    if (!p.wc.isDestroyed()) p.wc.close();
+    void this.arrange();
     if (this.pages.size === 0) {
       this.window?.destroy();
       this.window = undefined;
@@ -183,15 +250,17 @@ export class AgentPages {
         ? "Эта среда создана не нами или уже закрыта (context)"
         : null);
     if (refusal) throw new Error(refusal);
+    const busy = p.face.refusal(method, params);
+    if (busy) throw new Error(busy);
     if (method === "Host.allowSubmit") {
       p.submit = params.allow === true;
       return {};
     }
     // как подключать фреймы, решаем здесь: иначе фрейм успеет отправить форму до проверки
     const args = method === "Target.setAutoAttach" ? ATTACH : params;
-    const r = (await p.view.webContents.debugger.sendCommand(method, args, from)) as {
-      executionContextId?: number;
-    };
+    const command = (a: object) => p.wc.debugger.sendCommand(method, a, from);
+    if (method === "Input.dispatchMouseEvent") return await p.face.mouse(params, command);
+    const r = (await command(args)) as { executionContextId?: number };
     if (method === "Page.createIsolatedWorld") p.worlds.add(world(r.executionContextId));
     return r;
   }
@@ -201,7 +270,7 @@ export class AgentPages {
     const p = this.pages.get(tab);
     if (!p) throw new Error(`Нет вкладки ${tab}`);
     if (p.download) throw new Error("Эта вкладка уже скачивает файл");
-    const wc = p.view.webContents;
+    const { wc } = p;
     return await new Promise<Saved>((resolve, reject) => {
       const stop = (e: Error) => {
         p.download = undefined;
@@ -225,17 +294,121 @@ export class AgentPages {
             p.download = undefined;
             if (!wc.isDestroyed()) wc.off("destroyed", gone);
             const bytes = item.getReceivedBytes();
-            if (state === "completed" && bytes <= maxBytes)
+            if (state === "completed" && bytes <= maxBytes) {
               resolve({ name: item.getFilename(), type: item.getMimeType(), bytes });
-            else if (tooBig || bytes > maxBytes)
-              reject(new Error(`Файл больше ${Math.round(maxBytes / 1024 / 1024)} МБ`));
-            else reject(new Error("Скачивание оборвалось"));
+              return;
+            }
+            // небольшой файл успевает докачаться раньше, чем мы его отменим
+            rmSync(file, { force: true });
+            const why =
+              tooBig || bytes > maxBytes
+                ? `Файл больше ${Math.round(maxBytes / 1024 / 1024)} МБ`
+                : "Скачивание оборвалось";
+            reject(new Error(why));
           });
           measure();
         },
       };
       wc.downloadURL(url);
     });
+  }
+
+  // ───────────────────────── панель «Браузер» (P5-06) ─────────────────────────
+
+  listen(panel: PanelEvents): void {
+    this.panel = panel;
+  }
+
+  state(): PanelState {
+    const chats = new Set([...this.pages.values()].flatMap((p) => (p.chat ? [p.chat] : [])));
+    const pages = [...chats].flatMap((chat) => {
+      const p = this.current(chat);
+      if (!p || p.wc.isDestroyed()) return [];
+      const url = p.wc.getURL();
+      // первая страница вкладки — пустая: показывать ещё нечего
+      if (!/^https?:/.test(url)) return [];
+      const title = p.wc.getTitle();
+      const { navigationHistory: h } = p.wc;
+      // «Назад» на пустую страницу вкладки не ведёт
+      const back = h.canGoBack() && /^https?:/.test(h.getEntryAtIndex(h.getActiveIndex() - 1)?.url ?? "");
+      return [{ chat, url, title, loading: p.wc.isLoading(), human: p.face.human, back }];
+    });
+    return { pages, last: Object.fromEntries(this.last) };
+  }
+
+  /** Панель чата открыта и стоит здесь; без `at` — закрыта. */
+  async place(at?: { chat: string; win: BaseWindow; bounds: Rectangle }): Promise<void> {
+    this.seat = at;
+    await this.arrange();
+  }
+
+  /** Окна больше нет: страницы — в скрытое, управление — агенту. */
+  async leave(): Promise<void> {
+    await this.place();
+    for (const p of this.pages.values()) if (p.chat && p.face.human) await this.control(p.chat, false);
+  }
+
+  /** Снимок страницы, а сама она на время убрана: под ней меню или вопрос окна. */
+  async cover(chat: string): Promise<string | null> {
+    return (await this.current(chat)?.face.cover()) ?? null;
+  }
+
+  /** Кто управляет страницей чата. */
+  async control(chat: string, human: boolean): Promise<void> {
+    const found = [...this.pages].find(([, p]) => p === this.current(chat));
+    if (!found) return;
+    const [tab, p] = found;
+    await p.face.control(human);
+    this.emit({ tab, name: "Host.control", params: { human } });
+    this.tell();
+  }
+
+  /** Кнопки панели; пока управляет агент, они не действуют. */
+  go(chat: string, where: "back" | "reload"): void {
+    const p = this.current(chat);
+    if (!p?.face.human) return;
+    if (where === "back") p.wc.navigationHistory.goBack();
+    else p.wc.reload();
+  }
+
+  /** Забыть всё: страницы, куки, входы, кэш. */
+  async clear(): Promise<void> {
+    for (const tab of [...this.pages.keys()]) this.lost(tab, "пользователь очистил данные браузера");
+    this.last.clear();
+    const s = await this.profile;
+    await s?.clearData();
+    await s?.clearAuthCache();
+    this.tell();
+  }
+
+  /** Страница чата, которую видит человек: первая открытая — та, на которой агент действует. */
+  private current(chat: string): Page | undefined {
+    return [...this.pages.values()].find((p) => p.chat === chat);
+  }
+
+  private async arrange(): Promise<void> {
+    const { seat } = this;
+    const shown = seat && this.current(seat.chat);
+    // переезд каждой страницы начинается сразу, поэтому два вызова подряд друг другу не мешают
+    const moves = [...this.pages.values()].filter((p) => p !== shown).map((p) => p.face.hide());
+    if (shown && seat) moves.push(shown.face.show(seat.win, seat.bounds));
+    await Promise.all(moves);
+    this.tell();
+  }
+
+  /** Событий при загрузке много, панели хватит одного на все. */
+  private tell(): void {
+    if (this.telling) return;
+    this.telling = true;
+    setTimeout(() => {
+      this.telling = false;
+      this.panel?.state(this.state());
+    }, 30);
+  }
+
+  private home(): BaseWindow {
+    this.window ??= new BaseWindow({ show: false, ...SIZE });
+    return this.window;
   }
 
   private lost(tab: string, reason: string): void {
@@ -252,16 +425,23 @@ export class AgentPages {
     const lookup = this.proxy
       ? undefined
       : async (host: string) => (await s.resolveHost(host)).endpoints.map((e) => e.address);
-    s.webRequest.onBeforeRequest((d, done) => {
-      const [tab, page] = [...this.pages].find(([, p]) => p.view.webContents.id === d.webContentsId) ?? [];
-      isClosed(d.url, page?.local, lookup).then(
+    const decide = (url: string, d: Request, done: (r: { cancel: boolean }) => void) => {
+      const [tab, page] = [...this.pages].find(([, p]) => p.wc.id === d.webContentsId) ?? [];
+      isClosed(url, page?.local, lookup).then(
         (closed) => {
-          if (closed && tab)
-            this.emit({ tab, name: "Host.blocked", params: { url: d.url, type: d.resourceType } });
+          if (closed && tab) this.emit({ tab, name: "Host.blocked", params: { url, type: d.resourceType } });
           done({ cancel: closed });
         },
         () => done({ cancel: true }),
       );
+    };
+    s.webRequest.onBeforeRequest((d, done) => decide(d.url, d, done));
+    // При перенаправлении Electron отправляет новый запрос, не дожидаясь ответа onBeforeRequest, и часть
+    // запросов уходила вопреки отказу (BUG-040). Поэтому решаем раньше — по адресу в самом ответе
+    s.webRequest.onHeadersReceived((d, done) => {
+      const to = redirectTarget(d);
+      if (to === undefined) done({});
+      else decide(to, d, done);
     });
   }
 
@@ -276,13 +456,18 @@ export class AgentPages {
     // «Загрузок» человека: session.setDownloadPath и запрет через CDP не помогают (проверено)
     app.setPath("downloads", app.getPath("temp"));
     s.on("will-download", (e, item, wc) => {
-      const [tab, page] = [...this.pages].find(([, p]) => p.view.webContents === wc) ?? [];
+      const [tab, page] = [...this.pages].find(([, p]) => p.wc === wc) ?? [];
       const wanted = page?.download;
       if (wanted && item.getURLChain()[0] === wanted.url) {
         wanted.take(item);
         return;
       }
       e.preventDefault();
+      if (page?.chat && page.face.human)
+        this.panel?.note(
+          page.chat,
+          `Файл «${item.getFilename()}» не сохранён. Верни управление и попроси агента его скачать.`,
+        );
       if (tab)
         this.emit({
           tab,

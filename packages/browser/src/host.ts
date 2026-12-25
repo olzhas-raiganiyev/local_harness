@@ -15,8 +15,11 @@ export interface BrowserHost {
   readonly ready: boolean;
   /** Умеет ли это окно нажимать, вводить и скачивать (P5-05). Без этого у агента нет `browser`. */
   readonly acts?: boolean;
-  /** `local` — локальные узлы, открытые этой вкладке; все остальные ей закрыты (P5-04). */
-  open(tab: string, signal?: AbortSignal, local?: string[]): Promise<void>;
+  /**
+   * `local` — локальные узлы, открытые этой вкладке; все остальные ей закрыты (P5-04). `chat` — чей это
+   * чат: человек видит страницу в нём (P5-06).
+   */
+  open(tab: string, signal?: AbortSignal, local?: string[], chat?: string): Promise<void>;
   close(tab: string): Promise<void>;
   send(
     tab: string,

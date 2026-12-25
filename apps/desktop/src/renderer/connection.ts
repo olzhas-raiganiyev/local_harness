@@ -9,6 +9,7 @@ import {
   type TurnMode,
 } from "@harness/protocol";
 import type { FilesBridge } from "./attachments.js";
+import type { BrowserBridge } from "./browser.js";
 import { ipcErrorMessage } from "./errors.js";
 import { titleFrom } from "./format.js";
 import {
@@ -40,6 +41,8 @@ export interface Bridge {
   terminal?: TermBridge;
   /** Вложения и превью (P4-07). */
   files?: FilesBridge;
+  /** Панель «Браузер» (P5-06). */
+  browser?: BrowserBridge;
 }
 
 declare global {

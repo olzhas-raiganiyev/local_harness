@@ -8,8 +8,8 @@ import {
 
 /** То, что умеет AgentPages; отдельный тип — чтобы проверять канал без Electron. */
 export interface Pages {
-  /** `local` — локальные узлы, открытые этой вкладке. */
-  open(tab: string, local?: string[]): Promise<void>;
+  /** `local` — локальные узлы, открытые этой вкладке; `chat` — в чьей панели её показывать. */
+  open(tab: string, local?: string[], chat?: string): Promise<void>;
   close(tab: string): void;
   closeAll(): void;
   send(
@@ -64,8 +64,8 @@ export class BrowserLink {
       this.client?.request("browser/event", e).catch(() => {});
     });
     const pages = this.pages;
-    client.onServerRequest("browser/open", async ({ tab, local }) => {
-      await pages.open(tab, local);
+    client.onServerRequest("browser/open", async ({ tab, local, chat }) => {
+      await pages.open(tab, local, chat);
       // пока вкладка открывалась, связь могла оборваться: закрыть её больше некому
       if (this.client !== client) pages.close(tab);
       return {};

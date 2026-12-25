@@ -24,7 +24,8 @@ import { addressesIn, BROWSER, checkAddress, denied, seenAddresses, siteOf, site
 import { head, moreButton, size, toPage, visible } from "./web-page.js";
 
 /**
- * Действия на сайтах (P5-05, D-085): инструмент `browser`. Одна вкладка на чат, она живёт до конца хода.
+ * Действия на сайтах (P5-05, D-085): инструмент `browser`. Одна вкладка на чат. После хода она
+ * остаётся (P5-06, D-086): в ней начатая форма, и человек может сделать в ней то, чего агенту нельзя.
  *
  * Что спрашиваем у человека:
  * - читать, листать, идти по ссылке — ничего, правила те же, что у `web_fetch`;
@@ -41,6 +42,8 @@ export interface Images {
 export interface BrowseOptions {
   rules?: (cwd: string) => PermissionRule[];
   images?: Images;
+  /** Сколько страница ждёт следующего хода. */
+  keepMs?: number;
 }
 
 export type BrowseOutcome = ToolOutcome & {
@@ -72,7 +75,14 @@ interface Chat {
   local: string;
   /** Последнее действие и сколько раз подряд оно ничего не изменило. */
   idle: { key: string; times: number };
+  /** Ход закончился, а страница осталась: когда её закрыть. */
+  rest?: NodeJS.Timeout | undefined;
 }
+
+/** Сколько страница ждёт следующего хода. */
+const KEEP_MS = 30 * 60_000;
+/** Столько страниц ждут одновременно во всех чатах: тяжёлая занимает до 1,4 ГБ. */
+const MAX_RESTING = 2;
 
 const MAX_BYTES = 200 * 1024 * 1024;
 /** Столько раз подряд одно и то же действие может ничего не изменить. */
@@ -128,7 +138,10 @@ const samePage = (a: string, b: string) => a.replace(/#.*$/, "") === b.replace(/
 // ───────────────────────── инструмент ─────────────────────────
 
 const SECRET =
-  "Это поле для пароля, банковской карты или кода: такие данные агент не вводит. Скажи пользователю, что этот шаг он делает сам, в своём браузере.";
+  "Это поле для пароля, банковской карты или кода: такие данные агент не вводит. Попроси пользователя: открыть панель «Браузер», нажать «Взять управление», сделать этот шаг и вернуть управление. На этом закончи ответ: страница останется открытой.";
+const FILE_STEP =
+  "Файлы на сайты агент не отправляет: пользователь выбирает файл сам — в панели «Браузер», кнопкой «Взять управление»";
+const HUMAN_WAS = "На этой странице работал пользователь. Вот что на ней сейчас.";
 
 export class Browsing {
   private readonly browser: Browser;
@@ -140,14 +153,47 @@ export class Browsing {
     this.opts = opts;
   }
 
-  forget(chat: string): void {
+  /** Ход закончился: страница, на которой агент действовал, остаётся, остальное закрываем. */
+  async rest(chat: string): Promise<void> {
+    const s = this.chats.get(chat);
+    const tab = this.opened(chat);
+    if (!s || !tab) this.chats.delete(chat);
+    else {
+      s.idle = { key: "", times: 0 };
+      this.wait(chat, s);
+    }
+    await this.browser.close(chat, tab?.id);
+    const resting = [...this.chats].filter(([id, c]) => c.rest && !this.opened(id)?.human);
+    // в Map порядок добавления: первые — те, кто ждёт дольше всех
+    for (const [id] of resting.slice(0, Math.max(0, resting.length - MAX_RESTING))) await this.leave(id);
+  }
+
+  private wait(chat: string, s: Chat): void {
+    clearTimeout(s.rest);
     this.chats.delete(chat);
+    this.chats.set(chat, s);
+    s.rest = setTimeout(() => {
+      if (this.opened(chat)?.human) this.wait(chat, s);
+      else void this.leave(chat);
+    }, this.opts.keepMs ?? KEEP_MS);
+    s.rest.unref();
   }
 
   async leave(chat: string): Promise<void> {
-    const tab = this.chats.get(chat)?.tab;
+    const s = this.chats.get(chat);
+    clearTimeout(s?.rest);
     this.chats.delete(chat);
-    if (tab) await this.browser.closeTab(chat, tab);
+    if (s?.tab) await this.browser.closeTab(chat, s.tab);
+  }
+
+  dispose(): void {
+    for (const s of this.chats.values()) clearTimeout(s.rest);
+    this.chats.clear();
+  }
+
+  private opened(chat: string): Tab | undefined {
+    const id = this.chats.get(chat)?.tab;
+    return id ? this.browser.find(chat, id) : undefined;
   }
 
   /** Что спросить и что сделать. Ошибка в вызове — тоже план: его ответ объяснит её модели. */
@@ -163,6 +209,10 @@ export class Browsing {
   private async decide(c: BrowseCall): Promise<Plan> {
     const action = String(c.args.action ?? "");
     const chat = this.state(c.chat);
+    clearTimeout(chat.rest);
+    chat.rest = undefined;
+    // пока страницей управляет человек, агент ждёт
+    await this.opened(c.chat)?.free(c.signal);
     const key = JSON.stringify([action, c.args.ref, c.args.text, c.args.enter]);
     if (chat.idle.key === key && chat.idle.times >= MAX_IDLE)
       throw new BrowserError(
@@ -205,6 +255,10 @@ export class Browsing {
   /** `link` — адрес взят со ссылки на странице, а не придуман моделью. */
   private open(c: BrowseCall, input: string, link = false): Plan {
     const url = this.address(c, input);
+    // страница уже открыта, и человек на ней что-то сделал: заново — значит всё это стереть
+    const now = link ? undefined : this.opened(c.chat);
+    if (now?.touched && [now.url, now.seen?.url ?? ""].some((u) => u && samePage(u, url)))
+      return { check: { action: "allow" }, run: async (signal) => await this.fresh(c, now, signal) };
     const seen = () => seenAddresses(c.history(), link ? [url] : []);
     const rules = this.opts.rules?.(c.cwd);
     return {
@@ -243,10 +297,31 @@ export class Browsing {
       check: { action: "allow" },
       run: async (signal) => {
         const tab = this.tab(c);
+        await tab.free(signal);
+        if (tab.touched) return await this.fresh(c, tab, signal);
         const asked = tab.seen?.url;
         return { ...(await work(tab, signal)), ...(asked ? { asked } : {}) };
       },
     };
+  }
+
+  /**
+   * Страница после человека. Само действие не выполняем: номера могли устареть, а форму он мог уже
+   * отправить — второй раз она уходить не должна.
+   */
+  private async fresh(c: BrowseCall, tab: Tab, signal: AbortSignal): Promise<BrowseOutcome> {
+    const s = await tab.look(signal);
+    const rules = this.opts.rules?.(c.cwd);
+    const url = URL.parse(s.url);
+    const closed = rules && url && siteRule(rules, siteOf(url));
+    if (closed?.action === "deny") return { content: denied(siteOf(url as URL), closed), isError: true };
+    const skipped = /^(open|read)$/.test(String(c.args.action))
+      ? ""
+      : " Твоё действие не выполнено: реши, нужно ли оно ещё.";
+    return pageOutcome(s, { partial: false, refused: tab.refused, from: 1 }, [
+      HUMAN_WAS + skipped,
+      ...held(tab),
+    ]);
   }
 
   private async screenshot(c: BrowseCall, tab: Tab, signal: AbortSignal): Promise<BrowseOutcome> {
@@ -256,8 +331,8 @@ export class Browsing {
         "Снимок не поможет: текущая модель не видит картинок. Читай страницу текстом: read",
       );
     const at = await tab.look(signal);
-    if (c.args.ref !== undefined) await tab.show(ref(c), signal);
-    const shot = await tab.screenshot(signal);
+    const near = c.args.ref === undefined ? 0 : await tab.show(ref(c), signal);
+    const shot = await tab.screenshot(signal, near);
     return {
       content: `Снимок видимой части страницы ${readableUrl(at.url)}, ${shot.width}×${shot.height}. Нажимать — по номерам из текста страницы, а не по снимку.`,
       images: [await saveImage(shot, images.dir)],
@@ -270,6 +345,15 @@ export class Browsing {
   private async touch(c: BrowseCall, action: "click" | "type" | "select"): Promise<Plan> {
     const tab = this.tab(c);
     const n = ref(c);
+    const fresh = async (signal: AbortSignal) => {
+      await tab.free(signal);
+      return tab.touched ? await this.fresh(c, tab, signal) : undefined;
+    };
+    if (tab.touched)
+      return {
+        check: { action: "allow" },
+        run: async (signal) => (await fresh(signal)) ?? { content: HUMAN_WAS },
+      };
     const text = String(c.args.text ?? "");
     const enter = action === "type" && c.args.enter === true;
     if (action === "select" && !text) throw new BrowserError("Нужен text: какой пункт списка выбрать");
@@ -302,6 +386,9 @@ export class Browsing {
     const submit =
       action === "click" || enter ? this.sending(tab, n, t, enter ? text : undefined) : undefined;
     const go = (approved: boolean) => async (signal: AbortSignal) => {
+      // пока карточка ждала ответа, человек мог взяться за страницу сам
+      const after = await fresh(signal);
+      if (after) return after;
       const o = { signal, submit: approved };
       if (approved) {
         // пока человек думал, страница могла подменить форму
@@ -363,10 +450,7 @@ export class Browsing {
   private async usable(tab: Tab, n: number, t: Target, signal: AbortSignal): Promise<void> {
     if (t.gone)
       throw new BrowserError(`Элемента #${n} ${quoted(t.was)} на странице больше нет. Покажи её через read`);
-    if (t.kind === "file")
-      throw new BrowserError(
-        "Файлы на сайты агент не отправляет: скажи пользователю, что этот шаг он делает сам",
-      );
+    if (t.kind === "file") throw new BrowserError(FILE_STEP);
     if (t.disabled)
       throw new BrowserError(
         `${quoted(t.name)} сейчас недоступно: возможно, сначала нужно заполнить или выбрать что-то ещё`,
@@ -497,7 +581,7 @@ export class Browsing {
     const open = tab ? this.browser.find(c.chat, tab) : undefined;
     if (!open)
       throw new BrowserError(
-        "Страница не открыта. Начни с open: страницы закрываются, когда ты закончил ответ",
+        "Страница не открыта или уже закрыта: ей долго не пользовались либо её закрыл пользователь. Начни с open",
       );
     return open;
   }
@@ -506,10 +590,12 @@ export class Browsing {
   private async tabFor(chat: string, url: string, signal: AbortSignal): Promise<Tab> {
     const s = this.state(chat);
     const local = localPart(url);
-    const now = s.tab ? this.browser.find(chat, s.tab) : undefined;
+    const now = this.opened(chat);
+    await now?.free(signal);
     if (now && s.local === local.join()) return now;
     if (now) await this.browser.closeTab(chat, now.id);
     const tab = await this.browser.open(chat, signal, local);
+    this.browser.keep(chat, tab.id);
     s.tab = tab.id;
     s.local = local.join();
     return tab;
@@ -650,11 +736,7 @@ function notesOf(r: Acted): string[] {
           `Сайт отдал файл ${quoted(r.file.name)}${r.file.type ? ` (${short(r.file.type)})` : ""}. Он не сохранён. ${/^https?:/i.test(r.file.url) ? `Сохранить: {"action": "download", "url": "${readableUrl(r.file.url)}"}` : "Сохранить его нельзя: файл создан самой страницей."}`,
         ]
       : []),
-    ...(r.chooser
-      ? [
-          "Сайт просит выбрать файл. Файлы на сайты агент не отправляет: скажи пользователю, что этот шаг он делает сам.",
-        ]
-      : []),
+    ...(r.chooser ? [`Сайт просит выбрать файл. ${FILE_STEP}.`] : []),
   ];
 }
 
@@ -847,4 +929,5 @@ export const BROWSER_HINT = `
 - В поля вводи то, что дал пользователь. Сайт просит другой формат — те же цифры в том же порядке, меняются только пробелы, скобки и дефисы. Образец из подсказки сайта и выдуманные данные не вводи: не выходит — спроси пользователя.
 - Отправку, покупку, удаление и скачивание пользователь подтверждает сам. Отказался — не ищи обход: остановись и скажи, что не сделано.
 - Готово — только когда это подтвердил сайт: номер, сообщение, новая страница. Нет подтверждения — так и скажи.
-- Пароли, номера карт и коды из СМС не вводи: этот шаг пользователь делает сам.`;
+- Пароли, номера карт и коды из СМС не вводи: этот шаг пользователь делает сам, в панели «Браузер» кнопкой «Взять управление». Попроси его и закончи ответ.
+- Страница остаётся открытой и после твоего ответа. Пользователь мог сам что-то на ней сделать, поэтому продолжай с read: open начнёт её заново.`;

@@ -573,13 +573,16 @@ export class RpcServer {
       case "thread/setWeb": {
         const p = this.params(method, raw);
         this.thread(p.threadId);
-        return { thread: store.setThreadWeb(p.threadId, p.on) };
+        const thread = store.setThreadWeb(p.threadId, p.on);
+        if (!p.on) runner.closePages(p.threadId);
+        return { thread };
       }
       case "thread/archive": {
         const p = this.params(method, raw);
         this.thread(p.threadId);
         runner.interrupt(p.threadId);
         store.archiveThread(p.threadId);
+        runner.closePages(p.threadId);
         return {};
       }
       case "thread/list": {

@@ -1334,8 +1334,7 @@ button.step-row:hover .step-target {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.ask-options {
+  /* рядом с панелью колонка узкая: «Отказать» уходит на вторую строку, а не под страницу */
   flex-wrap: wrap;
 }
 .ask-options .btn {
@@ -1848,7 +1847,156 @@ section.terminal {
   height: 100%;
 }
 
+/* ───── браузер агента (P5-06) ───── */
+.browser {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 820px;
+  min-width: 0;
+  max-width: 58%;
+  margin: 0 12px 12px 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.browser-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+}
+.browser-head .icon-btn:disabled {
+  opacity: 0.4;
+}
+.browser-head .text-btn {
+  padding: 0 8px;
+}
+.browser-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  margin: 0 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--pick);
+  color: var(--sub);
+  font-size: 13px;
+}
+.browser-url span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-url strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+.browser-url svg {
+  flex: none;
+}
+.browser-page {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-block: 1px solid var(--line);
+  background: #ffffff;
+}
+.browser-page img {
+  display: block;
+  width: 100%;
+}
+.browser-foot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 12px 10px 16px;
+}
+.browser-foot p {
+  flex: 1;
+  color: var(--sub);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+.browser-foot strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+.browser-foot.human {
+  background: var(--ask);
+}
+/* в узком окне панель лежит поверх чата, и вопрос агента под ней не виден */
+.browser-ask {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--ask-line);
+  background: var(--ask);
+  color: var(--ask-ink);
+  font-size: 13px;
+}
+.browser-foot .nudged {
+  animation: nudge 0.45s ease-out 2;
+}
+@keyframes nudge {
+  50% {
+    background: var(--ask-tile);
+  }
+}
+.browser-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: 1;
+  padding: 24px;
+  border-top: 1px solid var(--line);
+  color: var(--sub);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+/* у агента открыта страница, а панель закрыта */
+.tab-btn.has-page[aria-pressed="false"]::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ask-ink);
+}
+.live .text-btn {
+  margin-left: 6px;
+}
+.ask-page {
+  margin-left: auto;
+}
+/* живая страница рисуется поверх окна, поэтому сообщения — над перепиской */
+.app:has(.browser) .toasts {
+  right: auto;
+  left: 280px;
+}
+.app.no-sidebar:has(.browser) .toasts {
+  left: 16px;
+}
+
 /* ───── узкое окно ───── */
+@media (max-width: 1040px) {
+  .browser-ask {
+    display: flex;
+  }
+  .browser {
+    position: absolute;
+    z-index: 10;
+    inset: 0 0 0 auto;
+    width: min(720px, calc(100% - 24px));
+    max-width: none;
+    box-shadow: var(--shadow);
+  }
+}
 @media (max-width: 1160px) {
   .review {
     position: absolute;

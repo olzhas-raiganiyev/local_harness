@@ -53,6 +53,8 @@ export const BrowserEventName = z.enum([
   "Host.blocked",
   /** Страница хотела открыть новое окно: { url }. */
   "Host.popup",
+  /** Кто управляет страницей (P5-06): { human }. Пока человек — агент ждёт. */
+  "Host.control",
   /** Вкладки больше нет: { reason }. */
   "Host.closed",
 ]);

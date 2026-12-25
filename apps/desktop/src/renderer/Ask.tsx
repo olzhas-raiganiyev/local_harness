@@ -25,6 +25,7 @@ export function ApprovalPanel({
   more,
   folder,
   canUndo,
+  onShowPage,
   store,
 }: {
   request: ApprovalRequest;
@@ -33,6 +34,8 @@ export function ApprovalPanel({
   folder: string;
   /** Есть снимок папки до хода: изменения можно откатить. */
   canUndo: boolean;
+  /** Показать страницу, о которой вопрос (P5-06). */
+  onShowPage?: (() => void) | undefined;
   store: HarnessStore;
 }) {
   const { action } = request;
@@ -108,6 +111,11 @@ export function ApprovalPanel({
             {more ? ` Следом ещё запросов: ${more}.` : ""}
           </p>
         </div>
+        {action.kind === "site" && onShowPage ? (
+          <button type="button" className="text-btn strong ask-page" onClick={onShowPage}>
+            <Icon name="eye" size={15} /> Показать страницу
+          </button>
+        ) : null}
       </header>
       <pre className="ask-code">
         {site ? plainAddress(action.detail ?? "") : action.detail || action.summary}

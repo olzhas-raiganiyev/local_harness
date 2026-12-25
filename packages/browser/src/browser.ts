@@ -8,12 +8,12 @@ export interface BrowserOptions {
   times?: Partial<TabTimes>;
 }
 
-/** Вкладки агента, у каждого чата (`owner`) свои. Закрываются, когда закончился ход. */
+/** Вкладки агента, у каждого чата (`owner`) свои. Когда их закрывать, решает тот, кто открыл. */
 export class Browser {
   private readonly host: BrowserHost;
   private readonly maxTabs: number;
   private readonly times: Partial<TabTimes>;
-  private readonly tabs = new Map<string, { owner: string; used: number; tab: Tab }>();
+  private readonly tabs = new Map<string, { owner: string; used: number; tab: Tab; kept?: boolean }>();
   private readonly off: () => void;
   private nextId = 1;
   private clock = 0;
@@ -44,14 +44,15 @@ export class Browser {
     if (!this.host.ready)
       throw new BrowserError("Браузер доступен, только когда открыто приложение Local Harness");
     const mine = this.list(owner);
-    const spare = mine.length >= this.maxTabs ? mine.reduce((a, b) => (a.used < b.used ? a : b)) : undefined;
-    if (spare) await this.drop(spare.tab);
+    // страницу, на которой агент действует или работает человек, не вытесняем: там может быть форма
+    const spare = mine.filter((t) => !t.kept && !t.tab.human).sort((a, b) => a.used - b.used)[0];
+    if (spare && mine.length >= this.maxTabs) await this.drop(spare.tab);
     const id = `tab_${this.nextId++}`;
     const tab = new Tab(this.host, id, this.times);
     // в таблицу — до открытия: события приходят раньше ответа
     this.tabs.set(id, { owner, used: ++this.clock, tab });
     try {
-      await tab.start(signal, local);
+      await tab.start(signal, local, owner);
       return tab;
     } catch (e) {
       await this.drop(tab);
@@ -73,6 +74,8 @@ export class Browser {
     try {
       return await work(tab);
     } finally {
+      // человек взял управление: закрыть страницу у него под руками нельзя
+      await tab.free(signal).catch(() => {});
       await this.drop(tab);
     }
   }
@@ -90,6 +93,12 @@ export class Browser {
     return this.tabs.get(id)?.owner === owner ? this.tab(owner, id) : undefined;
   }
 
+  /** Эту вкладку не закрывать ради новых. */
+  keep(owner: string, id: string): void {
+    const t = this.tabs.get(id);
+    if (t?.owner === owner) t.kept = true;
+  }
+
   async closeTab(owner: string, id: string): Promise<void> {
     const tab = this.find(owner, id);
     if (tab) await this.drop(tab);
@@ -100,9 +109,10 @@ export class Browser {
     return this.list(owner).sort((a, b) => b.used - a.used)[0]?.tab;
   }
 
-  /** Закрыть вкладки чата. */
-  async close(owner: string): Promise<void> {
-    await Promise.all(this.list(owner).map((t) => this.drop(t.tab)));
+  /** Закрыть вкладки чата, кроме `except`. */
+  async close(owner: string, except?: string): Promise<void> {
+    const extra = this.list(owner).filter((t) => t.tab.id !== except);
+    await Promise.all(extra.map((t) => this.drop(t.tab)));
   }
 
   async dispose(): Promise<void> {
