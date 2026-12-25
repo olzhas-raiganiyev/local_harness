@@ -173,6 +173,14 @@ kbd {
 .tab-btn[aria-pressed="true"] {
   font-weight: 500;
 }
+/* включённое должно быть видно с одного взгляда: цвет и рамка, а не только фон */
+.chip.lit,
+.chip.lit:hover:enabled {
+  background: var(--soft);
+  color: var(--acc);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 45%, transparent);
+}
 .chip-text {
   max-width: 180px;
   overflow: hidden;
@@ -1426,6 +1434,60 @@ input::placeholder {
   color: var(--sub);
   white-space: nowrap;
 }
+/* переносятся на вторую строку только вместе */
+.composer-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+/* рядом с браузером чат узкий: сначала пропадают подписи кнопок, потом скорость и контекст встают столбиком */
+.composer {
+  container-type: inline-size;
+}
+.composer:not(.tall) .composer-row {
+  flex-wrap: wrap;
+}
+@container (max-width: 610px) {
+  .composer:not(.tall) .think-chip .chip-text {
+    display: none;
+  }
+}
+@container (max-width: 500px) {
+  .composer:not(.tall) .web-chip .chip-text {
+    display: none;
+  }
+}
+@container (max-width: 430px) {
+  .composer:not(.tall) .menu-root > .chip > .icon:last-child {
+    display: none;
+  }
+  .stats {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .stats .speed,
+  .stats .context {
+    font-size: inherit;
+  }
+  .stats svg {
+    display: none;
+  }
+}
+.speed {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+  white-space: nowrap;
+}
 .context.full {
   color: var(--acc);
 }
@@ -1860,6 +1922,59 @@ section.terminal {
   border-radius: 14px;
   background: var(--card);
 }
+.browser.sized {
+  flex-basis: var(--browser-width);
+  max-width: calc(100% - 364px);
+}
+.browser-grip {
+  position: relative;
+  z-index: 11;
+  flex: 0 0 12px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.browser-grip::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 4px;
+  height: 44px;
+  border-radius: 2px;
+  background: var(--line);
+  transform: translateY(-50%);
+  transition:
+    height 0.15s,
+    background-color 0.15s;
+}
+.browser-grip:hover::after,
+.browser-grip.dragging::after {
+  height: 72px;
+  background: var(--sub);
+}
+/* ───── браузер на месте переписки ───── */
+.full-going .chat {
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+}
+.full-on .chat {
+  display: none;
+}
+.full-back .chat {
+  animation: chat-back 0.16s ease-out;
+}
+@keyframes chat-back {
+  from {
+    opacity: 0;
+  }
+}
+.full-on .browser {
+  flex: 1;
+  max-width: none;
+  margin-left: 12px;
+}
 .browser-head {
   display: flex;
   align-items: center;
@@ -1939,6 +2054,9 @@ section.terminal {
   color: var(--ask-ink);
   font-size: 13px;
 }
+.browser-ask.shown {
+  display: flex;
+}
 .browser-foot .nudged {
   animation: nudge 0.45s ease-out 2;
 }
@@ -1992,9 +2110,21 @@ section.terminal {
     position: absolute;
     z-index: 10;
     inset: 0 0 0 auto;
-    width: min(720px, calc(100% - 24px));
+    width: min(var(--browser-width, 720px), calc(100% - 24px));
     max-width: none;
     box-shadow: var(--shadow);
+  }
+  .browser-grip {
+    position: absolute;
+    inset: 0 min(calc(var(--browser-width, 720px) + 12px), calc(100% - 12px)) 12px auto;
+    width: 12px;
+    margin: 0;
+  }
+  .full-on .browser {
+    width: calc(100% - 24px);
+  }
+  .browser.sized {
+    max-width: none;
   }
 }
 @media (max-width: 1160px) {

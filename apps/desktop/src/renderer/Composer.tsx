@@ -1,4 +1,4 @@
-import type { AgentMode, TurnMode } from "@harness/protocol";
+import type { AgentMode, ReasoningEffort, TurnMode } from "@harness/protocol";
 import {
   type ClipboardEvent,
   type KeyboardEvent,
@@ -14,6 +14,7 @@ import { addFiles } from "./attachments.js";
 import type { HarnessStore } from "./connection.js";
 import { ipcErrorMessage } from "./errors.js";
 import { FileChip } from "./Files.js";
+import { EFFORTS, speedText } from "./format.js";
 import { Icon } from "./icons.js";
 import { Menu, showError, showInfo } from "./ui.js";
 
@@ -34,6 +35,8 @@ export function Composer({
   onSend,
   onStop,
   options,
+  thinking,
+  speed,
   context,
   tall = false,
 }: {
@@ -52,7 +55,15 @@ export function Composer({
   onWeb: (on: boolean) => void;
   onSend: (text: string, mode: TurnMode, files: string[]) => Promise<void>;
   onStop?: () => void;
+  /** Где работать: отдельным рядом над кнопками «как работать». */
   options?: ReactNode;
+  /** Рассуждения модели (D-087); нет — модель не сказала, что умеет. */
+  thinking?:
+    | { efforts: ReasoningEffort[]; effort: ReasoningEffort; onChange: (e: ReasoningEffort) => void }
+    | null
+    | undefined;
+  /** Токенов в секунду. */
+  speed?: number | undefined;
   context?: { used: number; window: number } | undefined;
   tall?: boolean;
 }) {
@@ -195,6 +206,7 @@ export function Composer({
         disabled={disabled}
         aria-label="Сообщение агенту"
       />
+      {options ? <div className="composer-row">{options}</div> : null}
       <div className="composer-row">
         {bridge ? (
           <button
@@ -208,7 +220,6 @@ export function Composer({
             <Icon name="plus" size={18} />
           </button>
         ) : null}
-        {options}
         <Menu
           className="chip"
           disabled={disabled}
@@ -235,7 +246,7 @@ export function Composer({
         </Menu>
         <button
           type="button"
-          className={web ? "chip web-chip on" : "chip web-chip"}
+          className={web ? "chip web-chip lit" : "chip web-chip"}
           disabled={disabled}
           aria-label="Интернет"
           aria-pressed={web}
@@ -249,42 +260,74 @@ export function Composer({
           <Icon name="globe" size={15} />
           <span className="chip-text">Интернет</span>
         </button>
-        <span className="spacer" />
-        {context ? <ContextRing {...context} /> : null}
-        {busy && text.trim() ? (
-          <button
-            type="button"
-            className="chip"
-            disabled={!ready}
-            title="Отправить, когда агент закончит"
-            onClick={() => void send("queue")}
+        {thinking && thinking.efforts.length > 1 ? (
+          <Menu
+            className={thinking.effort === "none" ? "chip think-chip" : "chip think-chip lit"}
+            label={`Рассуждения: ${EFFORTS[thinking.effort].label.toLowerCase()}`}
+            title="Сколько модель думает перед ответом и каждым действием"
+            up={!tall}
+            items={thinking.efforts.map((e) => ({
+              key: e,
+              label: EFFORTS[e].label,
+              hint: EFFORTS[e].hint,
+              checked: e === thinking.effort,
+              onSelect: () => thinking.onChange(e),
+            }))}
           >
-            В очередь
-          </button>
+            <Icon name="bulb" size={15} />
+            <span className="chip-text">{EFFORTS[thinking.effort].chip}</span>
+            <Icon name="down" size={12} />
+          </Menu>
         ) : null}
-        {!busy || text.trim() ? (
-          <button
-            type="button"
-            className="round-btn"
-            disabled={!ready}
-            title={busy ? "Уточнить по ходу — Enter" : (blocked ?? "Отправить — Enter")}
-            aria-label={busy ? "Уточнить по ходу" : "Отправить"}
-            onClick={() => void send(busy ? "steer" : "queue")}
-          >
-            <Icon name="up" size={17} width={1.8} />
-          </button>
-        ) : null}
-        {busy && onStop ? (
-          <button
-            type="button"
-            className="round-btn"
-            title="Остановить агента"
-            aria-label="Остановить"
-            onClick={onStop}
-          >
-            <Icon name="stop" />
-          </button>
-        ) : null}
+        <div className="composer-end">
+          {speed || context ? (
+            <span className="stats">
+              {speed ? (
+                <span
+                  className="speed"
+                  title="С какой скоростью модель писала последний ответ; пока пишет — примерно"
+                >
+                  {speedText(speed)}
+                </span>
+              ) : null}
+              {context ? <ContextRing {...context} /> : null}
+            </span>
+          ) : null}
+          {busy && text.trim() ? (
+            <button
+              type="button"
+              className="chip"
+              disabled={!ready}
+              title="Отправить, когда агент закончит"
+              onClick={() => void send("queue")}
+            >
+              В очередь
+            </button>
+          ) : null}
+          {!busy || text.trim() ? (
+            <button
+              type="button"
+              className="round-btn"
+              disabled={!ready}
+              title={busy ? "Уточнить по ходу — Enter" : (blocked ?? "Отправить — Enter")}
+              aria-label={busy ? "Уточнить по ходу" : "Отправить"}
+              onClick={() => void send(busy ? "steer" : "queue")}
+            >
+              <Icon name="up" size={17} width={1.8} />
+            </button>
+          ) : null}
+          {busy && onStop ? (
+            <button
+              type="button"
+              className="round-btn"
+              title="Остановить агента"
+              aria-label="Остановить"
+              onClick={onStop}
+            >
+              <Icon name="stop" />
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );

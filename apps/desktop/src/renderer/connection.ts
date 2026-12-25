@@ -3,6 +3,7 @@ import {
   type ApprovalDecision,
   connectWebSocket,
   type DurableEvent,
+  type ReasoningEffort,
   RpcClient,
   type Thread,
   type ThreadInfo,
@@ -51,11 +52,20 @@ declare global {
   }
 }
 
+/** Модель ядра и её режимы рассуждений (D-087). */
+export interface ModelInfo {
+  key: string;
+  efforts: ReasoningEffort[];
+  /** Режим, если в чате не выбран. */
+  effort: ReasoningEffort;
+}
+
 export type Status = "connecting" | "online" | "reconnecting" | "error";
 
 export interface Snapshot {
   status: Status;
   error: string | null;
+  model: ModelInfo | null;
   threads: Thread[];
   /** Что сейчас с каждым тредом: статус, подпись, заполнение контекста. */
   info: Record<string, ThreadInfo>;
@@ -84,6 +94,7 @@ export class HarnessStore {
   private snap: Snapshot = {
     status: "connecting",
     error: null,
+    model: null,
     threads: [],
     info: {},
     currentId: null,
@@ -165,8 +176,12 @@ export class HarnessStore {
       void this.start();
     });
     this.client = client;
-    const list = await client.request("thread/list", {});
-    this.set({ status: "online", error: null, threads: list.threads, info: list.info ?? {} });
+    const [list, model] = await Promise.all([
+      client.request("thread/list", {}),
+      // без режимов рассуждений окно работает как прежде
+      client.request("model/info", {}).catch(() => null),
+    ]);
+    this.set({ status: "online", error: null, model, threads: list.threads, info: list.info ?? {} });
     // догоняем открытые треды по replay
     for (const id of Object.keys(this.snap.views)) await this.sync(id);
   }
@@ -229,6 +244,13 @@ export class HarnessStore {
     await this.need().request("thread/setWeb", { threadId: id, on });
   }
 
+  /** Режим рассуждений в треде (D-087): действует со следующего хода. */
+  async setEffort(effort: ReasoningEffort): Promise<void> {
+    const id = this.snap.currentId;
+    if (!id) return;
+    await this.need().request("thread/setEffort", { threadId: id, effort });
+  }
+
   answerApproval(threadId: string, requestId: string, decision: ApprovalDecision): void {
     const r = this.resolvers.get(requestId);
     this.resolvers.delete(requestId);
@@ -273,12 +295,14 @@ export class HarnessStore {
     worktree: boolean;
     mode: AgentMode;
     web: boolean;
+    effort?: ReasoningEffort | undefined;
   }): Promise<void> {
     const { thread } = await this.need().request("thread/start", {
       cwd: p.cwd,
       title: titleFrom(p.text),
       ...(p.worktree ? { worktree: true } : {}),
       ...(p.web ? { web: true } : {}),
+      ...(p.effort ? { effort: p.effort } : {}),
     });
     this.set({ views: { ...this.snap.views, [thread.id]: emptyView(thread) }, currentId: thread.id });
     try {

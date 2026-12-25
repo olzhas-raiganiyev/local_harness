@@ -10,7 +10,6 @@ import {
   type ReasoningEffort,
   type ToolCall,
   type ToolSchema,
-  type Usage,
   validateToolArgs,
 } from "@harness/model";
 import type {
@@ -192,7 +191,35 @@ export function withImageTokens(reported: number, textEstimate: number, images: 
 const USAGE_EVERY_MS = 1000;
 
 const addUsage = (a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined =>
-  a && b ? { read: a.read + b.read, written: a.written + b.written, sent: a.sent + b.sent } : (a ?? b);
+  a && b
+    ? {
+        read: a.read + b.read,
+        written: a.written + b.written,
+        sent: a.sent + b.sent,
+        ...(a.writeMs || b.writeMs ? { writeMs: (a.writeMs ?? 0) + (b.writeMs ?? 0) } : {}),
+      }
+    : (a ?? b);
+
+/** Сколько модель писала ответ. Доли секунды скорость не показывают, только шумят. */
+function writingMs(t: ChatResult["timings"]): number | undefined {
+  const ms = t.ttftMs === null ? 0 : Math.round(t.totalMs - t.ttftMs);
+  return ms >= 50 ? ms : undefined;
+}
+
+/**
+ * Запас на рассуждения сверх длины ответа (D-087): они входят в тот же лимит, и без запаса модель
+ * обрывалась бы на полуслове, не дойдя до ответа. Не больше четверти окна.
+ */
+const THINKING_TOKENS: Record<ReasoningEffort, number> = {
+  none: 0,
+  minimal: 2_048,
+  low: 4_096,
+  medium: 8_192,
+  high: 16_384,
+  xhigh: 16_384,
+};
+export const THINKING_CUT_NUDGE =
+  "Размышление заняло весь ответ и оборвано. Больше не рассуждай: сразу ответь или вызови инструмент.";
 
 export interface RunnerOptions {
   store: SessionStore;
@@ -290,6 +317,10 @@ interface TurnRun {
   usage?: TokenUsage | undefined;
   partial?: TokenUsage | undefined;
   usageShownAt: number;
+  /** Режим рассуждений на этот ход; нет — сервер решает сам. */
+  effort: ReasoningEffort | undefined;
+  /** Рассуждение съело весь ответ: следующий шаг — без него. */
+  hurry?: boolean;
 }
 
 /**
@@ -311,6 +342,9 @@ export class Runner {
   readonly skills: SkillStore | undefined;
   private readonly workers = new Map<string, Promise<void>>();
   private readonly active = new Map<string, TurnRun>();
+  private readonly speed = new Map<string, number>();
+  /** Токенов в одном событии стрима: сервер шлёт часть токенов парами. */
+  private perEvent = 1;
   private readonly sessionAllowed = new Map<string, Set<string>>();
   private readonly deltaListeners = new Set<DeltaListener>();
   private readonly turnLimits = new Map<string, number>();
@@ -395,6 +429,25 @@ export class Runner {
     return sum;
   }
 
+  /** Скорость последнего шага треда, токенов в секунду; пока модель пишет — оценка (D-087). */
+  speedOf(threadId: string): number | undefined {
+    return this.speed.get(threadId);
+  }
+
+  private setSpeed(run: TurnRun, tokens: number, ms: number): void {
+    if (tokens < 10 || ms < 300) return;
+    const speed = Math.round((tokens / ms) * 10_000) / 10;
+    this.speed.set(run.thread.id, speed);
+    if (run.thread.parent) this.speed.set(run.thread.parent.threadId, speed);
+  }
+
+  /** Лимит ответа вместе с запасом на рассуждения. */
+  private answerTokens(run: TurnRun, max: number): number {
+    const spare = run.effort && !run.hurry ? THINKING_TOKENS[run.effort] : 0;
+    const window = this.opts.contextWindow;
+    return max + (window ? Math.min(spare, Math.floor(window / 4)) : spare);
+  }
+
   private usageChanged(run: TurnRun): void {
     run.usageShownAt = Date.now();
     const id = run.thread.parent?.threadId ?? run.thread.id;
@@ -412,7 +465,11 @@ export class Runner {
   }
 
   /** Токены законченного запроса. `sent` — размер промпта, если картинки пришлось досчитать самим. */
-  private count(run: TurnRun, usage: Usage | null, sent = usage?.promptTokens ?? 0): void {
+  private count(
+    run: TurnRun,
+    { usage, timings }: Pick<ChatResult, "usage" | "timings">,
+    sent = usage?.promptTokens ?? 0,
+  ): void {
     this.countsTokens = usage !== null;
     if (!usage) {
       run.partial = undefined;
@@ -421,7 +478,14 @@ export class Runner {
     const known = usage.cachedTokens ?? this.seen.get(run.thread.id) ?? 0;
     // рассуждения в следующий промпт не идут, и кэш обрывается сразу после старого промпта
     this.seen.set(run.thread.id, sent + (usage.reasoningTokens ? 0 : usage.completionTokens));
-    this.spend(run, { read: Math.max(0, sent - known), written: usage.completionTokens, sent });
+    const writeMs = writingMs(timings);
+    if (writeMs) this.setSpeed(run, usage.completionTokens, writeMs);
+    this.spend(run, {
+      read: Math.max(0, sent - known),
+      written: usage.completionTokens,
+      sent,
+      ...(writeMs ? { writeMs } : {}),
+    });
   }
 
   private setContext(threadId: string, used: number): void {
@@ -493,6 +557,7 @@ export class Runner {
       calib: this.calib.get(thread.id),
       lost: [],
       usageShownAt: 0,
+      effort: thread.effort ?? this.opts.reasoningEffort,
     };
     this.active.set(thread.id, run);
     try {
@@ -623,12 +688,13 @@ export class Runner {
           messages: [...messages, { role: "user", content: NUDGE_TEXT.compaction }],
           tools: schemas,
           toolChoice: "auto",
-          ...(this.opts.reasoningEffort ? { reasoningEffort: this.opts.reasoningEffort } : {}),
-          maxTokens: FLUSH_MAX_TOKENS,
+          // режим тот же, что у хода: другой меняет начало промпта, и модель перечитала бы весь чат
+          ...(run.effort ? { reasoningEffort: run.effort } : {}),
+          maxTokens: this.answerTokens(run, FLUSH_MAX_TOKENS),
         },
         { signal: run.ac.signal },
       );
-      this.count(run, res.usage);
+      this.count(run, res);
       calls = res.toolCalls.filter((c) => FLUSH_TOOLS.has(c.name));
     } catch (e) {
       if (run.ac.signal.aborted || isAbort(e)) throw e;
@@ -743,12 +809,12 @@ export class Runner {
           model: thread.model,
           messages: [...messages, { role: "user", content: SUMMARY_INSTRUCTION }],
           ...(schemas.length ? { tools: schemas, toolChoice: "none" as const } : {}),
-          ...(this.opts.reasoningEffort ? { reasoningEffort: this.opts.reasoningEffort } : {}),
-          maxTokens: policy.summaryMaxTokens,
+          ...(run.effort ? { reasoningEffort: run.effort } : {}),
+          maxTokens: this.answerTokens(run, policy.summaryMaxTokens),
         },
         { signal: run.ac.signal },
       );
-      this.count(run, res.usage);
+      this.count(run, res);
       text = res.content.trim();
     } catch (e) {
       if (run.ac.signal.aborted || isAbort(e)) throw e;
@@ -791,8 +857,10 @@ export class Runner {
       // Инструменты остаются в запросе и на последнем шаге: префикс промпта не меняется (кэш),
       // а вызывать их запрещает toolChoice.
       ...(schemas.length ? { tools: schemas, toolChoice: last ? "none" : "auto" } : {}),
-      ...(this.opts.reasoningEffort ? { reasoningEffort: this.opts.reasoningEffort } : {}),
-      ...(this.opts.maxTokens !== undefined ? { maxTokens: this.opts.maxTokens } : {}),
+      ...(run.effort ? { reasoningEffort: run.hurry ? "none" : run.effort } : {}),
+      ...(this.opts.maxTokens !== undefined
+        ? { maxTokens: this.answerTokens(run, this.opts.maxTokens) }
+        : {}),
       ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
     };
 
@@ -809,7 +877,7 @@ export class Runner {
       run.calib = { chars: promptChars(req), tokens: promptTokens };
       this.calib.set(thread.id, run.calib);
     }
-    this.count(run, result.usage, promptTokens ?? undefined);
+    this.count(run, result, promptTokens ?? undefined);
     this.setContext(
       thread.id,
       (promptTokens ?? estimatePromptTokens(req)) + (result.usage?.completionTokens ?? 0),
@@ -831,6 +899,17 @@ export class Runner {
     });
     // ответ модели на переполненный промпт не засчитываем: настоящий сервер его бы не дал
     if (overflow) throw overflow;
+    const cut =
+      result.finishReason === "length" &&
+      result.reasoning !== "" &&
+      !result.content.trim() &&
+      !result.toolCalls.length;
+    if (cut && !run.hurry) {
+      run.hurry = true;
+      run.nudge = THINKING_CUT_NUDGE;
+      return "continue";
+    }
+    run.hurry = false;
     if (last) return "done";
 
     let calls: ToolCall[] = result.toolCalls;
@@ -885,13 +964,25 @@ export class Runner {
     };
     let result: ChatResult | undefined;
     const sent = this.estimate(run, req.messages, req.tools ?? []);
-    const live = { read: Math.max(0, sent - (this.seen.get(thread.id) ?? 0)), written: 0, sent };
+    const live: TokenUsage = { read: Math.max(0, sent - (this.seen.get(thread.id) ?? 0)), written: 0, sent };
+    const pace = { from: 0, at: 0, tokens: 0, ms: 0 };
     try {
       for await (const ev of this.model.stream(req, { signal: run.ac.signal })) {
         // одно событие стрима — примерно один токен; точное число придёт в конце шага
         if (ev.type !== "done" && this.countsTokens !== false) {
           live.written++;
           run.partial = live;
+          const now = performance.now();
+          pace.from ||= now;
+          const writeMs = writingMs({ ttftMs: pace.from, totalMs: now });
+          if (writeMs) live.writeMs = writeMs;
+          // вызов инструмента сервер отдаёт целиком в конце: такая пауза — не скорость
+          if (pace.at && now - pace.at < 1000) {
+            pace.tokens++;
+            pace.ms += now - pace.at;
+          }
+          pace.at = now;
+          if (pace.ms > 800) this.setSpeed(run, pace.tokens * this.perEvent, pace.ms);
           if (Date.now() - run.usageShownAt >= USAGE_EVERY_MS) this.usageChanged(run);
         }
         if (ev.type === "text" || ev.type === "reasoning") {
@@ -905,6 +996,8 @@ export class Runner {
         }
       }
       if (!result) throw new ModelError("protocol", "Стрим модели закончился без итогового события");
+      if (result.usage && live.written >= 30 && !result.toolCalls.length)
+        this.perEvent = result.usage.completionTokens / live.written;
       if (result.reasoning && !open.reasoning) ensure("reasoning");
       if (result.content && !open.agentMessage) ensure("agentMessage");
       if (open.reasoning) open.reasoning.text = result.reasoning || open.reasoning.text;
@@ -1289,6 +1382,7 @@ export class Runner {
       cwd: thread.cwd,
       model: thread.model,
       title: `explore: ${description}`.slice(0, 80),
+      ...(thread.effort ? { effort: thread.effort } : {}),
       parent: { threadId: thread.id, itemId: item.id },
     });
     const trace: string[] = [];

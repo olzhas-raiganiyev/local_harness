@@ -1,4 +1,4 @@
-import type { Thread, ThreadInfo, TokenUsage } from "@harness/protocol";
+import type { ReasoningEffort, Thread, ThreadInfo, TokenUsage } from "@harness/protocol";
 
 /** Подписи для человека: время, длительность, имена. Чистые функции. */
 
@@ -28,6 +28,25 @@ export function amount(n: number): string {
 export const usageText = (u: TokenUsage): string =>
   `токены: ${amount(u.read)} прочитано, ${amount(u.written)} написано`;
 
+/** 25 ток/с; медленнее десяти — с десятыми. */
+export const speedText = (perSecond: number): string =>
+  `${(perSecond < 10 ? Math.round(perSecond * 10) / 10 : Math.round(perSecond)).toLocaleString("ru")} ток/с`;
+
+/** Средняя скорость, с которой модель писала ответ; по паре слов её не посчитать. */
+export function averageSpeed(u: TokenUsage | undefined): number | undefined {
+  return u?.writeMs && u.writeMs >= 300 && u.written >= 10 ? (u.written / u.writeMs) * 1000 : undefined;
+}
+
+/** Режимы рассуждений словами: название, подпись на кнопке, пояснение в меню. */
+export const EFFORTS: Record<ReasoningEffort, { label: string; chip: string; hint: string }> = {
+  none: { label: "Выключены", chip: "Рассуждения", hint: "отвечает сразу — быстрее всего" },
+  minimal: { label: "Минимальные", chip: "Думает чуть-чуть", hint: "пара мыслей перед ответом" },
+  low: { label: "Короткие", chip: "Думает коротко", hint: "немного думает перед каждым шагом" },
+  medium: { label: "Средние", chip: "Думает средне", hint: "когда задача с подвохом" },
+  high: { label: "Долгие", chip: "Думает долго", hint: "для трудных задач, заметно медленнее" },
+  xhigh: { label: "Максимальные", chip: "Думает максимум", hint: "для самых трудных, медленнее всего" },
+};
+
 /** Подробности под курсором: почему «отправлено» намного больше, чем «прочитано». */
 export function usageTitle(u: TokenUsage): string {
   const n = (x: number) => x.toLocaleString("ru");
@@ -35,6 +54,9 @@ export function usageTitle(u: TokenUsage): string {
     `Прочитано нового: ${n(u.read)}`,
     `Написано моделью: ${n(u.written)}`,
     `Отправлено всего: ${n(u.sent)} — каждый шаг повторяет весь разговор, но повтор модель берёт из памяти`,
+    ...(u.writeMs
+      ? [`Модель писала: ${duration(u.writeMs)} — остальное чтение, инструменты и ожидание`]
+      : []),
   ].join("\n");
 }
 

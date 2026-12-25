@@ -35,6 +35,10 @@ export interface TurnView {
 export type ApprovalRequest = ServerParams<"approval/request">;
 export type QuestionRequest = ServerParams<"question/ask">;
 
+/** Токены последнего законченного хода. */
+export const lastUsage = (v: ThreadView): TokenUsage | undefined =>
+  Object.values(v.turns).findLast((t) => t.usage)?.usage;
+
 export interface ThreadView {
   thread: Thread;
   /** Последний применённый seq: события с seq ≤ lastSeq игнорируются (replay + живой поток). */
@@ -93,6 +97,9 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
     }
     case "thread/modeChanged":
       next.thread = { ...v.thread, mode: e.mode };
+      break;
+    case "thread/effortChanged":
+      next.thread = { ...v.thread, effort: e.effort };
       break;
     case "thread/webChanged":
       next.thread = { ...v.thread, web: e.on };

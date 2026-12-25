@@ -137,6 +137,12 @@ function gitBranch(root: string): string | null {
   return m?.[1] ?? "(detached HEAD)";
 }
 
+/** Дата по часам человека: по UTC в Алматы до пяти утра ещё вчера (BUG-045). */
+function localDate(d: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
 /** Окружение треда. Дата — день начала сессии: снимок не пересчитывается. */
 export function environmentContext(cwd: string, now = new Date(), ceiling?: string): string {
   const os = platform() === "darwin" ? "macOS" : platform();
@@ -146,7 +152,7 @@ export function environmentContext(cwd: string, now = new Date(), ceiling?: stri
   return [
     "# Окружение",
     `- ОС: ${os} (${arch()})`,
-    `- Дата начала сессии: ${now.toISOString().slice(0, 10)}`,
+    `- Дата начала сессии: ${localDate(now)}`,
     `- Рабочая папка: ${resolve(cwd)}`,
     `- Git: ${git}`,
   ].join("\n");

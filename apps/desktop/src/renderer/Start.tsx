@@ -1,4 +1,4 @@
-import type { AgentMode } from "@harness/protocol";
+import type { AgentMode, ReasoningEffort } from "@harness/protocol";
 import { useMemo, useState } from "react";
 import { Composer } from "./Composer.js";
 import type { HarnessStore, Snapshot } from "./connection.js";
@@ -8,6 +8,7 @@ import { ThreadStatus } from "./Sidebar.js";
 import { Menu, showError, useNow } from "./ui.js";
 
 const FOLDER_KEY = "harness.folder";
+const EFFORT_KEY = "harness.effort";
 
 /** Новый тред: папка, где работать, и задача. Тред создаётся вместе с первым сообщением. */
 export function Start({
@@ -26,6 +27,9 @@ export function Start({
   const [worktree, setWorktree] = useState(false);
   const [mode, setMode] = useState<AgentMode>("build");
   const [web, setWeb] = useState(false);
+  const [wanted, setWanted] = useState(() => localStorage.getItem(EFFORT_KEY));
+  // запомненный режим мог остаться от другой модели
+  const effort: ReasoningEffort | undefined = snap.model?.efforts.find((e) => e === wanted);
   const [typing, setTyping] = useState(false);
   const now = useNow(true, 1000);
   const cwd = chosen ?? recent[0] ?? null;
@@ -70,11 +74,21 @@ export function Start({
           onMode={setMode}
           web={web}
           onWeb={setWeb}
+          thinking={
+            snap.model && {
+              efforts: snap.model.efforts,
+              effort: effort ?? snap.model.effort,
+              onChange: (e) => {
+                localStorage.setItem(EFFORT_KEY, e);
+                setWanted(e);
+              },
+            }
+          }
           onSend={async (text, _mode, files) => {
             if (!cwd) return;
             const was = store.getSnapshot().currentId;
             try {
-              await store.startThread({ cwd, text, files, worktree, mode, web });
+              await store.startThread({ cwd, text, files, worktree, mode, web, effort });
             } catch (e) {
               if (store.getSnapshot().currentId === was) throw e; // треда нет: текст остаётся здесь
               showError(e);

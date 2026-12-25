@@ -82,6 +82,27 @@ const DOCUMENTS = { patterns: [{ resourceType: "Document", requestStage: "Reques
 /** Фрейм с чужого сайта стоит, пока для него не включена эта проверка. */
 const ATTACH = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
 
+/** Один ли это сайт: последние две части имени. Ошибка в сторону «один» — лишний вопрос, а не молчание. */
+function sameSite(a: string, b: string): boolean {
+  const site = (url: string) => URL.parse(url)?.hostname.split(".").slice(-2).join(".") ?? "";
+  return site(a) === site(b);
+}
+
+/**
+ * Фоновая отправка счётчика (BUG-044): форма уходит на чужой сайт через фрейм, которого на странице не
+ * видно. Не удалось проверить — значит, не счётчик: спросим.
+ */
+async function isTracker(wc: WebContents, frameId: string, url: string): Promise<boolean> {
+  if (sameSite(url, wc.getURL())) return false;
+  const check = async () => {
+    const { backendNodeId } = await wc.debugger.sendCommand("DOM.getFrameOwner", { frameId });
+    const box = await wc.debugger.sendCommand("DOM.getBoxModel", { backendNodeId }).catch(() => null);
+    return !box || box.model.width < 3 || box.model.height < 3;
+  };
+  const late = new Promise<boolean>((resolve) => setTimeout(resolve, 500, false));
+  return await Promise.race([check().catch(() => false), late]);
+}
+
 /**
  * Страницы агента (P5-02, D-082). Живут в скрытом окне и в отдельном профиле без входов: он только в
  * памяти и пропадает вместе с приложением. Здесь нет логики — команды приходят от демона, а то, чего
@@ -171,17 +192,24 @@ export class AgentPages {
       const command = (name: string, args: object, to: string) =>
         wc.debugger.sendCommand(name, args, to || undefined).catch(() => {});
       if (method === "Fetch.requestPaused") {
-        const { requestId, request } = params as {
+        const { requestId, request, frameId } = params as {
           requestId: string;
           request: { url: string; method: string };
+          frameId: string;
         };
         const held = request.method !== "GET" && !page.submit && !page.face.human;
-        if (held) this.emit({ tab, name: "Host.blocked", params: { url: request.url, type: "submit" } });
-        void command(
-          held ? "Fetch.failRequest" : "Fetch.continueRequest",
-          { requestId, ...(held ? { errorReason: "Aborted" } : {}) },
-          from,
-        );
+        if (!held) {
+          void command("Fetch.continueRequest", { requestId }, from);
+          return;
+        }
+        // счётчик рекламы не уходит никуда, но и человека о нём не спрашиваем: это не дело агента
+        // фрейм чужого сайта живёт отдельно, и ответа о нём не будет, пока отправка стоит: там спрашиваем всегда
+        const quiet = from ? Promise.resolve(false) : isTracker(wc, frameId, request.url);
+        void quiet.then((tracker) => {
+          if (!tracker)
+            this.emit({ tab, name: "Host.blocked", params: { url: request.url, type: "submit" } });
+          return command("Fetch.failRequest", { requestId, errorReason: "Aborted" }, from);
+        });
         return;
       }
       if (method === "Target.attachedToTarget") {

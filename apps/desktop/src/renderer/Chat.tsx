@@ -3,14 +3,14 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import { AnsweredQuestion, ApprovalPanel, QuestionPanel } from "./Ask.js";
 import { browserBridge, type PageInfo } from "./browser.js";
 import { Composer } from "./Composer.js";
-import type { HarnessStore } from "./connection.js";
+import type { HarnessStore, ModelInfo } from "./connection.js";
 import { FileChip, TurnChanges } from "./Files.js";
-import { baseName, duration, folderOf, usageText, usageTitle } from "./format.js";
+import { averageSpeed, baseName, duration, folderOf, speedText, usageText, usageTitle } from "./format.js";
 import { Icon, Spinner } from "./icons.js";
 import { type Lost, lostTitle } from "./lost.js";
 import { Markdown } from "./Markdown.js";
 import { MemoryCard } from "./MemoryPanel.js";
-import { activeTurn, type ItemView, itemText, type ThreadView, waitedMs } from "./state.js";
+import { activeTurn, type ItemView, itemText, lastUsage, type ThreadView, waitedMs } from "./state.js";
 import type { Block } from "./timeline.js";
 import { confirmAction, showError, showInfo, useNow } from "./ui.js";
 import { PlanCard, WorkBlock } from "./Work.js";
@@ -22,6 +22,7 @@ export function Chat({
   view,
   blocks,
   info,
+  model,
   store,
   onReview,
   page,
@@ -30,6 +31,7 @@ export function Chat({
   view: ThreadView;
   blocks: Block[];
   info: ThreadInfo | undefined;
+  model: ModelInfo | null;
   store: HarnessStore;
   onReview: (turnId: string) => void;
   /** Открытая страница этого чата (P5-06). */
@@ -172,6 +174,19 @@ export function Chat({
             }}
             onSend={(text, how, files) => store.send(text, how, files)}
             onStop={() => void store.interrupt().catch(showError)}
+            thinking={
+              model && {
+                efforts: model.efforts,
+                effort: view.thread.effort ?? model.effort,
+                onChange: (e) => {
+                  store
+                    .setEffort(e)
+                    .then(() => busy && showInfo("Режим рассуждений сменится со следующего хода"), showError);
+                },
+              }
+            }
+            // после перезапуска ядро скорости не помнит: берём среднюю за последний ход
+            speed={info?.speed ?? averageSpeed(lastUsage(view))}
             context={info?.context}
           />
         )}
@@ -268,13 +283,16 @@ const BlockView = memo(function BlockView({
       );
     case "lost":
       return <LostFiles lost={b.lost} />;
-    case "spent":
+    case "spent": {
+      const speed = averageSpeed(b.usage);
       return (
         <p className="spent">
           Всего {duration(b.ms)}
           <Tokens usage={b.usage} />
+          {speed ? <span title={b.usage && usageTitle(b.usage)}> · в среднем {speedText(speed)}</span> : null}
         </p>
       );
+    }
     case "queued":
       return (
         <div className="user queued">

@@ -185,6 +185,8 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
   END;
   `);
   },
+  // D-087: режим рассуждений треда; пусто — как настроено у модели
+  (db) => addColumn(db, "threads", "effort", "TEXT"),
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

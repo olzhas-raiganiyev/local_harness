@@ -3,6 +3,17 @@ export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "x
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
 /**
+ * Режимы рассуждений модели, от слабого к сильному. "on" — это «средний», отдельно он нужен, только
+ * если других режимов у модели нет.
+ */
+export function effortsOf(options: readonly string[]): ReasoningEffort[] {
+  const has = new Set(options.map((o) => o.trim().toLowerCase()));
+  if (has.has("off")) has.add("none");
+  const found = REASONING_EFFORTS.filter((e) => has.has(e));
+  return has.has("on") && !found.some((e) => e !== "none") ? [...found, "medium"] : found;
+}
+
+/**
  * Приводит значение из capabilities модели к допустимому reasoning_effort.
  * LM Studio в /api/v1/models обещает "off"/"on", а Chat API их отвергает (BUG-002).
  */

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   ChatCompletionsClient,
   discoverModels,
+  effortsOf,
   type ModelClient,
   ModelError,
   type ModelProfile,
@@ -165,6 +166,8 @@ export interface Harness {
   model: string;
   profile: ModelProfile;
   reasoningEffort: ReasoningEffort;
+  /** Режимы рассуждений модели, от слабого к сильному; пусто — не умеет или сервер не сообщил. */
+  efforts: ReasoningEffort[];
   /** Окно контекста, с которым работает runner (null — неизвестно, компакция не включится). */
   contextWindow: number | null;
   /** git worktree тредов (P2-09). */
@@ -268,6 +271,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     model,
     profile,
     reasoningEffort,
+    efforts: server?.efforts ?? [],
     contextWindow,
     attachments,
     worktrees: new Worktrees({
@@ -293,13 +297,14 @@ async function loadedModel(
   baseUrl: string,
   model: string,
   apiKey?: string,
-): Promise<{ contextLength: number | null; vision?: boolean } | null> {
+): Promise<{ contextLength: number | null; vision?: boolean; efforts: ReasoningEffort[] } | null> {
   try {
     const d = await discoverModels(baseUrl, apiKey ? { apiKey } : {});
     const m = d.models.find((x) => x.key === model || x.loaded.some((i) => i.id === model));
     return {
       contextLength: m?.loaded.find((i) => i.contextLength)?.contextLength ?? null,
       ...(m && d.source === "lmstudio" ? { vision: m.capabilities.vision } : {}),
+      efforts: effortsOf(m?.capabilities.reasoning?.options ?? []),
     };
   } catch {
     return null;

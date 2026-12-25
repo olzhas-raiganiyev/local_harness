@@ -4,6 +4,7 @@ import {
   ApprovalDecision,
   Item,
   ItemId,
+  ReasoningEffort,
   Thread,
   ThreadId,
   Timestamp,
@@ -52,6 +53,8 @@ export const DurableEvent = z.discriminatedUnion("type", [
   z.object({ ...durableBase, type: z.literal("thread/modeChanged"), mode: AgentMode }),
   /** «Интернет» включён или выключен (P5-03): действует со следующего хода. */
   z.object({ ...durableBase, type: z.literal("thread/webChanged"), on: z.boolean() }),
+  /** Режим рассуждений сменили (0.19.0): действует со следующего хода. */
+  z.object({ ...durableBase, type: z.literal("thread/effortChanged"), effort: ReasoningEffort }),
   /** История обрезана: элемент `itemId` и всё после него убраны (P2-05, Rewind). */
   z.object({
     ...durableBase,

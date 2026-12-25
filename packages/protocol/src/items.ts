@@ -11,6 +11,10 @@ export const Timestamp = z.iso.datetime();
 export const AgentMode = z.enum(["build", "plan"]);
 export type AgentMode = z.infer<typeof AgentMode>;
 
+/** Режимы рассуждений (0.19.0): сколько модель думает перед ответом; none — сразу отвечает. */
+export const ReasoningEffort = z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]);
+export type ReasoningEffort = z.infer<typeof ReasoningEffort>;
+
 /** git worktree треда (P2-09): своя ветка и папка; основная папка не трогается до «слить». */
 export const Worktree = z.object({
   repo: z.string().startsWith("/"),
@@ -38,6 +42,8 @@ export const Thread = z.object({
   mode: AgentMode.optional(),
   /** Включён ли «Интернет»: инструменты web_search и web_fetch (P5-03); нет — выключен. */
   web: z.boolean().optional(),
+  /** Режим рассуждений, выбранный в чате (0.19.0); нет — как настроено у модели. */
+  effort: ReasoningEffort.optional(),
   /**
    * Дочерний тред субагента (P2-08): родительский тред и вызов `task`, который его запустил.
    * Такие треды не показываются в общем списке.
@@ -59,6 +65,8 @@ export const TokenUsage = z.object({
   written: z.number().int().nonnegative(),
   /** Всего отправлено модели по шагам, с повторами. */
   sent: z.number().int().nonnegative(),
+  /** Сколько миллисекунд модель писала `written`: без чтения промпта и работы инструментов (0.19.0). */
+  writeMs: z.number().int().nonnegative().optional(),
 });
 export type TokenUsage = z.infer<typeof TokenUsage>;
 
@@ -75,6 +83,8 @@ export const ThreadInfo = z.object({
   context: z.object({ used: z.number().int().nonnegative(), window: z.number().int().positive() }).optional(),
   /** Токены идущего хода; растут, пока модель пишет (0.13.0). */
   usage: TokenUsage.optional(),
+  /** Скорость последнего шага, токенов в секунду; пока модель пишет — оценка (0.19.0). */
+  speed: z.number().positive().optional(),
 });
 export type ThreadInfo = z.infer<typeof ThreadInfo>;
 

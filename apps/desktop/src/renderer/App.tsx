@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { BrowserPanel } from "./BrowserPanel.js";
+import { BrowserPanel, NARROW } from "./BrowserPanel.js";
 import { browserBridge, onPanelEvent, usePanel } from "./browser.js";
 import { Chat } from "./Chat.js";
 import type { HarnessStore } from "./connection.js";
@@ -18,6 +18,9 @@ const TerminalPanel = lazy(() => import("./TerminalPanel.js").then((m) => ({ def
 
 const TERMINAL_KEY = "harness.terminal.open";
 const SIDEBAR_KEY = "harness.sidebar.hidden";
+
+/** Браузер на месте переписки: она сначала гаснет, потом уступает место; обратно — проявляется. */
+type Full = "" | "going" | "on" | "back";
 
 export type Page = "new" | "chat" | "memory";
 
@@ -46,6 +49,12 @@ export function App({ store }: { store: HarnessStore }) {
   const [reviewTurn, setReviewTurn] = useState<string | null>(null);
   // панель «Браузер» (P5-06): место то же, что у «Изменений», поэтому открыто что-то одно
   const [browser, setBrowser] = useState(false);
+  const [full, setFull] = useState<Full>("");
+  useEffect(() => {
+    if (full !== "going" && full !== "back") return;
+    const t = setTimeout(() => setFull(full === "going" ? "on" : ""), 160);
+    return () => clearTimeout(t);
+  }, [full]);
   const panel = usePanel();
   useEffect(() => onPanelEvent((e) => e.type === "note" && showInfo(e.text)), []);
   const view = snap.currentId ? snap.views[snap.currentId] : undefined;
@@ -102,6 +111,13 @@ export function App({ store }: { store: HarnessStore }) {
       showInfo("Страницей снова управляет агент");
     }
     setBrowser(false);
+    setFull((f) => (f ? "back" : f));
+  };
+  const wide = full === "going" || full === "on";
+  const showChat = () => {
+    setFull("back");
+    // в узком окне панель лежит поверх переписки
+    if (window.matchMedia(NARROW).matches) hideBrowser();
   };
   const showReview = (turnId: string | null) => {
     if (turnId && browser) hideBrowser();
@@ -187,12 +203,13 @@ export function App({ store }: { store: HarnessStore }) {
           <Start snap={snap} store={store} onOpen={openThread} onStarted={() => setPage("chat")} />
         ) : null}
         {chat ? (
-          <div className="workspace">
+          <div className={`workspace${full && browser && canBrowse && !reviewTurn ? ` full-${full}` : ""}`}>
             <Chat
               key={chat.thread.id}
               view={chat}
               blocks={blocks}
               info={snap.info[chat.thread.id]}
+              model={snap.model}
               store={store}
               onReview={showReview}
               page={site}
@@ -214,6 +231,10 @@ export function App({ store }: { store: HarnessStore }) {
                 page={site}
                 last={panel.last[chat.thread.id]}
                 asking={Object.keys(chat.approvals).length + Object.keys(chat.questions).length > 0}
+                busy={Boolean(activeTurn(chat))}
+                full={wide}
+                onFull={() => setFull(wide ? "back" : "going")}
+                onChat={showChat}
                 onClose={hideBrowser}
               />
             ) : null}

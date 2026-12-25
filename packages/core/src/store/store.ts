@@ -6,6 +6,7 @@ import {
   type ApprovalDecision,
   DurableEvent,
   type Item,
+  type ReasoningEffort,
   type Thread,
   type TokenUsage,
   type Turn,
@@ -121,6 +122,7 @@ interface ThreadRow {
   forked_from: string | null;
   mode: string | null;
   web: number;
+  effort: string | null;
   parent: string | null;
   worktree: string | null;
 }
@@ -168,6 +170,7 @@ export class SessionStore {
     title?: string;
     mode?: AgentMode;
     web?: boolean;
+    effort?: ReasoningEffort;
     parent?: { threadId: string; itemId: string };
     worktree?: Worktree;
   }): Thread {
@@ -182,12 +185,13 @@ export class SessionStore {
       archived: false,
       ...(p.mode === "plan" ? { mode: "plan" as const } : {}),
       ...(p.web ? { web: true } : {}),
+      ...(p.effort ? { effort: p.effort } : {}),
       ...(p.parent ? { parent: p.parent } : {}),
       ...(p.worktree ? { worktree: p.worktree } : {}),
     };
     this.tx(() => {
       this.run(
-        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode, web, parent, worktree) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode, web, effort, parent, worktree) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         thread.id,
         thread.title,
         thread.cwd,
@@ -196,6 +200,7 @@ export class SessionStore {
         at,
         p.mode ?? "build",
         p.web ? 1 : 0,
+        p.effort ?? null,
         p.parent ? JSON.stringify(p.parent) : null,
         p.worktree ? JSON.stringify(p.worktree) : null,
       );
@@ -251,6 +256,16 @@ export class SessionStore {
     this.tx(() => {
       this.run("UPDATE threads SET web = ?, updated_at = ? WHERE id = ?", on ? 1 : 0, this.iso(), threadId);
       this.append(threadId, { type: "thread/webChanged", on });
+    });
+    return this.requireThread(threadId);
+  }
+
+  /** Режим рассуждений треда (D-087): действует со следующего хода. */
+  setThreadEffort(threadId: string, effort: ReasoningEffort): Thread {
+    this.requireThread(threadId);
+    this.tx(() => {
+      this.run("UPDATE threads SET effort = ?, updated_at = ? WHERE id = ?", effort, this.iso(), threadId);
+      this.append(threadId, { type: "thread/effortChanged", effort });
     });
     return this.requireThread(threadId);
   }
@@ -726,6 +741,7 @@ export class SessionStore {
       forkedFrom: { threadId, ...(fromItemId !== undefined ? { itemId: fromItemId } : {}) },
       ...(src.mode === "plan" ? { mode: "plan" as const } : {}),
       ...(src.web ? { web: true } : {}),
+      ...(src.effort ? { effort: src.effort } : {}),
     };
     const ids = new Map<string, string>();
     for (const e of entries) ids.set(e.item.id, newId("itm"));
@@ -733,7 +749,7 @@ export class SessionStore {
     const mapId = (id: string) => ids.get(id) ?? id;
     this.tx(() => {
       this.run(
-        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, forked_from, mode, web) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, forked_from, mode, web, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         thread.id,
         thread.title,
         thread.cwd,
@@ -743,6 +759,7 @@ export class SessionStore {
         JSON.stringify(thread.forkedFrom),
         thread.mode ?? "build",
         thread.web ? 1 : 0,
+        thread.effort ?? null,
       );
       this.append(thread.id, { type: "thread/started", thread });
       let openTurn: { old: string; status: Turn["status"] } | undefined;
@@ -1037,6 +1054,7 @@ function toThread(r: ThreadRow): Thread {
     ...(r.forked_from ? { forkedFrom: JSON.parse(r.forked_from) as NonNullable<Thread["forkedFrom"]> } : {}),
     ...(r.mode === "plan" ? { mode: "plan" as const } : {}),
     ...(r.web ? { web: true } : {}),
+    ...(r.effort ? { effort: r.effort as ReasoningEffort } : {}),
     ...(r.parent ? { parent: JSON.parse(r.parent) as NonNullable<Thread["parent"]> } : {}),
     ...(r.worktree ? { worktree: JSON.parse(r.worktree) as Worktree } : {}),
   };

@@ -304,12 +304,14 @@ export class RpcServer {
     const preview = store.firstMessage(threadId);
     const context = runner.contextOf(threadId);
     const usage = turn && runner.usageOf(threadId);
+    const speed = runner.speedOf(threadId);
     return {
       status,
       ...(turn?.startedAt ? { since: turn.startedAt } : {}),
       ...(preview ? { preview } : {}),
       ...(context ? { context } : {}),
       ...(usage ? { usage } : {}),
+      ...(speed ? { speed } : {}),
     };
   }
 
@@ -423,6 +425,7 @@ export class RpcServer {
           ...(p.title ? { title: p.title } : {}),
           ...(worktree ? { worktree } : {}),
           ...(p.web ? { web: true } : {}),
+          ...(p.effort ? { effort: p.effort } : {}),
         });
         this.subscribe(conn, thread.id);
         return { thread };
@@ -577,6 +580,13 @@ export class RpcServer {
         if (!p.on) runner.closePages(p.threadId);
         return { thread };
       }
+      case "thread/setEffort": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        return { thread: store.setThreadEffort(p.threadId, p.effort) };
+      }
+      case "model/info":
+        return { key: this.h.model, efforts: this.h.efforts, effort: this.h.reasoningEffort };
       case "thread/archive": {
         const p = this.params(method, raw);
         this.thread(p.threadId);

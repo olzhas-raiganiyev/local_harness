@@ -6,6 +6,7 @@ import {
   ApprovalAction,
   ApprovalDecision,
   ItemId,
+  ReasoningEffort,
   Thread,
   ThreadId,
   ThreadInfo,
@@ -61,6 +62,8 @@ export const ClientRequests = {
       worktree: z.boolean().optional(),
       /** Сразу с «Интернетом» (P5-03). */
       web: z.boolean().optional(),
+      /** Сразу с режимом рассуждений (0.19.0). */
+      effort: ReasoningEffort.optional(),
     }),
     result: z.object({ thread: Thread }),
   },
@@ -138,6 +141,19 @@ export const ClientRequests = {
   "thread/setWeb": {
     params: z.object({ threadId: ThreadId, on: z.boolean() }),
     result: z.object({ thread: Thread }),
+  },
+  /** Режим рассуждений треда (0.19.0); действует со следующего хода. */
+  "thread/setEffort": {
+    params: z.object({ threadId: ThreadId, effort: ReasoningEffort }),
+    result: z.object({ thread: Thread }),
+  },
+  /**
+   * Модель, с которой работает ядро (0.19.0). `efforts` — какие режимы рассуждений она умеет, от
+   * слабого к сильному; пусто — не умеет или сервер не сообщил. `effort` — режим, если в чате не выбран.
+   */
+  "model/info": {
+    params: Empty,
+    result: z.object({ key: z.string(), efforts: z.array(ReasoningEffort), effort: ReasoningEffort }),
   },
   "thread/archive": {
     params: z.object({ threadId: ThreadId }),
