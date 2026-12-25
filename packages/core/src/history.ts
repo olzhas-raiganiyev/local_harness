@@ -113,6 +113,7 @@ export function buildMessages(system: string, entries: HistoryEntry[]): ChatMess
         break;
       }
       case "nudge":
+      case "webSwitch":
       case "modeSwitch": {
         flush();
         messages.push({ role: "user", content: item.text });

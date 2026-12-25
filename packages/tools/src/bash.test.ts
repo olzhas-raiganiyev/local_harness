@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeWs, type Ws } from "./__tests__/helpers.js";
+import { networkNote } from "./network.js";
 import { noSandbox, seatbeltProfile } from "./sandbox.js";
 
 const mac = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
@@ -74,4 +75,43 @@ describe.runIf(mac)("bash в Seatbelt (macOS)", () => {
   it("профиль экранирует кавычки в пути", () => {
     expect(seatbeltProfile('/tmp/a"b', "/Users/x")).toContain('(subpath "/tmp/a\\"b")');
   });
+});
+
+describe("команде нужна сеть (P5-03)", () => {
+  const note = (output: string, command = "x", web = false) => networkNote(command, { output }, web);
+
+  it("узнаёт ошибки сети разных программ и молчит об остальных", () => {
+    for (const text of [
+      "curl: (6) Could not resolve host: a.test",
+      "curl: (7) Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server",
+      "urllib.error.URLError: <urlopen error [Errno 8] nodename nor servname provided, or not known>",
+      "[cause]: Error: getaddrinfo ENOTFOUND a.test",
+      "nc: connectx to 1.1.1.1 port 80 (tcp) failed: Operation not permitted",
+      "ping: sendto: Operation not permitted",
+      "Temporary failure in name resolution",
+    ])
+      expect(note(text), text).toContain("Сеть для команд закрыта песочницей");
+    for (const text of ["ls: nope: No such file", "cp: /etc/x: Operation not permitted", ""])
+      expect(note(text), text).toBe("");
+    // curl -s об ошибке не пишет, а конвейер прячет и код выхода
+    for (const command of [
+      "curl -s https://a.test | head -20",
+      'cd /tmp && curl -so x.html "https://a.test/?a=1&b=2"; echo done',
+      "wget -q https://a.test",
+    ])
+      expect(note("", command), command).not.toBe("");
+    for (const command of ['grep -r "curl https://a.test" .', "curl --version", "python3 x.py"])
+      expect(note("", command), command).toBe("");
+  });
+
+  it("советует то, что есть: со включённым интернетом — web_fetch, без него — сказать пользователю", () => {
+    expect(note("getaddrinfo", "x", true)).toContain("web_fetch");
+    expect(note("getaddrinfo")).toContain("скажи об этом пользователю");
+    expect(note("getaddrinfo")).not.toContain("web_");
+  });
+});
+
+it.runIf(mac)("в песочнице подсказка стоит последней строкой вывода", async () => {
+  const r = await ws.run("bash", { command: "curl -sS -m 5 https://example.test" });
+  expect(r.content).toMatch(/Could not resolve host.*\n\[Сеть для команд закрыта песочницей.*\]$/s);
 });

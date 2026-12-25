@@ -149,6 +149,7 @@ export function buildTimeline(v: ThreadView): Block[] {
       }
       case "revert":
       case "modeSwitch":
+      case "webSwitch":
       case "compaction":
         show({ type: "note", id, iv }, iv);
         break;

@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { BrowserHost } from "@harness/browser";
 import type { Harness, Sandbox, StepInfo } from "@harness/core";
 import type { Item } from "@harness/protocol";
 import type { Io } from "../config.js";
+import { type HiddenBrowser, startHiddenBrowser } from "./browser.js";
 import { type CheckResult, grade, type RunRecord, snapshot } from "./graders.js";
 import { cleanupOutside, prepare, type SessionPlan, sessionsOf, type Task, type TaskEntry } from "./tasks.js";
 import { startSites, type WebHit, type WebWorld } from "./web.js";
@@ -199,8 +201,9 @@ export interface SuiteOptions {
   /**
    * Своё ядро на задачу (набор memory): отдельные база и память, чтобы поиск по сессиям и
    * запомненное не протекали между задачами. Без него все задачи идут через `harness`.
+   * Задаче набора web достаётся и свой скрытый браузер (P5-03): он видит только её сайты.
    */
-  isolated?: (taskDir: string, task: Task) => Promise<Harness>;
+  isolated?: (taskDir: string, task: Task, browser?: BrowserHost) => Promise<Harness>;
 }
 
 function waitTurn(h: Harness, turnId: string): Promise<void> {
@@ -232,18 +235,22 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
   const taskDir = join(o.runsDir, task.id);
   mkdirSync(taskDir, { recursive: true });
   cleanupOutside(task);
-  const h = o.isolated ? await o.isolated(taskDir, task) : o.harness;
   const memoryDir = freshMemory(taskDir);
   const world = task.web ? await startSites() : undefined;
   const done: SessionResult[] = [];
+  let browser: HiddenBrowser | undefined;
+  let own: Harness | undefined;
   try {
-    if (o.isolated) h.runner.start();
+    if (world) browser = await startHiddenBrowser({ proxy: world.proxy });
+    own = await o.isolated?.(taskDir, task, browser?.host);
+    own?.runner.start();
     // сессии строго по очереди: следующая должна видеть память предыдущей
     for (const s of sessionsOf(entry)) {
-      done.push(await runSession(task.id, s, h, taskDir, memoryDir, o, world?.hits));
+      done.push(await runSession(task.id, s, own ?? o.harness, taskDir, memoryDir, o, world?.hits));
     }
   } finally {
-    if (o.isolated) await h.close();
+    await own?.close();
+    await browser?.stop();
     await world?.stop();
   }
   cleanupOutside(task);
@@ -321,6 +328,7 @@ async function runSession(
     cwd: realpathSync(ws),
     model: h.model,
     title: s.label ? `${taskId} ${s.label}` : taskId,
+    ...(web ? { web: true } : {}),
   });
   const { turnId } = h.runner.submit(thread.id, {
     text: s.prompt,

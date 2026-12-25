@@ -59,6 +59,8 @@ export const ClientRequests = {
       title: z.string().optional(),
       /** Отдельный git worktree и ветка для треда (P2-09); папка должна быть в git-репозитории. */
       worktree: z.boolean().optional(),
+      /** Сразу с «Интернетом» (P5-03). */
+      web: z.boolean().optional(),
     }),
     result: z.object({ thread: Thread }),
   },
@@ -130,6 +132,11 @@ export const ClientRequests = {
   /** Режим агента треда (P2-07): build / plan; действует со следующего хода. */
   "thread/setMode": {
     params: z.object({ threadId: ThreadId, mode: AgentMode }),
+    result: z.object({ thread: Thread }),
+  },
+  /** Включить или выключить «Интернет» в треде (P5-03); действует со следующего хода. */
+  "thread/setWeb": {
+    params: z.object({ threadId: ThreadId, on: z.boolean() }),
     result: z.object({ thread: Thread }),
   },
   "thread/archive": {

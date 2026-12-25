@@ -54,6 +54,19 @@ export class Browser {
     }
   }
 
+  /**
+   * Вкладка на одно дело: открыть, прочитать и сразу закрыть. Пока модель думает, страница не должна
+   * держать память: тяжёлая занимает до 1,4 ГБ.
+   */
+  async visit<T>(owner: string, work: (tab: Tab) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const tab = await this.open(owner, signal);
+    try {
+      return await work(tab);
+    } finally {
+      await this.drop(tab);
+    }
+  }
+
   /** Вкладка чата по id; пользование ею отмечается. */
   tab(owner: string, id: string): Tab {
     const t = this.tabs.get(id);

@@ -3,7 +3,7 @@ import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Browser, PART_CHARS, part, type Tab } from "@harness/browser";
+import { Browser, PART_CHARS, part, search, type Tab } from "@harness/browser";
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from "vitest";
 import { browserMissing, type HiddenBrowser, startHiddenBrowser } from "./eval/browser.js";
 import { SITES } from "./eval/sites.js";
@@ -54,6 +54,27 @@ const EXTRA: Record<string, Site> = {
           <iframe src="/inner" title="внутри"></iframe>
           <div id=host></div><script>
             document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = "<button>В тени</button>";</script>`);
+      case "/news":
+        return page(
+          `
+          <div class="top-menu"><a href="/">Главная</a> <a href="/about">О сайте</a></div>
+          <header><h1>Новости порта</h1><p>25 декабря</p></header>
+          <aside>Реклама сбоку</aside>
+          <div class="cookie-bar" style="position:fixed;bottom:0">Мы используем куки <button>Хорошо</button></div>
+          <article><header><h2>Открыт причал</h2></header>
+            <p>Подробности — <a href="/n/%D0%BF%D1%80%D0%B8%D1%87%D0%B0%D0%BB_(7)?utm_source=x&id=5#top">здесь</a>,
+              <a href="https://other.test/a?b=1">источник</a>, <a href="#n1">сноска</a>, <a href="/news">эта же</a>
+              <a href="/icon"></a> <a href="mailto:a@b.test">почта</a> <a href="javascript:void 0">скрипт</a></p>
+            <p id=n1 onclick="1">Самодельная</p><button>Показать ещё</button>
+            <footer>Автор: Аня</footer></article>
+          <nav aria-label="Страницы"><a href="?p=1">1</a> <a href="?p=2">2</a></nav>
+          <footer>© Порт, +7 700 000-00-00</footer>`,
+          "Новости",
+        );
+      case "/robot":
+        return page(
+          `<form id="challenge-form"><div class="anomaly-modal__title">Unfortunately, bots…</div></form>`,
+        );
       case "/inner":
         return page(
           `<p>свой фрейм</p><iframe src="http://bron.test/widget"></iframe><a href="/end">дальше</a>`,
@@ -174,6 +195,48 @@ describe.skipIf(browserMissing())("браузер агента", { concurrent: t
     const refs = [...text.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
     expect(new Set(refs).size).toBe(refs.length);
     expect(s.frames).toHaveLength(3);
+  });
+
+  it("чтение: адреса вместо номеров, меню и подвал отдельно, листалка страниц на месте", async (ctx) => {
+    const { open } = visitor(ctx);
+    const tab = await open();
+    await tab.goto("http://proba.test/news");
+    const s = await tab.read(undefined, true);
+    expect(s.lines).toEqual([
+      "# Новости порта",
+      "25 декабря",
+      "## Открыт причал",
+      "Подробности — [здесь](/n/причал_%287%29?id=5), [источник](https://other.test/a?b=1), сноска, эта же [почта](mailto:a@b.test) скрипт",
+      "Самодельная",
+      'button "Показать ещё"',
+      "Автор: Аня",
+      "[1](/news?p=1) [2](/news?p=2)",
+    ]);
+    expect(s.side).toEqual([
+      "[Главная](/) [О сайте](/about)",
+      "Реклама сбоку",
+      'Мы используем куки button "Хорошо"',
+      "© Порт, +7 700 000-00-00",
+    ]);
+    // та же страница для действий: всё по порядку и с номерами
+    const act = await tab.read();
+    expect(act.side).toEqual([]);
+    expect(act.lines[0]).toBe("[Главная](#1) [О сайте](#2)");
+  });
+
+  it("выдача поиска: настоящие адреса страниц; проверка на робота — ошибка", async (ctx) => {
+    const { chat } = visitor(ctx);
+    const found = (q: string, url: string) => search(browser, chat, q, { url });
+    const hits = await found("кофейня Маяк", "http://poisk.test/html/");
+    expect(hits[0]).toEqual({
+      title: "Кофейня «Маяк», Приозёрск — отзывы посетителей",
+      url: "http://otzyvy.test/mayak",
+      text: expect.stringContaining("рейтинг 4,7"),
+    });
+    expect(await found("zzz", "http://poisk.test/html/")).toEqual([]);
+    await expect(found("кофе", "http://proba.test/robot")).rejects.toThrow(/Обойти это нельзя/);
+    await expect(found("кофе", "http://proba.test/end")).rejects.toThrow(/непонятной страницей/);
+    expect(browser.current(chat)).toBeUndefined();
   });
 
   it("очень длинная страница отдаётся частями без пропусков", async (ctx) => {

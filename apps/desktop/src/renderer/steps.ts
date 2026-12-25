@@ -26,6 +26,8 @@ const TOOLS: Record<string, [IconName, string, string, string]> = {
   task: ["eye", "Изучает", "Изучил", "изучить"],
   memory: ["book", "Запоминает", "Обновил память", "запомнить"],
   session_search: ["search", "Ищет в прошлых тредах", "Искал в прошлых тредах", "найти в прошлых тредах"],
+  web_search: ["globe", "Ищет в интернете", "Искал в интернете", "найти в интернете"],
+  web_fetch: ["globe", "Читает страницу", "Прочитал страницу", "прочитать страницу"],
   skill_view: ["book", "Открывает навык", "Открыл навык", "открыть навык"],
   skill_manage: ["book", "Сохраняет навык", "Сохранил навык", "сохранить навык"],
 };
@@ -37,6 +39,17 @@ export function toolArgs(item: ToolCall): Record<string, unknown> {
   } catch {
     return {}; // аргументы ещё приходят
   }
+}
+
+/** «https://www.site.kz/ceny?x=1» → «site.kz/ceny»: что за страница, видно и так. */
+function shortAddress(url: string): string {
+  const u = URL.parse(url);
+  if (!u) return url;
+  let path = u.pathname;
+  try {
+    path = decodeURI(path);
+  } catch {}
+  return u.host.replace(/^www\./, "") + path.replace(/\/$/, "");
 }
 
 export function describeStep(item: ToolCall): StepView {
@@ -58,7 +71,11 @@ export function describeStep(item: ToolCall): StepView {
       target = s(a.pattern) && `«${s(a.pattern)}»`;
       break;
     case "session_search":
+    case "web_search":
       target = s(a.query) && `«${s(a.query)}»`;
+      break;
+    case "web_fetch":
+      target = shortAddress(s(m.url) || s(a.url));
       break;
     case "task":
       target = s(a.description);

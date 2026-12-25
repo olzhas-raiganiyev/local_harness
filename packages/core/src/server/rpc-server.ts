@@ -422,6 +422,7 @@ export class RpcServer {
           model: p.model ?? this.h.model,
           ...(p.title ? { title: p.title } : {}),
           ...(worktree ? { worktree } : {}),
+          ...(p.web ? { web: true } : {}),
         });
         this.subscribe(conn, thread.id);
         return { thread };
@@ -568,6 +569,11 @@ export class RpcServer {
         const p = this.params(method, raw);
         this.thread(p.threadId);
         return { thread: store.setThreadMode(p.threadId, p.mode) };
+      }
+      case "thread/setWeb": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        return { thread: store.setThreadWeb(p.threadId, p.on) };
       }
       case "thread/archive": {
         const p = this.params(method, raw);

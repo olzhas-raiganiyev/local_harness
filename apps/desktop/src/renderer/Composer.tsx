@@ -29,6 +29,8 @@ export function Composer({
   placeholder,
   mode,
   onMode,
+  web,
+  onWeb,
   onSend,
   onStop,
   options,
@@ -45,6 +47,9 @@ export function Composer({
   placeholder: string;
   mode: AgentMode;
   onMode: (m: AgentMode) => void;
+  /** Может ли агент искать и читать сайты. */
+  web: boolean;
+  onWeb: (on: boolean) => void;
   onSend: (text: string, mode: TurnMode, files: string[]) => Promise<void>;
   onStop?: () => void;
   options?: ReactNode;
@@ -228,6 +233,22 @@ export function Composer({
         >
           {mode === "plan" ? "План" : "Сборка"} <Icon name="down" size={12} />
         </Menu>
+        <button
+          type="button"
+          className={web ? "chip web-chip on" : "chip web-chip"}
+          disabled={disabled}
+          aria-label="Интернет"
+          aria-pressed={web}
+          title={
+            web
+              ? "Агент может искать в интернете и читать сайты. Нажми, чтобы выключить"
+              : "Разрешить агенту искать в интернете и читать сайты"
+          }
+          onClick={() => onWeb(!web)}
+        >
+          <Icon name="globe" size={15} />
+          <span className="chip-text">Интернет</span>
+        </button>
         <span className="spacer" />
         {context ? <ContextRing {...context} /> : null}
         {busy && text.trim() ? (

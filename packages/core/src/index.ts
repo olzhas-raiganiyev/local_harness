@@ -47,6 +47,7 @@ export { SCHEMA_VERSION } from "./store/migrations.js";
 export * from "./store/store.js";
 export * from "./subagents.js";
 export * from "./tool-host.js";
+export * from "./web.js";
 export * from "./worktrees.js";
 
 /** Каталог состояния харнесса: $HARNESS_HOME или ~/.harness. */

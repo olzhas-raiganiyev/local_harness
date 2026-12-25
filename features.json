@@ -239,7 +239,7 @@
       "id": "P5-03",
       "phase": 5,
       "name": "Поиск и чтение: web_search, web_fetch",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-04",

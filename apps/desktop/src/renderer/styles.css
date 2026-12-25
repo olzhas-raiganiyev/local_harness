@@ -1388,6 +1388,21 @@ input::placeholder {
   gap: 6px;
   margin-left: -6px;
 }
+/* тесно — сжимаются подписи папки и ветки, а не уезжает кнопка отправки */
+.composer-row .menu-root:has(.chip-text) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* первой сжимается ветка: у папки имя важнее */
+.composer-row .menu-root + .menu-root:has(.chip-text) {
+  flex-shrink: 8;
+}
+.composer-row .menu-root > .chip {
+  max-width: 100%;
+}
+.composer-row .chip svg {
+  flex: none;
+}
 .composer-row .round-btn {
   margin-left: 4px;
 }
@@ -1849,6 +1864,11 @@ section.terminal {
     width: 220px;
   }
   .header-folder {
+    display: none;
+  }
+}
+@media (max-width: 800px) {
+  .composer.tall .web-chip .chip-text {
     display: none;
   }
 }

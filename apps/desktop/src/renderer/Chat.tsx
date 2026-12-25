@@ -152,6 +152,15 @@ export function Chat({
               if (m === mode) return;
               store.setMode(m).then(() => busy && showInfo("Режим сменится со следующего хода"), showError);
             }}
+            web={view.thread.web === true}
+            onWeb={(on) => {
+              store
+                .setWeb(on)
+                .then(
+                  () => busy && showInfo(`Интернет ${on ? "включится" : "выключится"} со следующего хода`),
+                  showError,
+                );
+            }}
             onSend={(text, how, files) => store.send(text, how, files)}
             onStop={() => void store.interrupt().catch(showError)}
             context={info?.context}
@@ -301,6 +310,7 @@ function Note({ item: i }: { item: Item }) {
       </p>
     );
   if (i.type === "modeSwitch") return <p className="note">Режим: {i.mode === "plan" ? "план" : "сборка"}</p>;
+  if (i.type === "webSwitch") return <p className="note">Интернет {i.on ? "включён" : "выключен"}</p>;
   if (i.type !== "compaction") return null;
   const n = (x: number) => x.toLocaleString("ru");
   const size = `${n(i.tokensBefore)} → ${n(i.tokensAfter)} токенов`;

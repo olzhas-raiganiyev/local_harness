@@ -6,6 +6,7 @@ import { type ApprovalMode, type Harness, type HarnessOptions, openHarness } fro
 import { loadMemoryOptions } from "../memory.js";
 import { loadNudgeOptions } from "../nudges.js";
 import { loadSkillsOptions, withBuiltinSkills } from "../skills.js";
+import { loadWebOptions } from "../web.js";
 import { BrowserBroker } from "./browser-broker.js";
 import { ApprovalBroker, QuestionBroker, RpcServer } from "./rpc-server.js";
 import { listenWebSocket } from "./ws.js";
@@ -105,6 +106,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     sessionSearch: memory !== false,
     skills: withBuiltinSkills(loadSkillsOptions(opts.home)),
     nudges: loadNudgeOptions(opts.home),
+    web: { browser, ...loadWebOptions(opts.home) },
     ...opts.harness,
   });
   const server = new RpcServer(harness, approvals, questions, browser);

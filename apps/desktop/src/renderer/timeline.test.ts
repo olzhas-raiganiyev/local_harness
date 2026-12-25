@@ -224,3 +224,29 @@ it("запись в память после хода стоит под свёр�
   f.ev(3, { type: "turn/completed", turnId: "u1", status: "completed" });
   expect(f.types()).toEqual(["work", "memory"]);
 });
+
+describe("интернет (P5-03)", () => {
+  it("шаги названы словами, адрес — коротко; пока страница не открыта — из запроса", () => {
+    const step = (name: string, args: object, over: object = {}) => {
+      const s = describeStep(tool("t", name, args, over) as never);
+      return [s.verb, s.target, s.note].filter(Boolean).join(" · ");
+    };
+    expect(step("web_search", { query: "кофе" }, { metadata: { count: 3 } })).toBe(
+      "Искал в интернете · «кофе» · найдено 3",
+    );
+    expect(step("web_fetch", { url: "a.test" }, { status: "running" })).toBe("Читает страницу · a.test");
+    const metadata = { url: "https://www.a.test/%D0%BA/?x=1" };
+    expect(step("web_fetch", { url: "a.test/k" }, { metadata })).toBe("Прочитал страницу · a.test/к");
+    expect(step("web_fetch", { url: "https://a.test/" }, { status: "failed" })).toBe(
+      "Не удалось прочитать страницу · a.test",
+    );
+  });
+
+  it("переключение меняет тред и видно в ленте", () => {
+    const f = feed();
+    f.ev(0, { type: "thread/webChanged", on: true });
+    expect(f.view().thread.web).toBe(true);
+    f.item(1, 1, { id: "w", type: "webSwitch", on: true, text: "[Служебно]" });
+    expect(f.types()).toEqual(["note"]);
+  });
+});

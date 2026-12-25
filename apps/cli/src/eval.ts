@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import type { BrowserHost } from "@harness/browser";
 import {
   DEFAULT_NUDGES,
   defaultSandbox,
@@ -177,7 +178,14 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       memory,
       // память и прошлые сессии — свои у каждой задачи (P3-01)
       ...(multi || memory
-        ? { isolated: (dir: string, task: Task) => openHarness({ ...options(dir), ...answers(task) }) }
+        ? {
+            isolated: (dir: string, task: Task, browser?: BrowserHost) =>
+              openHarness({
+                ...options(dir),
+                ...answers(task),
+                ...(browser ? { web: { browser, search: SEARCH_SITE, searchGapMs: 0 } } : {}),
+              }),
+          }
         : {}),
     });
     return summary.passed === summary.tasks ? 0 : 1;
@@ -185,6 +193,9 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     await h.close();
   }
 }
+
+/** Поисковик тестовых сайтов: та же разметка, что у настоящего. */
+const SEARCH_SITE = "http://poisk.test/html/";
 
 /** Кто отвечает на карточки в наборе web: «да» на всё, кроме `decline`. В остальных наборах никто, как раньше. */
 function answers(task: Task): Partial<HarnessOptions> {

@@ -22,6 +22,8 @@ export interface ToolContext {
   /** Рабочая папка треда — граница для путей и песочницы. */
   cwd: string;
   signal: AbortSignal;
+  /** Включён ли «Интернет»: что посоветовать, когда команде нужна сеть (P5-03). */
+  web?: boolean;
   onOutput: (chunk: string) => void;
 }
 

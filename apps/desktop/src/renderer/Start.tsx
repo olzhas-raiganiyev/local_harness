@@ -25,6 +25,7 @@ export function Start({
   const [chosen, setChosen] = useState(() => localStorage.getItem(FOLDER_KEY));
   const [worktree, setWorktree] = useState(false);
   const [mode, setMode] = useState<AgentMode>("build");
+  const [web, setWeb] = useState(false);
   const [typing, setTyping] = useState(false);
   const now = useNow(true, 1000);
   const cwd = chosen ?? recent[0] ?? null;
@@ -67,11 +68,13 @@ export function Start({
           }
           mode={mode}
           onMode={setMode}
+          web={web}
+          onWeb={setWeb}
           onSend={async (text, _mode, files) => {
             if (!cwd) return;
             const was = store.getSnapshot().currentId;
             try {
-              await store.startThread({ cwd, text, files, worktree, mode });
+              await store.startThread({ cwd, text, files, worktree, mode, web });
             } catch (e) {
               if (store.getSnapshot().currentId === was) throw e; // треда нет: текст остаётся здесь
               showError(e);

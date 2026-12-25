@@ -12,6 +12,8 @@ export interface Snapshot {
   url: string;
   title: string;
   lines: string[];
+  /** Меню, шапка, подвал и боковые колонки — только при чтении (`reading`). */
+  side: string[];
   frames: FrameAt[];
   /** Пропущено кусков текста, которых не видит человек. */
   hidden: number;
@@ -46,19 +48,28 @@ function host(url: string): string {
   return URL.parse(url)?.host ?? "";
 }
 
-function lay(t: FrameTree): string[] {
-  return t.read.lines.flatMap((l: Line) => {
+/** Строки страницы с фреймами на своих местах; содержимое меню складывается в `side`. */
+function lay(t: FrameTree, side: string[], lines: Line[] = t.read.lines): string[] {
+  return lines.flatMap((l: Line) => {
     if (typeof l === "string") return wrap(l);
+    if ("side" in l) {
+      side.push(...lay(t, side, l.side));
+      return [];
+    }
     const child = t.inside.get(l.frame);
     if (!child) return [];
     const from = host(child.read.url);
     const name = [l.name && `"${l.name}"`, from && from !== host(t.read.url) ? `(${from})` : ""].filter(
       Boolean,
     );
-    const body = lay(child);
+    const body = lay(child, side);
     return body.length ? [`${["iframe", ...name].join(" ")}:`, ...body.map((x) => `  ${x}`)] : [];
   });
 }
+
+/** Номера фреймов в строках страницы, в том числе внутри меню. */
+export const framesIn = (lines: Line[]): number[] =>
+  lines.flatMap((l) => (typeof l === "string" ? [] : "side" in l ? framesIn(l.side) : [l.frame]));
 
 export function assemble(t: FrameTree): Snapshot {
   const all: FrameTree[] = [];
@@ -67,10 +78,13 @@ export function assemble(t: FrameTree): Snapshot {
     for (const c of x.inside.values()) visit(c);
   };
   visit(t);
+  const side: string[] = [];
+  const lines = lay(t, side);
   return {
     url: t.read.url,
     title: t.read.title,
-    lines: lay(t),
+    lines,
+    side,
     frames: all.map((x) => x.at),
     hidden: all.reduce((n, x) => n + x.read.hidden, 0),
     busy: all.some((x) => x.read.busy),

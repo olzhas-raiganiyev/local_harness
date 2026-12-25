@@ -96,6 +96,16 @@ import {
   traceLine,
 } from "./subagents.js";
 import type { ApprovalHandler, PermissionCheck, ToolContext, ToolHost, ToolInvocation } from "./tool-host.js";
+import {
+  MSG_WEB_OFF,
+  WEB_HINT,
+  WEB_TEXT,
+  WEB_TOOLS,
+  Web,
+  type WebOptions,
+  webFetchSchema,
+  webSearchSchema,
+} from "./web.js";
 
 type ToolCallItem = Extract<Item, { type: "toolCall" }>;
 type TextItem = Extract<Item, { type: "agentMessage" | "reasoning" }>;
@@ -216,6 +226,8 @@ export interface RunnerOptions {
   skills?: SkillsOptions;
   /** Пинки «есть ли что запомнить?» (P3-06). По умолчанию выключены. */
   nudges?: NudgeOptions;
+  /** web_search и web_fetch в тредах с «Интернетом» (P5-03). Без браузера их нет ни в одном. */
+  web?: WebOptions;
 }
 
 export interface RewindResult {
@@ -247,6 +259,8 @@ interface TurnRun {
   maxSteps: number;
   /** Режим агента на этот ход (P2-07). */
   mode: AgentMode;
+  /** Включён ли «Интернет» на этот ход (P5-03). */
+  web: boolean;
   /** Калибровка оценки токенов по последнему ответу сервера: символов и токенов промпта. */
   calib?: { chars: number; tokens: number } | undefined;
   /** Снимок начала хода и пропавшие с тех пор файлы (BUG-033). */
@@ -272,6 +286,7 @@ export class Runner {
   private readonly opts: RunnerOptions;
   private readonly maxSteps: number;
   /** Память и навыки: их же читает и правит вкладка UI (P3-07). */
+  private readonly web: Web | undefined;
   readonly memory: MemoryStore | undefined;
   readonly skills: SkillStore | undefined;
   private readonly workers = new Map<string, Promise<void>>();
@@ -296,6 +311,7 @@ export class Runner {
     this.tools = opts.tools;
     this.memory = opts.memory ? new MemoryStore(opts.memory, opts.store) : undefined;
     this.skills = opts.skills ? new SkillStore(opts.skills, opts.store) : undefined;
+    this.web = opts.web ? new Web(opts.web) : undefined;
     this.maxSteps = Math.max(1, opts.maxSteps ?? 25);
   }
 
@@ -409,6 +425,7 @@ export class Runner {
     this.stopping = true;
     for (const run of this.active.values()) run.ac.abort();
     await this.idle();
+    await this.web?.dispose();
   }
 
   // ───────────────────────── планировщик ─────────────────────────
@@ -452,6 +469,7 @@ export class Runner {
       nudge: undefined,
       maxSteps,
       mode: thread.mode ?? "build",
+      web: Boolean(this.web && thread.web && !thread.parent),
       calib: this.calib.get(thread.id),
       lost: [],
       usageShownAt: 0,
@@ -460,6 +478,7 @@ export class Runner {
     try {
       await this.syncInstructions(thread, turn.id);
       this.syncMode(run);
+      this.syncWeb(run);
       const nudges = thread.parent ? undefined : this.opts.nudges;
       if (nudges && this.memory && memoryNudgeDue(this.store.history(thread.id), nudges.memoryTurns))
         this.nudge(run, "memory", 0);
@@ -490,6 +509,7 @@ export class Runner {
       else this.store.finishTurn(turn.id, "failed", describeError(e), run.usage);
     } finally {
       this.active.delete(thread.id);
+      if (run.web) this.web?.end(thread.id).catch((e) => this.opts.onError?.(e));
     }
   }
 
@@ -729,7 +749,8 @@ export class Runner {
         (this.opts.subagents ? SUBAGENT_HINT : "") +
         (this.opts.memory ? memoryHint(this.opts.memory) : "") +
         (this.opts.sessionSearch ? SESSION_SEARCH_HINT : "") +
-        (this.skills ? SKILLS_HINT : "");
+        (this.skills ? SKILLS_HINT : "") +
+        (run.web ? WEB_HINT : "");
 
     let messages: ChatMessage[] = buildMessages(system, this.store.history(thread.id));
     messages = await this.compact(run, step, system, schemas, messages);
@@ -894,6 +915,10 @@ export class Runner {
       fail(MSG_PLAN_BLOCKED, true);
       return;
     }
+    if (!schema && WEB_TOOLS.has(item.tool)) {
+      fail(MSG_WEB_OFF, true);
+      return;
+    }
     if (!schema) {
       fail(`Нет инструмента «${item.tool}». Доступны: ${schemas.map((s) => s.name).join(", ")}.`, true);
       return;
@@ -925,6 +950,22 @@ export class Runner {
         });
       } catch (e) {
         fail(`Поиск не удался: ${describeError(e)}`);
+      }
+      return;
+    }
+    if (WEB_TOOLS.has(item.tool) && this.web) {
+      const running: ToolCallItem = { ...item, status: "running" };
+      this.store.updateItem(running);
+      try {
+        const r = await raceAbort(this.web.run(thread.id, item.tool, check.args, ac.signal), ac.signal);
+        this.store.completeItem({
+          ...running,
+          status: r.isError ? "failed" : "completed",
+          content: r.content,
+          ...(r.metadata ? { metadata: r.metadata } : {}),
+        });
+      } catch (e) {
+        fail(ac.signal.aborted ? MSG_INTERRUPTED_DURING : `Страница не прочитана: ${describeError(e)}`);
       }
       return;
     }
@@ -976,7 +1017,7 @@ export class Runner {
       return;
     }
     const call: ToolInvocation = { callId: item.callId, name: item.tool, args: check.args };
-    const base = { threadId: thread.id, turnId, cwd: thread.cwd, signal: ac.signal };
+    const base = { threadId: thread.id, turnId, cwd: thread.cwd, signal: ac.signal, web: run.web };
 
     const verdict = this.tools.permission
       ? this.tools.permission(call, base)
@@ -1071,6 +1112,7 @@ export class Runner {
     if (this.memory) s = [...s, memorySchema];
     if (this.opts.sessionSearch) s = [...s, sessionSearchSchema];
     if (this.skills) s = [...s, skillViewSchema, skillManageSchema];
+    if (run.web) s = [...s, webSearchSchema, webFetchSchema];
     return this.opts.askUser ? [...s, askUserSchema] : s;
   }
 
@@ -1174,6 +1216,25 @@ export class Runner {
         type: "modeSwitch",
         mode: run.mode,
         text: MODE_TEXT[run.mode],
+      },
+      0,
+    );
+  }
+
+  /** «Интернет» включили или выключили с прошлого хода — то же, что со сменой режима. */
+  private syncWeb(run: TurnRun): void {
+    let last = false;
+    for (const { item } of this.store.history(run.thread.id)) if (item.type === "webSwitch") last = item.on;
+    if (last === run.web) return;
+    this.store.recordItem(
+      {
+        id: newId("itm"),
+        threadId: run.thread.id,
+        turnId: run.turnId,
+        createdAt: new Date().toISOString(),
+        type: "webSwitch",
+        on: run.web,
+        text: WEB_TEXT[run.web ? "on" : "off"],
       },
       0,
     );

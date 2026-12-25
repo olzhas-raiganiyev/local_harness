@@ -19,6 +19,18 @@ export function netError(code: string): string {
   return text ? `${text} (${code})` : `страница не открылась (${code})`;
 }
 
+/** Адрес для чтения: буквы вместо `%D0%BA`. Пробел и скобки остаются кодом, чтобы не рвать ссылку. */
+export function readableUrl(url: string): string {
+  try {
+    return decodeURI(url).replace(
+      /[\s()<>"]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
+    );
+  } catch {
+    return url;
+  }
+}
+
 /** Адрес, который можно открыть: без схемы — https, логин и пароль в адресе запрещены. */
 export function pageUrl(input: string): string {
   const raw = input.trim();

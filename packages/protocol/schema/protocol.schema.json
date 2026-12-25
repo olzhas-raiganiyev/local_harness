@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "local_harness protocol",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -73,6 +73,15 @@
       },
       "result": {
         "$ref": "#/$defs/ThreadSetModeResult"
+      },
+      "kind": "request"
+    },
+    "thread/setWeb": {
+      "params": {
+        "$ref": "#/$defs/ThreadSetWebParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ThreadSetWebResult"
       },
       "kind": "request"
     },
@@ -315,6 +324,9 @@
             "build",
             "plan"
           ]
+        },
+        "web": {
+          "type": "boolean"
         },
         "parent": {
           "type": "object",
@@ -1132,6 +1144,47 @@
             },
             "type": {
               "type": "string",
+              "const": "webSwitch"
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "threadId",
+            "turnId",
+            "createdAt",
+            "type",
+            "on",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "threadId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "turnId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "type": {
+              "type": "string",
               "const": "nudge"
             },
             "kind": {
@@ -1606,6 +1659,39 @@
             },
             "type": {
               "type": "string",
+              "const": "thread/webChanged"
+            },
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "seq",
+            "threadId",
+            "at",
+            "type",
+            "on"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "threadId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "type": {
+              "type": "string",
               "const": "thread/rewound"
             },
             "itemId": {
@@ -1848,6 +1934,9 @@
           "type": "string"
         },
         "worktree": {
+          "type": "boolean"
+        },
+        "web": {
           "type": "boolean"
         }
       },
@@ -2165,6 +2254,33 @@
       ]
     },
     "ThreadSetModeResult": {
+      "type": "object",
+      "properties": {
+        "thread": {
+          "$ref": "#/$defs/Thread"
+        }
+      },
+      "required": [
+        "thread"
+      ]
+    },
+    "ThreadSetWebParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "threadId",
+        "on"
+      ]
+    },
+    "ThreadSetWebResult": {
       "type": "object",
       "properties": {
         "thread": {

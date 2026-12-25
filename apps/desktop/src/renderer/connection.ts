@@ -219,6 +219,13 @@ export class HarnessStore {
     await this.need().request("thread/setMode", { threadId: id, mode });
   }
 
+  /** «Интернет» в треде (P5-03): действует со следующего хода. */
+  async setWeb(on: boolean): Promise<void> {
+    const id = this.snap.currentId;
+    if (!id) return;
+    await this.need().request("thread/setWeb", { threadId: id, on });
+  }
+
   answerApproval(threadId: string, requestId: string, decision: ApprovalDecision): void {
     const r = this.resolvers.get(requestId);
     this.resolvers.delete(requestId);
@@ -262,11 +269,13 @@ export class HarnessStore {
     files: string[];
     worktree: boolean;
     mode: AgentMode;
+    web: boolean;
   }): Promise<void> {
     const { thread } = await this.need().request("thread/start", {
       cwd: p.cwd,
       title: titleFrom(p.text),
       ...(p.worktree ? { worktree: true } : {}),
+      ...(p.web ? { web: true } : {}),
     });
     this.set({ views: { ...this.snap.views, [thread.id]: emptyView(thread) }, currentId: thread.id });
     try {

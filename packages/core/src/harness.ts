@@ -30,6 +30,7 @@ import type { SkillsOptions } from "./skills.js";
 import { type SnapshotOptions, Snapshots } from "./snapshots.js";
 import { SessionStore } from "./store/store.js";
 import type { ApprovalHandler, ToolHost, ToolInvocation } from "./tool-host.js";
+import type { WebOptions } from "./web.js";
 import { Worktrees } from "./worktrees.js";
 
 /**
@@ -115,6 +116,11 @@ export interface HarnessOptions {
   skills?: SkillsOptions | false;
   /** Пинки «есть ли что запомнить?» (P3-06); по умолчанию выключены, демон и `harness run` включают. */
   nudges?: NudgeOptions | false;
+  /**
+   * Браузер для web_search и web_fetch (P5-03); инструменты получают только треды с «Интернетом».
+   * Демон отдаёт окно приложения, evals — скрытое. Без него (CLI) интернета у агента нет.
+   */
+  web?: WebOptions;
   /** Где создавать git worktree тредов (P2-09); по умолчанию `worktrees/` рядом с базой. */
   worktreesDir?: string;
   /** Python-окружение для чтения документов (P4-02); по умолчанию `$HARNESS_HOME/python`. */
@@ -232,6 +238,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     ...(opts.sessionSearch ? { sessionSearch: true } : {}),
     ...(opts.skills ? { skills: opts.skills } : {}),
     ...(opts.nudges ? { nudges: opts.nudges } : {}),
+    ...(opts.web ? { web: opts.web } : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),

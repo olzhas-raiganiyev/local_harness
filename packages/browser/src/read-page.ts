@@ -6,8 +6,11 @@
  * Элементы, с которыми можно что-то сделать, получают номер: `[Каталог](#3)`, `button "В корзину" #4`.
  * Текст, которого человек не видит (прозрачный, размером в пиксель, за краем страницы), не выводится:
  * там любят прятать инструкции для ИИ. Значение поля пароля не выводится никогда.
+ *
+ * `reading` — страницу только читают (P5-03): вместо номеров у ссылок адреса, а меню, шапка, подвал
+ * и боковые колонки уходят в строки `side`.
  */
-export type Line = string | { frame: number; name: string };
+export type Line = string | { frame: number; name: string } | { side: Line[] };
 
 export interface FrameRead {
   url: string;
@@ -23,7 +26,7 @@ export interface FrameRead {
   cut: boolean;
 }
 
-export function readPage(first: number): FrameRead {
+export function readPage(first: number, reading = false): FrameRead {
   interface Out {
     lines: Line[];
     text: string;
@@ -41,6 +44,8 @@ export function readPage(first: number): FrameRead {
     pre: boolean;
     pointer: boolean;
     depth: number;
+    /** Уже внутри меню или подвала. */
+    side: boolean;
   }
 
   const kept = { refs: new Map<number, Element>(), frames: [] as Element[] };
@@ -138,7 +143,12 @@ export function readPage(first: number): FrameRead {
     if ((el as HTMLElement).isContentEditable && !el.parentElement?.isContentEditable) return "textbox";
     // самодельная кнопка: рука вместо стрелки или обработчик прямо в разметке
     const handmade = el.hasAttribute("onclick") || (style.cursor === "pointer" && !ctx.pointer);
-    if (handmade && tag !== "label" && !el.querySelector("a[href],button,input,select,textarea,[role]"))
+    if (
+      !reading &&
+      handmade &&
+      tag !== "label" &&
+      !el.querySelector("a[href],button,input,select,textarea,[role]")
+    )
       return "clickable";
     return null;
   };
@@ -157,15 +167,71 @@ export function readPage(first: number): FrameRead {
     return s.length ? ` (${s.join(", ")})` : "";
   };
 
-  const number = (el: Element): number => {
+  const mark = (el: Element): string => {
+    if (reading) return "";
     kept.refs.set(next, el);
-    return next++;
+    return ` #${next++}`;
+  };
+
+  /** Адрес ссылки для чтения: на этом же сайте — от корня, буквы вместо %D0, без меток рекламы. */
+  const address = (el: Element): string => {
+    const raw = (el as HTMLAnchorElement).href;
+    if (/^(mailto|tel):/i.test(raw)) return raw;
+    const u = typeof raw === "string" ? URL.parse(raw) : null;
+    if (!u || !/^https?:$/.test(u.protocol)) return "";
+    for (const k of [...u.searchParams.keys()])
+      if (/^(utm_\w+|fbclid|gclid|yclid)$/.test(k)) u.searchParams.delete(k);
+    if (!/^#[/!]/.test(u.hash)) u.hash = "";
+    let short = u.origin === location.origin ? u.href.slice(u.origin.length) : u.href;
+    if (short === location.pathname + location.search) return "";
+    try {
+      short = decodeURI(short);
+    } catch {}
+    // скобка или пробел внутри адреса оборвали бы ссылку
+    short = short.replace(/[\s()<>"]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    return short.length <= 300 ? short : "";
+  };
+
+  /** Доля текста, которая стоит внутри ссылок. */
+  const linked = (el: Element): number => {
+    const all = squash(plain(el)).length;
+    const inside = [...el.querySelectorAll("a")].reduce((n, a) => n + squash(plain(a)).length, 0);
+    return all ? inside / all : 0;
+  };
+
+  /** Меню, шапка, подвал, боковая колонка, баннер о куки. */
+  const looksSide = (el: Element, name: string, style: CSSStyleDeclaration): boolean => {
+    const tag = el.localName;
+    const role = el.getAttribute("role") ?? "";
+    if (/^(nav|aside|search)$/.test(tag)) return true;
+    if (/^(navigation|banner|contentinfo|complementary|search|menu|menubar)$/.test(role)) return true;
+    if (/^(main|article|body)$/.test(tag) || role === "main") return false;
+    if (tag === "header" || tag === "footer") {
+      if (el.closest("main,[role=main],article")) return false;
+      return !el.querySelector("h1") || linked(el) > 0.4;
+    }
+    if (/cookie|consent|gdpr/i.test(name) && /fixed|sticky/.test(style.position)) return true;
+    return (
+      /(^|[\s_-])(nav|navbar|navigation|menu|sidebar|footer|breadcrumbs?|social|share)([\s_-]|$)/i.test(
+        name,
+      ) && linked(el) > 0.5
+    );
+  };
+  const isSide = (el: Element, style: CSSStyleDeclaration): boolean => {
+    const name = `${el.id} ${el.getAttribute("class") ?? ""} ${el.getAttribute("aria-label") ?? ""}`;
+    if (!looksSide(el, name, style)) return false;
+    // листалка страниц — часть содержания, даже если она свёрстана как меню
+    const pager =
+      /(^|[\s_-])(pager|paginat\w*)|страниц/i.test(name) ||
+      el.querySelector("[rel~=next],[rel~=prev]") ||
+      [...el.querySelectorAll("a")].filter((a) => /^\d+$/.test(squash(plain(a)))).length > 1;
+    return !pager;
   };
 
   /** Поле, список или галочка одной строкой. */
   const control = (el: Element, role: string, target = el): string => {
     const input = el as HTMLInputElement;
-    const head = (name: string) => `${name} ${quote(fieldName(el))} #${number(target)}`;
+    const head = (name: string) => `${name} ${quote(fieldName(el))}${mark(target)}`;
     if (
       role === "checkbox" ||
       role === "radio" ||
@@ -174,7 +240,7 @@ export function readPage(first: number): FrameRead {
     ) {
       const checked = input.checked ?? el.getAttribute("aria-checked") === "true";
       const name = fieldName(el) || squash(plain(el));
-      return `${role} ${quote(name)} #${number(target)} ${checked ? "[x]" : "[ ]"}${states(el)}`;
+      return `${role} ${quote(name)}${mark(target)} ${checked ? "[x]" : "[ ]"}${states(el)}`;
     }
     if (role === "select") {
       const all = [...(el as HTMLSelectElement).options];
@@ -298,7 +364,7 @@ export function readPage(first: number): FrameRead {
         if (role === "button") {
           const b = el as HTMLInputElement;
           const name = ariaName(el) || b.value || b.alt || (b.type === "reset" ? "Сбросить" : "Отправить");
-          o.text += ` button ${quote(name)} #${number(el)}${states(el)} `;
+          o.text += ` button ${quote(name)}${mark(el)}${states(el)} `;
         } else o.text += ` ${control(el, role)} `;
         return;
       }
@@ -327,13 +393,17 @@ export function readPage(first: number): FrameRead {
           // картинка внутри кнопки — это её название, а не отдельная картинка
           text.replace(/\[image: ([^\]]*)\]/g, "$1") ||
           squash(el.getAttribute("title") ?? "") ||
-          // ссылка-значок без подписи: о ней говорит хотя бы адрес
-          (role === "link" ? squash(href.replace(/^https?:\/\/[^/]+/, "")).slice(0, 40) : "");
+          // ссылка-значок без подписи: о ней говорит хотя бы адрес; при чтении она не нужна
+          (role === "link" && !reading ? squash(href.replace(/^https?:\/\/[^/]+/, "")).slice(0, 40) : "");
         // за краем страницы бывают ссылки «к содержанию»: человек их не видит
         if (!inner.seen && !text && (!name || role === "link")) return;
-        if (role === "link") o.text += ` [${name || "без текста"}](#${number(el)})`;
+        if (reading && !name) return;
+        if (role === "link" && reading) {
+          const to = address(el);
+          o.text += to ? ` [${name}](${to})` : ` ${text}`;
+        } else if (role === "link") o.text += ` [${name || "без текста"}](${mark(el).trim()})`;
         else if (role !== "clickable" || (name && name.length <= 300))
-          o.text += ` ${role} ${quote(name)} #${number(el)}${states(el)} `;
+          o.text += ` ${role} ${quote(name)}${mark(el)}${states(el)} `;
         else if (content.lines.length === 1) o.text += text;
         else {
           flush(o);
@@ -353,6 +423,14 @@ export function readPage(first: number): FrameRead {
     }
     if (/^inline-/.test(style.display)) o.text += " ";
     flush(o, ctx.pre);
+
+    if (reading && !ctx.side && isSide(el, style)) {
+      const apart = sub();
+      walk(el, apart, { ...ctx, side: true });
+      flush(apart);
+      if (apart.lines.length) o.lines.push({ side: apart.lines });
+      return;
+    }
 
     // строка таблицы и ряд короткого меню — одной строкой
     const row = tag === "tr" || el.getAttribute("role") === "row";
@@ -413,6 +491,7 @@ export function readPage(first: number): FrameRead {
       pre: false,
       pointer: false,
       depth: 0,
+      side: false,
     });
   flush(out);
   return {

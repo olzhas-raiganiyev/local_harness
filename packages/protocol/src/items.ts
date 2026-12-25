@@ -36,6 +36,8 @@ export const Thread = z.object({
   forkedFrom: z.object({ threadId: ThreadId, itemId: ItemId.optional() }).optional(),
   /** Режим агента; нет — build. */
   mode: AgentMode.optional(),
+  /** Включён ли «Интернет»: инструменты web_search и web_fetch (P5-03); нет — выключен. */
+  web: z.boolean().optional(),
   /**
    * Дочерний тред субагента (P2-08): родительский тред и вызов `task`, который его запустил.
    * Такие треды не показываются в общем списке.
@@ -259,6 +261,14 @@ export const ModeSwitchItem = z.object({
   text: z.string(),
 });
 
+/** Пользователь включил или выключил «Интернет» (P5-03): пишется в начале хода, как смена режима. */
+export const WebSwitchItem = z.object({
+  ...itemBase,
+  type: z.literal("webSwitch"),
+  on: z.boolean(),
+  text: z.string(),
+});
+
 /**
  * Служебный пинок (P3-06): «есть ли что запомнить или сделать навыком?». Модель видит `text`
  * сообщением на этом месте истории; пользователю показывать не обязательно.
@@ -282,6 +292,7 @@ export const Item = z.discriminatedUnion("type", [
   SnapshotItem,
   RevertItem,
   ModeSwitchItem,
+  WebSwitchItem,
   NudgeItem,
 ]);
 export type Item = z.infer<typeof Item>;

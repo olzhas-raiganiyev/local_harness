@@ -4,7 +4,13 @@ import type { DatabaseSync } from "node:sqlite";
  * Схема state.db. Версия хранится в PRAGMA user_version; миграции только добавляются.
  * events — append-only журнал (источник истины для replay), остальное — проекции для быстрого чтения.
  */
-const MIGRATIONS: string[] = [
+/** Колонка могла появиться раньше номера версии: повторное добавление — не ошибка. */
+function addColumn(db: DatabaseSync, table: string, name: string, type: string): void {
+  const has = db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, name);
+  if (!has) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+}
+
+const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
   `
   CREATE TABLE threads (
     id          TEXT PRIMARY KEY,
@@ -148,6 +154,37 @@ const MIGRATIONS: string[] = [
         FROM items i WHERE i.done = 1 AND i.type IN ('userMessage', 'agentMessage', 'toolCall') AND (SELECT parent FROM threads WHERE id = i.thread_id) IS NULL ORDER BY i.rowid
       ) WHERE text <> '';
   `,
+  // P5-03: «Интернет» в треде. Текст чужих сайтов в поиск по сессиям не попадает: иначе вредная
+  // страница, прочитанная в одном чате, всплывала бы в других
+  (db) => {
+    addColumn(db, "threads", "web", "INTEGER NOT NULL DEFAULT 0");
+    db.exec(`
+  DROP TRIGGER items_search_insert;
+  DROP TRIGGER items_search_done;
+  CREATE TRIGGER items_search_insert AFTER INSERT ON items
+    WHEN NEW.done = 1 AND NEW.type IN ('userMessage', 'agentMessage', 'toolCall') AND (SELECT parent FROM threads WHERE id = NEW.thread_id) IS NULL
+  BEGIN
+    INSERT INTO search_docs (item_id, thread_id, turn_id, text)
+      SELECT id, thread_id, turn_id, replace(replace(text, 'ё', 'е'), 'Ё', 'Е') FROM (
+        SELECT NEW.id AS id, NEW.thread_id AS thread_id, NEW.turn_id AS turn_id, CASE NEW.type
+          WHEN 'toolCall' THEN CASE WHEN json_extract(NEW.data, '$.tool') IN ('session_search', 'web_search', 'web_fetch') THEN NULL
+            ELSE substr(json_extract(NEW.data, '$.content'), 1, 2000) END
+          ELSE substr(json_extract(NEW.data, '$.text'), 1, 20000) END AS text
+      ) WHERE text <> '';
+  END;
+  CREATE TRIGGER items_search_done AFTER UPDATE OF done ON items
+    WHEN OLD.done = 0 AND NEW.done = 1 AND NEW.type IN ('userMessage', 'agentMessage', 'toolCall') AND (SELECT parent FROM threads WHERE id = NEW.thread_id) IS NULL
+  BEGIN
+    INSERT INTO search_docs (item_id, thread_id, turn_id, text)
+      SELECT id, thread_id, turn_id, replace(replace(text, 'ё', 'е'), 'Ё', 'Е') FROM (
+        SELECT NEW.id AS id, NEW.thread_id AS thread_id, NEW.turn_id AS turn_id, CASE NEW.type
+          WHEN 'toolCall' THEN CASE WHEN json_extract(NEW.data, '$.tool') IN ('session_search', 'web_search', 'web_fetch') THEN NULL
+            ELSE substr(json_extract(NEW.data, '$.content'), 1, 2000) END
+          ELSE substr(json_extract(NEW.data, '$.text'), 1, 20000) END AS text
+      ) WHERE text <> '';
+  END;
+  `);
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -161,7 +198,9 @@ export function migrate(db: DatabaseSync): void {
   for (let v = from; v < SCHEMA_VERSION; v++) {
     db.exec("BEGIN IMMEDIATE");
     try {
-      db.exec(MIGRATIONS[v] ?? "");
+      const step = MIGRATIONS[v] ?? "";
+      if (typeof step === "string") db.exec(step);
+      else step(db);
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec("COMMIT");
     } catch (e) {

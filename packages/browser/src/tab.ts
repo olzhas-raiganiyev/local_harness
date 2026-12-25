@@ -2,7 +2,7 @@ import type { BrowserCommand, BrowserEvent } from "@harness/protocol";
 import { BrowserError, netError, pageUrl } from "./errors.js";
 import type { BrowserHost, SendOptions } from "./host.js";
 import { type FrameRead, readPage } from "./read-page.js";
-import { assemble, type FrameAt, type FrameTree, type Snapshot } from "./snapshot.js";
+import { assemble, type FrameAt, type FrameTree, framesIn, type Snapshot } from "./snapshot.js";
 
 export interface TabTimes {
   /** Сколько ждать саму страницу; дальше — то, что успело прийти. */
@@ -119,14 +119,25 @@ export class Tab {
     }
   }
 
-  /** Прочитать страницу. Если на ней «Загрузка…», немного подождать, пока данные придут. */
-  async read(signal?: AbortSignal): Promise<Snapshot> {
+  /**
+   * Прочитать страницу. Если на ней «Загрузка…», немного подождать, пока данные придут.
+   * `reading` — без номеров элементов: у ссылок адреса, меню и подвал отдельно (P5-03).
+   */
+  async read(signal?: AbortSignal, reading = false): Promise<Snapshot> {
     const until = Date.now() + this.times.busyMs;
     for (;;) {
-      const s = await this.capture(signal);
+      const s = await this.capture(reading, signal);
       if (!s.busy || Date.now() >= until) return s;
       await this.sleep(300, signal);
     }
+  }
+
+  /**
+   * Выполнить свою функцию в изолированной среде страницы. Уходит туда текстом, поэтому не должна
+   * ссылаться ни на что снаружи.
+   */
+  async evaluate<T>(fn: () => T, signal?: AbortSignal): Promise<T> {
+    return (await this.retry((frame) => this.inWorld(`(${String(fn)})()`, frame, signal), signal)) as T;
   }
 
   /** Событие вкладки; раздаёт их `Browser`. */
@@ -256,14 +267,20 @@ export class Tab {
     });
   }
 
-  private async capture(signal?: AbortSignal): Promise<Snapshot> {
+  private capture(reading: boolean, signal?: AbortSignal): Promise<Snapshot> {
+    return this.retry(async (frame) => {
+      const count = { frames: 0, next: 1 };
+      return assemble(await this.frameTree(frame, undefined, 0, count, reading, signal));
+    }, signal);
+  }
+
+  /** Страница сменилась посреди чтения — дождаться новой и прочитать её. */
+  private async retry<T>(work: (frame: string) => Promise<T>, signal?: AbortSignal): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       if (!this.frame) throw new BrowserError("Во вкладке ещё нет страницы");
       try {
-        const count = { frames: 0, next: 1 };
-        return assemble(await this.frameTree(this.frame, undefined, 0, count, signal));
+        return await work(this.frame);
       } catch (e) {
-        // страница сменилась посреди чтения: дождаться новой и прочитать её
         if (signal?.aborted || this.gone || attempt >= 3 || !/context|frame/i.test((e as Error).message))
           throw e;
         await this.settle(Date.now() + this.times.quietMs, signal);
@@ -271,36 +288,55 @@ export class Tab {
     }
   }
 
+  private async inWorld(expression: string, frameId: string, signal?: AbortSignal): Promise<unknown> {
+    return this.run(expression, await this.world(frameId, { signal }), { signal });
+  }
+
+  private async world(frameId: string, o: SendOptions): Promise<number> {
+    const w = (await this.send("Page.createIsolatedWorld", { frameId, worldName: WORLD }, o)) as {
+      executionContextId: number;
+    };
+    return w.executionContextId;
+  }
+
   private async frameTree(
     frameId: string,
     session: string | undefined,
     depth: number,
     count: { frames: number; next: number },
+    reading: boolean,
     signal?: AbortSignal,
   ): Promise<FrameTree> {
     count.frames++;
     const o = { ...(session ? { session } : {}), signal };
-    const world = (await this.send("Page.createIsolatedWorld", { frameId, worldName: WORLD }, o)) as {
-      executionContextId: number;
-    };
-    const context = world.executionContextId;
-    const read = (await this.run(`(${String(readPage)})(${count.next})`, context, o)) as FrameRead;
+    const context = await this.world(frameId, o);
+    const read = (await this.run(
+      `(${String(readPage)})(${count.next}, ${reading})`,
+      context,
+      o,
+    )) as FrameRead;
     const at: FrameAt = { ...(session ? { session } : {}), context, first: count.next, next: read.next };
     count.next = read.next;
     const inside = new Map<number, FrameTree>();
-    for (const line of read.lines) {
-      if (typeof line === "string") continue;
+    for (const index of framesIn(read.lines)) {
       if (depth >= MAX_DEPTH || count.frames >= MAX_FRAMES) break;
-      const child = await this.childFrame(line.frame, context, o).catch(() => null);
+      const child = await this.childFrame(index, context, o).catch(() => null);
       if (!child) continue;
       const other = [...this.sessions].find(([, s]) => s.frame === child);
       if (other) await other[1].ready;
       // фрейм мог исчезнуть или зависнуть: остальная страница от этого не пропадает
-      const tree = await this.frameTree(child, other?.[0] ?? session, depth + 1, count, signal).catch((e) => {
+      const tree = await this.frameTree(
+        child,
+        other?.[0] ?? session,
+        depth + 1,
+        count,
+        reading,
+        signal,
+      ).catch((e) => {
         if (signal?.aborted || this.gone) throw e;
         return null;
       });
-      if (tree) inside.set(line.frame, tree);
+      if (tree) inside.set(index, tree);
     }
     return { read, at, inside };
   }

@@ -120,6 +120,7 @@ interface ThreadRow {
   archived: number;
   forked_from: string | null;
   mode: string | null;
+  web: number;
   parent: string | null;
   worktree: string | null;
 }
@@ -166,6 +167,7 @@ export class SessionStore {
     model: string;
     title?: string;
     mode?: AgentMode;
+    web?: boolean;
     parent?: { threadId: string; itemId: string };
     worktree?: Worktree;
   }): Thread {
@@ -179,12 +181,13 @@ export class SessionStore {
       updatedAt: at,
       archived: false,
       ...(p.mode === "plan" ? { mode: "plan" as const } : {}),
+      ...(p.web ? { web: true } : {}),
       ...(p.parent ? { parent: p.parent } : {}),
       ...(p.worktree ? { worktree: p.worktree } : {}),
     };
     this.tx(() => {
       this.run(
-        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode, parent, worktree) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode, web, parent, worktree) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         thread.id,
         thread.title,
         thread.cwd,
@@ -192,6 +195,7 @@ export class SessionStore {
         at,
         at,
         p.mode ?? "build",
+        p.web ? 1 : 0,
         p.parent ? JSON.stringify(p.parent) : null,
         p.worktree ? JSON.stringify(p.worktree) : null,
       );
@@ -237,6 +241,16 @@ export class SessionStore {
     this.tx(() => {
       this.run("UPDATE threads SET mode = ?, updated_at = ? WHERE id = ?", mode, this.iso(), threadId);
       this.append(threadId, { type: "thread/modeChanged", mode });
+    });
+    return this.requireThread(threadId);
+  }
+
+  /** «Интернет» в треде (P5-03): действует со следующего хода. */
+  setThreadWeb(threadId: string, on: boolean): Thread {
+    this.requireThread(threadId);
+    this.tx(() => {
+      this.run("UPDATE threads SET web = ?, updated_at = ? WHERE id = ?", on ? 1 : 0, this.iso(), threadId);
+      this.append(threadId, { type: "thread/webChanged", on });
     });
     return this.requireThread(threadId);
   }
@@ -711,6 +725,7 @@ export class SessionStore {
       archived: false,
       forkedFrom: { threadId, ...(fromItemId !== undefined ? { itemId: fromItemId } : {}) },
       ...(src.mode === "plan" ? { mode: "plan" as const } : {}),
+      ...(src.web ? { web: true } : {}),
     };
     const ids = new Map<string, string>();
     for (const e of entries) ids.set(e.item.id, newId("itm"));
@@ -718,7 +733,7 @@ export class SessionStore {
     const mapId = (id: string) => ids.get(id) ?? id;
     this.tx(() => {
       this.run(
-        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, forked_from, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, forked_from, mode, web) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         thread.id,
         thread.title,
         thread.cwd,
@@ -727,6 +742,7 @@ export class SessionStore {
         at,
         JSON.stringify(thread.forkedFrom),
         thread.mode ?? "build",
+        thread.web ? 1 : 0,
       );
       this.append(thread.id, { type: "thread/started", thread });
       let openTurn: { old: string; status: Turn["status"] } | undefined;
@@ -1020,6 +1036,7 @@ function toThread(r: ThreadRow): Thread {
     archived: r.archived === 1,
     ...(r.forked_from ? { forkedFrom: JSON.parse(r.forked_from) as NonNullable<Thread["forkedFrom"]> } : {}),
     ...(r.mode === "plan" ? { mode: "plan" as const } : {}),
+    ...(r.web ? { web: true } : {}),
     ...(r.parent ? { parent: JSON.parse(r.parent) as NonNullable<Thread["parent"]> } : {}),
     ...(r.worktree ? { worktree: JSON.parse(r.worktree) as Worktree } : {}),
   };
