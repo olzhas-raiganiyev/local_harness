@@ -84,6 +84,36 @@ describe.skipIf(!ready)("кадры", () => {
     expect(await read(path, { offset: 7 })).toMatchObject({ isError: true });
   }, 60_000);
 
+  // BUG-042: проба на 2,0 с видела уже новую сцену (она началась на 2,1), а вырезался кадр ровно с 2,0 — старый
+  it.each([
+    ["ровный ход кадров", []],
+    ["переменный, как у записи экрана", ["-vf", "mpdecimate=max=0", "-fps_mode", "vfr"]],
+    ["редкие опорные кадры", ["-g", "300", "-sc_threshold", "0"]],
+  ])(
+    "сцена сменилась между пробами — кадр новый: %s",
+    async (_name, how) => {
+      const list = ["red", "blue", "white", "black", "lime", "yellow", "gray", "cyan"];
+      const inputs = list.flatMap((c) => ["-f", "lavfi", "-i", `color=c=${c}:d=2.1:s=320x180:r=10`]);
+      ff(...inputs, "-filter_complex", `concat=n=${list.length}:v=1:a=0`, "-pix_fmt", "yuv420p", "a.mp4");
+      ff("-i", "a.mp4", ...how, "b.mp4");
+      const pages = [await read(join(ws.dir, "b.mp4")), await read(join(ws.dir, "b.mp4"), { offset: 5 })];
+      const got = pages
+        .flatMap((p) => p.images ?? [])
+        .map((i) => rgb(i.file).map((x) => Math.round(x / 127)));
+      expect(got).toEqual([
+        [2, 0, 0],
+        [0, 0, 2],
+        [2, 2, 2],
+        [0, 0, 0],
+        [0, 2, 0],
+        [2, 2, 0],
+        [1, 1, 1],
+        [0, 2, 2],
+      ]);
+    },
+    60_000,
+  );
+
   it("всё время движение: не больше 30 кадров, по всей длине, с подсказкой", async () => {
     ff("-f", "lavfi", "-i", "testsrc2=d=90:s=320x180:r=10", "-pix_fmt", "yuv420p", "m.mp4");
     const r = await read(join(ws.dir, "m.mp4"), { offset: 28 });

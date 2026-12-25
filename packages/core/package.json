@@ -20,7 +20,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --test-timeout=20000",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {

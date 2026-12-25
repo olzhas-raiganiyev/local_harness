@@ -34,7 +34,7 @@ export const VIDEO_TYPES = new Set([
 export const isVideo = (path: string) => VIDEO_TYPES.has(extname(path).toLowerCase());
 
 /** Меняется отбор кадров — меняется и имя файла в хранилище. */
-const FRAMES = "frames-1";
+const FRAMES = "frames-2";
 
 interface Frame extends RawImage {
   /** Секунда от начала. */

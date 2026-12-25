@@ -52,10 +52,14 @@ def probe(path, ffmpeg):
     return seconds, any("attached pic" not in x for x in streams)
 
 
+def pace(seconds):
+    """Проб в секунду и ключи чтения: общие для просмотра и вырезания, иначе кадры разойдутся."""
+    return min(2, SAMPLES / max(seconds, 1)), ["-skip_frame", "nokey"] if seconds > KEYFRAMES_AFTER else []
+
+
 def samples(path, ffmpeg, seconds):
     """Мелкие серые кадры через равные промежутки: [(время, картинка)]."""
-    fps = min(2, SAMPLES / max(seconds, 1))
-    skip = ["-skip_frame", "nokey"] if seconds > KEYFRAMES_AFTER else []
+    fps, skip = pace(seconds)
     # start_time=0: кадр n — это время n/fps, даже если запись начинается позже
     child = subprocess.Popen(
         command(ffmpeg, *skip, "-i", path, "-map", "0:V:0", "-an", "-vf",
@@ -102,13 +106,17 @@ def scenes(shots, limit=MAX_FRAMES):
     return [shots[i][0] for _, i in sorted(best.values(), key=lambda x: x[1])], True
 
 
-def frame(path, ffmpeg, at):
+def frame(path, ffmpeg, at, seconds):
+    """Тот самый кадр, который видели при просмотре. Проба берёт ближайший кадр, и он бывает позже своей отметки:
+    просто «-ss at» отдавал бы предыдущий слайд (BUG-042)."""
+    fps, skip = pace(seconds)
     file = os.path.join(os.environ["TMPDIR"], "frame.png")
     if os.path.exists(file):
         os.remove(file)
     scale = f"scale='trunc(iw*min(1,sqrt({MAX_PIXELS}/(iw*ih)))/2)*2':-2"
     subprocess.run(
-        command(ffmpeg, "-ss", f"{at:.3f}", "-i", path, "-map", "0:V:0", "-frames:v", "1", "-vf", scale, file),
+        command(ffmpeg, *skip, "-noaccurate_seek", "-ss", f"{at:.3f}", "-copyts", "-start_at_zero", "-i", path,
+                "-map", "0:V:0", "-frames:v", "1", "-vf", f"fps={fps}:start_time={at:.6f}:round=near,{scale}", file),
         capture_output=True,
     )
     if not os.path.exists(file):
@@ -128,7 +136,7 @@ def main(path, ffmpeg):
     if not shots:
         raise Refused("Файл повреждён: в видео нет кадров.")
     times, skipped = scenes(shots)
-    frames = [f for t in times if (f := frame(path, ffmpeg, t))]
+    frames = [f for t in times if (f := frame(path, ffmpeg, t, seconds))]
     print(f"Кадров: {len(frames)}", flush=True)
     return {"duration": seconds, "frames": frames, "skipped": skipped}
 
