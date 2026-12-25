@@ -105,12 +105,20 @@ export function approxEqual(a: unknown, b: unknown, tol = 1e-6): boolean {
   return a === b;
 }
 
-/** Python re.search → JS: поддерживаем ведущий флаг (?i). */
+const LETTER = "[\\p{L}\\p{N}_]";
+const EDGE = `(?:(?<!${LETTER})(?=${LETTER})|(?<=${LETTER})(?!${LETTER}))`;
+
+/**
+ * Python re.search → JS: поддерживаем ведущий флаг (?i) и `\b` для всех алфавитов — в JS он знает только
+ * латиницу (BUG-036). Экранированное и наборы в скобках не трогаем.
+ */
 export function pyRegex(src: string): RegExp {
   const m = src.match(/^\(\?([aiLmsux]+)\)/);
-  if (!m) return new RegExp(src, "u");
-  const flags = (m[1] ?? "").includes("i") ? "iu" : "u";
-  return new RegExp(src.slice(m[0].length), flags);
+  const flags = m?.[1]?.includes("i") ? "iu" : "u";
+  const body = src
+    .slice(m?.[0].length ?? 0)
+    .replace(/\\.|\[(?:\\.|[^\]\\])*\]/gs, (x) => (x === "\\b" ? EDGE : x));
+  return new RegExp(body, flags);
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
