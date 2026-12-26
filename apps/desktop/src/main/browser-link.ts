@@ -6,6 +6,7 @@ import {
   type ClientResult,
   connectWebSocket,
   RpcClient,
+  type ScheduleNotice,
   type Transport,
 } from "@harness/protocol";
 
@@ -41,6 +42,8 @@ export class BrowserLink {
   private url = "";
   /** Ошибки приложения, о которых демон ещё не знает. */
   private unsent: ClientParams<"log/report">[] = [];
+  /** Новость расписания (P6-02). */
+  onNotice: ((n: ScheduleNotice) => void) | undefined;
 
   constructor(
     makePages: (emit: (e: BrowserEvent) => void) => Pages,
@@ -70,6 +73,7 @@ export class BrowserLink {
       this.client?.request("browser/event", e).catch(() => {});
     });
     const pages = this.pages;
+    client.onNotification("schedule/notice", (n) => this.onNotice?.(n));
     client.onServerRequest("browser/open", async ({ tab, local, chat }) => {
       await pages.open(tab, local, chat);
       // пока вкладка открывалась, связь могла оборваться: закрыть её больше некому

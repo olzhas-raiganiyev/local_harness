@@ -1,11 +1,11 @@
 import type { AgentMode, ReasoningEffort } from "@harness/protocol";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Composer } from "./Composer.js";
 import type { HarnessStore, Snapshot } from "./connection.js";
 import { baseName, groupThreads, shortFolder, threadTitle } from "./format.js";
 import { Icon } from "./icons.js";
 import { ThreadStatus } from "./Sidebar.js";
-import { Menu, showError, useNow } from "./ui.js";
+import { Dialog, Menu, showError, useNow } from "./ui.js";
 
 const FOLDER_KEY = "harness.folder";
 const EFFORT_KEY = "harness.effort";
@@ -30,36 +30,16 @@ export function Start({
   const [wanted, setWanted] = useState(() => localStorage.getItem(EFFORT_KEY));
   // запомненный режим мог остаться от другой модели
   const effort: ReasoningEffort | undefined = snap.model?.efforts.find((e) => e === wanted);
-  const [typing, setTyping] = useState(false);
   const now = useNow(true, 1000);
   const cwd = chosen ?? recent[0] ?? null;
-  const pick = (folder: string | null) => {
-    if (!folder) return;
+  const pick = (folder: string) => {
     localStorage.setItem(FOLDER_KEY, folder);
     setChosen(folder);
-    setTyping(false);
   };
-  // в приложении — системный выбор папки; в браузере (проверка окна) — поле для пути
-  const choose = () => (window.harness ? window.harness.pickFolder().then(pick, showError) : setTyping(true));
-  const folders = [...new Set([...(cwd ? [cwd] : []), ...recent])].slice(0, 6);
   return (
     <section className="start">
       <div className="start-body">
         <h1>{cwd ? `Что сделаем в папке «${baseName(cwd)}»?` : "С какой папкой поработаем?"}</h1>
-        {typing ? (
-          <form
-            className="path-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              pick(String(new FormData(e.currentTarget).get("path") ?? "").trim());
-            }}
-          >
-            <input name="path" placeholder="/полный/путь/к/папке" aria-label="Папка" />
-            <button type="submit" className="btn">
-              Выбрать
-            </button>
-          </form>
-        ) : null}
         <Composer
           draftKey="new"
           tall
@@ -97,24 +77,7 @@ export function Start({
           }}
           options={
             <>
-              <Menu
-                className={cwd ? "chip on" : "chip"}
-                title={cwd ?? "Папка, где будет работать агент"}
-                items={[
-                  ...folders.map((f) => ({
-                    key: f,
-                    label: baseName(f),
-                    hint: shortFolder(f),
-                    checked: f === cwd,
-                    onSelect: () => pick(f),
-                  })),
-                  { key: "+", label: "Выбрать другую папку…", onSelect: () => void choose() },
-                ]}
-              >
-                <Icon name="folder" size={15} />
-                <span className="chip-text">{cwd ? baseName(cwd) : "Выбрать папку"}</span>
-                <Icon name="down" size={12} />
-              </Menu>
+              <FolderMenu cwd={cwd} recent={recent} onPick={pick} />
               <Menu
                 className="chip"
                 title="Где агент меняет файлы"
@@ -156,5 +119,58 @@ export function Start({
         ) : null}
       </div>
     </section>
+  );
+}
+
+/** Папка, где работать: недавние и выбор любой другой. */
+export function FolderMenu({
+  cwd,
+  recent,
+  onPick,
+}: {
+  cwd: string | null;
+  recent: string[];
+  onPick: (folder: string) => void;
+}) {
+  const [typing, setTyping] = useState(false);
+  const path = useRef<HTMLInputElement>(null);
+  const take = (folder: string | null | undefined) => {
+    setTyping(false);
+    if (folder) onPick(folder);
+  };
+  // в приложении — системный выбор папки; в браузере (проверка окна) — поле для пути
+  const choose = () => (window.harness ? window.harness.pickFolder().then(take, showError) : setTyping(true));
+  const folders = [...new Set([...(cwd ? [cwd] : []), ...recent])].slice(0, 6);
+  return (
+    <>
+      <Menu
+        className={cwd ? "chip on" : "chip"}
+        title={cwd ?? "Папка, где будет работать агент"}
+        items={[
+          ...folders.map((f) => ({
+            key: f,
+            label: baseName(f),
+            hint: shortFolder(f),
+            checked: f === cwd,
+            onSelect: () => take(f),
+          })),
+          { key: "+", label: "Выбрать другую папку…", onSelect: () => void choose() },
+        ]}
+      >
+        <Icon name="folder" size={15} />
+        <span className="chip-text">{cwd ? baseName(cwd) : "Выбрать папку"}</span>
+        <Icon name="down" size={12} />
+      </Menu>
+      {typing ? (
+        <Dialog label="Папка" onClose={() => setTyping(false)}>
+          <div className="path-form">
+            <input ref={path} autoFocus placeholder="/полный/путь/к/папке" aria-label="Папка" />
+            <button type="button" className="btn" onClick={() => take(path.current?.value.trim())}>
+              Выбрать
+            </button>
+          </div>
+        </Dialog>
+      ) : null}
+    </>
   );
 }

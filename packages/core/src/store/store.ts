@@ -7,6 +7,7 @@ import {
   DurableEvent,
   type Item,
   type ReasoningEffort,
+  type ScheduleTask,
   type Thread,
   type TokenUsage,
   type Turn,
@@ -125,6 +126,42 @@ interface ThreadRow {
   effort: string | null;
   parent: string | null;
   worktree: string | null;
+  schedule: string | null;
+  unseen: number;
+}
+
+/** Задача расписания (P6-02), как её задал человек. */
+export interface ScheduleRecord extends ScheduleTask {
+  id: string;
+  enabled: boolean;
+  /** Запуски до этого момента уже были или не нужны. */
+  since: string;
+  createdAt: string;
+}
+
+interface ScheduleRow {
+  id: string;
+  title: string;
+  text: string;
+  cwd: string;
+  web: number;
+  effort: string | null;
+  time: string;
+  days: string;
+  enabled: number;
+  since: string;
+  created_at: string;
+}
+
+/** Первый ход чата, который начала задача расписания. */
+export interface ScheduledTurn {
+  threadId: string;
+  turnId: string;
+  at: string;
+  status: TurnStatus;
+  error?: string;
+  limit?: number;
+  unseen: boolean;
 }
 
 /**
@@ -173,6 +210,8 @@ export class SessionStore {
     effort?: ReasoningEffort;
     parent?: { threadId: string; itemId: string };
     worktree?: Worktree;
+    /** Задача расписания: чат считается непрочитанным, пока его не откроют. */
+    schedule?: string;
   }): Thread {
     const at = this.iso();
     const thread: Thread = {
@@ -188,10 +227,11 @@ export class SessionStore {
       ...(p.effort ? { effort: p.effort } : {}),
       ...(p.parent ? { parent: p.parent } : {}),
       ...(p.worktree ? { worktree: p.worktree } : {}),
+      ...(p.schedule ? { schedule: p.schedule } : {}),
     };
     this.tx(() => {
       this.run(
-        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode, web, effort, parent, worktree) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO threads (id, title, cwd, model, created_at, updated_at, mode, web, effort, parent, worktree, schedule, unseen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         thread.id,
         thread.title,
         thread.cwd,
@@ -203,10 +243,125 @@ export class SessionStore {
         p.effort ?? null,
         p.parent ? JSON.stringify(p.parent) : null,
         p.worktree ? JSON.stringify(p.worktree) : null,
+        p.schedule ?? null,
+        p.schedule ? 1 : 0,
       );
       this.append(thread.id, { type: "thread/started", thread });
     });
     return thread;
+  }
+
+  /** Несколько изменений вместе: либо все, либо ни одного. */
+  atomic<T>(fn: () => T): T {
+    return this.tx(fn);
+  }
+
+  // ───────────────────────── расписание (P6-02) ─────────────────────────
+
+  listSchedules(): ScheduleRecord[] {
+    const rows = this.stmt("SELECT * FROM schedules ORDER BY created_at, rowid").all();
+    return (rows as unknown as ScheduleRow[]).map(toSchedule);
+  }
+
+  getSchedule(id: string): ScheduleRecord | undefined {
+    const row = this.stmt("SELECT * FROM schedules WHERE id = ?").get(id) as ScheduleRow | undefined;
+    return row && toSchedule(row);
+  }
+
+  /** Новая задача или правка прежней. Поменялись дни или время — пропущенное по старым не догоняем. */
+  saveSchedule(p: ScheduleTask, id?: string): ScheduleRecord {
+    const was = id === undefined ? undefined : this.getSchedule(id);
+    if (id !== undefined && !was) throw new Error("Такой задачи уже нет");
+    const at = this.iso();
+    const days = JSON.stringify([...new Set(p.days)].sort((a, b) => a - b));
+    const same = was && was.time === p.time && JSON.stringify(was.days) === days;
+    const key = was?.id ?? newId("sch");
+    this.run(
+      `INSERT INTO schedules (id, title, text, cwd, web, effort, time, days, since, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET title = excluded.title, text = excluded.text, cwd = excluded.cwd,
+         web = excluded.web, effort = excluded.effort, time = excluded.time, days = excluded.days,
+         since = excluded.since`,
+      key,
+      p.title,
+      p.text,
+      p.cwd,
+      p.web ? 1 : 0,
+      p.effort ?? null,
+      p.time,
+      days,
+      same ? was.since : at,
+      at,
+    );
+    return this.getSchedule(key) as ScheduleRecord;
+  }
+
+  setScheduleEnabled(id: string, on: boolean): ScheduleRecord {
+    this.run("UPDATE schedules SET enabled = ?, since = ? WHERE id = ?", on ? 1 : 0, this.iso(), id);
+    const s = this.getSchedule(id);
+    if (!s) throw new Error("Такой задачи уже нет");
+    return s;
+  }
+
+  /** Запуски до этого момента больше не нужны. */
+  touchSchedule(id: string): void {
+    this.run("UPDATE schedules SET since = ? WHERE id = ?", this.iso(), id);
+  }
+
+  /** Чаты запусков остаются. */
+  removeSchedule(id: string): void {
+    this.run("DELETE FROM schedules WHERE id = ?", id);
+  }
+
+  /** Последние запуски задачи, новые первыми. Чаты из архива не показываются. */
+  scheduledTurns(id: string, limit = 10): ScheduledTurn[] {
+    const rows = this.stmt(
+      `SELECT t.id AS thread, t.unseen, u.id AS turn, u.status, u.error, u.created_at AS at,
+         (SELECT json_extract(e.data, '$.limit') FROM events e WHERE e.thread_id = t.id
+            AND e.type = 'turn/completed' AND json_extract(e.data, '$.turnId') = u.id LIMIT 1) AS steps
+       FROM threads t JOIN turns u ON u.rowid = (SELECT MIN(rowid) FROM turns WHERE thread_id = t.id)
+       WHERE t.schedule = ? AND t.archived = 0 ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?`,
+    ).all(id, limit) as unknown as Array<{
+      thread: string;
+      unseen: number;
+      turn: string;
+      status: TurnStatus;
+      error: string | null;
+      at: string;
+      steps: number | null;
+    }>;
+    return rows.map((r) => ({
+      threadId: r.thread,
+      turnId: r.turn,
+      at: r.at,
+      status: r.status,
+      ...(r.error ? { error: r.error } : {}),
+      ...(r.steps ? { limit: r.steps } : {}),
+      unseen: r.unseen === 1,
+    }));
+  }
+
+  firstTurn(threadId: string): string | undefined {
+    const row = this.stmt("SELECT id FROM turns WHERE thread_id = ? ORDER BY rowid LIMIT 1").get(threadId);
+    return (row as { id: string } | undefined)?.id;
+  }
+
+  /** Чат запуска ещё не открывали. */
+  isUnseen(threadId: string): boolean {
+    return Boolean(this.stmt("SELECT 1 FROM threads WHERE id = ? AND unseen = 1").get(threadId));
+  }
+
+  setSeen(threadId: string): void {
+    this.run("UPDATE threads SET unseen = 0 WHERE id = ?", threadId);
+  }
+
+  /** Чаты, где ход идёт или ждёт очереди. Субагенты не в счёт: работает их родитель. */
+  busyThreads(): string[] {
+    const rows = this.stmt(
+      `SELECT DISTINCT u.thread_id AS id FROM turns u JOIN threads t ON t.id = u.thread_id
+       WHERE u.status IN ('queued', 'running') AND t.parent IS NULL`,
+    ).all() as Array<{ id: string }>;
+    return rows.map((r) => r.id);
   }
 
   archiveThread(threadId: string): void {
@@ -1092,6 +1247,23 @@ function toThread(r: ThreadRow): Thread {
     ...(r.effort ? { effort: r.effort as ReasoningEffort } : {}),
     ...(r.parent ? { parent: JSON.parse(r.parent) as NonNullable<Thread["parent"]> } : {}),
     ...(r.worktree ? { worktree: JSON.parse(r.worktree) as Worktree } : {}),
+    ...(r.schedule ? { schedule: r.schedule } : {}),
+  };
+}
+
+function toSchedule(r: ScheduleRow): ScheduleRecord {
+  return {
+    id: r.id,
+    title: r.title,
+    text: r.text,
+    cwd: r.cwd,
+    web: r.web === 1,
+    ...(r.effort ? { effort: r.effort as ReasoningEffort } : {}),
+    time: r.time,
+    days: JSON.parse(r.days) as number[],
+    enabled: r.enabled === 1,
+    since: r.since,
+    createdAt: r.created_at,
   };
 }
 

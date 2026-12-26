@@ -1,4 +1,4 @@
-import type { LogGroup } from "@harness/protocol";
+import { type LogGroup, noticeText } from "@harness/protocol";
 import {
   lazy,
   Suspense,
@@ -23,13 +23,14 @@ import type { LogStart } from "./LogView.js";
 import { OpenLog } from "./log.js";
 import { MemoryPage } from "./MemoryPanel.js";
 import { ReviewPanel } from "./ReviewPanel.js";
+import { SchedulePage } from "./SchedulePage.js";
 import { Settings, type SettingsTab } from "./Settings.js";
 import { ChatNews, NARROW, type SideTab, SideTabs } from "./Side.js";
 import { Search, Sidebar } from "./Sidebar.js";
 import { Start } from "./Start.js";
 import { activeTurn, type ThreadView } from "./state.js";
 import { buildTimeline, changedTurn } from "./timeline.js";
-import { confirmAction, Menu, Overlays, showError, showInfo } from "./ui.js";
+import { confirmAction, Menu, Overlays, showError, showInfo, showNews } from "./ui.js";
 
 // xterm.js — сотни КБ: панель грузится отдельным чанком при первом открытии терминала
 const TerminalPanel = lazy(() => import("./TerminalPanel.js").then((m) => ({ default: m.TerminalPanel })));
@@ -40,7 +41,7 @@ const SIDEBAR_KEY = "harness.sidebar.hidden";
 /** Браузер на месте переписки: она сначала гаснет, потом уступает место; обратно — проявляется. */
 type Full = "" | "going" | "on" | "back";
 
-export type Page = "new" | "chat" | "memory" | "settings";
+export type Page = "new" | "chat" | "schedule" | "memory" | "settings";
 
 /** Переключатель, который помнит себя между запусками. */
 function useStoredFlag(key: string): [boolean, (next?: boolean) => void] {
@@ -142,6 +143,40 @@ export function App({ store }: { store: HarnessStore }) {
 
   const chat = page === "chat" && view;
   const chatId = chat ? chat.thread.id : undefined;
+  // запуск по расписанию прочитан, когда его чат перед глазами
+  const unseen = chatId !== undefined && Boolean(snap.info[chatId]?.unseen);
+  useEffect(() => {
+    if (!unseen || !chatId) return;
+    const look = () => document.hasFocus() && void store.seen(chatId).catch(() => {});
+    look();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [unseen, chatId, store]);
+  // новость расписания: окно не на виду — её покажет система, а открытый чат расскажет сам
+  useEffect(
+    () =>
+      store.onNotice((n) => {
+        if (!document.hasFocus() || (n.threadId && n.threadId === chatId)) return;
+        const id = n.threadId;
+        showNews(`${n.title}: ${noticeText(n)}`, {
+          label: "Открыть",
+          run: () => (id ? openThread(id) : setPage("schedule")),
+        });
+      }),
+    [store, chatId, openThread],
+  );
+  const online = snap.status === "online";
+  useEffect(() => {
+    const bridge = window.harness?.notices;
+    if (!bridge || !online) return;
+    const take = () =>
+      void bridge.take().then((id) => {
+        if (id === "schedule") setPage("schedule");
+        else if (id) openThread(id);
+      }, showError);
+    take();
+    return bridge.onOpen(take);
+  }, [online, openThread]);
   const openLog = useCallback(
     (group?: LogGroup) => {
       setSettings({ tab: "log", log: { threadId: chatId, group } });
@@ -339,6 +374,7 @@ export function App({ store }: { store: HarnessStore }) {
             {snap.models.problem}
           </div>
         ) : null}
+        {page === "schedule" ? <SchedulePage snap={snap} store={store} onOpen={openThread} /> : null}
         {page === "memory" ? <MemoryPage store={store} onOpen={openThread} /> : null}
         {page === "settings" ? (
           <Settings

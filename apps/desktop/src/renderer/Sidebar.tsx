@@ -5,6 +5,7 @@ import type { HarnessStore, Snapshot } from "./connection.js";
 import { duration, folderOf, groupThreads, shortFolder, threadTitle, when } from "./format.js";
 import { Icon, Spinner } from "./icons.js";
 import { ModelMenu } from "./ModelMenu.js";
+import { listedThreads, newsCount } from "./schedule.js";
 import { Dialog, useNow } from "./ui.js";
 
 /** Состояние треда справа от названия: ждёт тебя, работает или когда был. */
@@ -30,6 +31,12 @@ export function ThreadStatus({
         {info.since ? duration(now - Date.parse(info.since)).replace(/ \d+ с$/, "") : "в очереди"}
       </span>
     );
+  if (info?.unseen)
+    return (
+      <span className="thread-state unseen" title="Закончено по расписанию, чат ещё не открывали">
+        <span className="dot" /> {when(thread.updatedAt, new Date(now))}
+      </span>
+    );
   return <span className="thread-state">{when(thread.updatedAt, new Date(now))}</span>;
 }
 
@@ -50,7 +57,11 @@ export function Sidebar({
   onOpen: (id: string) => void;
   onHide: () => void;
 }) {
-  const groups = useMemo(() => groupThreads(snap.threads), [snap.threads]);
+  const groups = useMemo(
+    () => groupThreads(listedThreads(snap.threads, snap.info, snap.currentId)),
+    [snap.threads, snap.info, snap.currentId],
+  );
+  const news = newsCount(snap.schedules ?? []);
   const busy = Object.values(snap.info).some((i) => i.status === "running" || i.status === "queued");
   const now = useNow(true, busy ? 1000 : 60_000);
   return (
@@ -82,6 +93,20 @@ export function Sidebar({
       </button>
       <button
         type="button"
+        className={`nav-item${page === "schedule" ? " active" : ""}`}
+        onClick={() => onPage("schedule")}
+        disabled={snap.status !== "online"}
+      >
+        <Icon name="clock" />
+        <span>Расписание</span>
+        {news ? (
+          <b className="news" title="Запуски, которые ждут тебя или закончились без тебя">
+            {news}
+          </b>
+        ) : null}
+      </button>
+      <button
+        type="button"
         className={`nav-item${page === "memory" ? " active" : ""}`}
         onClick={() => onPage("memory")}
         disabled={snap.status !== "online"}
@@ -103,11 +128,12 @@ export function Sidebar({
                 <button
                   type="button"
                   key={t.id}
-                  className={`thread${active ? " active" : ""}`}
+                  className={`thread${active ? " active" : ""}${t.schedule ? " scheduled" : ""}`}
                   aria-current={active ? "page" : undefined}
                   title={title}
                   onClick={() => onOpen(t.id)}
                 >
+                  {t.schedule ? <Icon name="clock" size={14} /> : null}
                   <span className="thread-title">{title}</span>
                   {t.worktree ? <Icon name="branch" size={13} /> : null}
                   <ThreadStatus thread={t} info={snap.info[t.id]} now={now} />

@@ -5,6 +5,7 @@ import { RpcMessage } from "./jsonrpc.js";
 import { LogEntry } from "./log.js";
 import { ClientRequests, ServerNotifications, ServerRequests } from "./methods.js";
 import { APP_NAME } from "./names.js";
+import { Schedule } from "./schedule.js";
 import { PROTOCOL_VERSION } from "./version.js";
 
 /** Метод "thread/start" → "ThreadStart" (имя определения в JSON Schema). */
@@ -34,6 +35,7 @@ export function protocolJsonSchema(): Record<string, unknown> {
   add("ItemDelta", ItemDelta);
   add("RpcMessage", RpcMessage);
   add("LogEntry", LogEntry);
+  add("Schedule", Schedule);
 
   const index = (kind: string, reg2: Record<string, { params: z.ZodType; result: z.ZodType }>) =>
     Object.fromEntries(

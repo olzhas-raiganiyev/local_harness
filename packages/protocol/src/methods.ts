@@ -7,6 +7,7 @@ import {
   ApprovalDecision,
   ItemId,
   ReasoningEffort,
+  ScheduleId,
   Thread,
   ThreadId,
   ThreadInfo,
@@ -15,6 +16,7 @@ import {
   TurnMode,
 } from "./items.js";
 import { LogBody, LogEntry, LogFilter, LogId } from "./log.js";
+import { Schedule, ScheduleNotice, ScheduleTask } from "./schedule.js";
 
 const Empty = z.object({}).strict();
 
@@ -217,6 +219,24 @@ export const ClientRequests = {
     params: z.object({ threadId: ThreadId, turnId: TurnId.optional() }),
     result: Empty,
   },
+  /** Человек открыл чат запуска по расписанию (0.24.0): пометка `unseen` снимается. */
+  "thread/seen": { params: z.object({ threadId: ThreadId }), result: Empty },
+  /** Задачи по расписанию (0.24.0, P6-02); дальше обновляются уведомлением schedule/changed. */
+  "schedule/list": { params: Empty, result: z.object({ schedules: z.array(Schedule) }) },
+  /** Новая задача, с `id` — правка прежней. Создаёт и меняет задачи только человек, не агент. */
+  "schedule/save": {
+    params: ScheduleTask.extend({ id: ScheduleId.optional() }),
+    result: z.object({ schedule: Schedule }),
+  },
+  /** Выключенная задача не запускается; пропущенное за это время не догоняется. */
+  "schedule/setEnabled": {
+    params: z.object({ id: ScheduleId, on: z.boolean() }),
+    result: z.object({ schedule: Schedule }),
+  },
+  /** Чаты прошлых запусков остаются. */
+  "schedule/remove": { params: z.object({ id: ScheduleId }), result: Empty },
+  /** «Запустить сейчас»: следующий запуск по часам от этого не меняется. */
+  "schedule/run": { params: z.object({ id: ScheduleId }), result: z.object({ threadId: ThreadId }) },
   /** Память между сессиями (P3-07): общая для всех тредов. */
   "memory/read": {
     params: Empty,
@@ -319,6 +339,10 @@ export const ServerNotifications = {
   "thread/info": z.object({ threadId: ThreadId, info: ThreadInfo }),
   /** Модель сменили, загрузили или выгрузили (0.20.0). Приходит всем клиентам. */
   "model/changed": ModelState,
+  /** Задачи, их запуски или задержки изменились (0.24.0). Приходит всем клиентам. */
+  "schedule/changed": z.object({ schedules: z.array(Schedule) }),
+  /** Запуск закончился, ждёт человека или не смог начаться (0.24.0). Приходит всем клиентам. */
+  "schedule/notice": ScheduleNotice,
 } as const;
 
 /**

@@ -305,7 +305,7 @@
       "id": "P6-02",
       "phase": 6,
       "name": "Задачи по расписанию",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P6-03",

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Tulpar AI protocol",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -166,6 +166,60 @@
       },
       "kind": "request"
     },
+    "thread/seen": {
+      "params": {
+        "$ref": "#/$defs/ThreadSeenParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ThreadSeenResult"
+      },
+      "kind": "request"
+    },
+    "schedule/list": {
+      "params": {
+        "$ref": "#/$defs/ScheduleListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ScheduleListResult"
+      },
+      "kind": "request"
+    },
+    "schedule/save": {
+      "params": {
+        "$ref": "#/$defs/ScheduleSaveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ScheduleSaveResult"
+      },
+      "kind": "request"
+    },
+    "schedule/setEnabled": {
+      "params": {
+        "$ref": "#/$defs/ScheduleSetEnabledParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ScheduleSetEnabledResult"
+      },
+      "kind": "request"
+    },
+    "schedule/remove": {
+      "params": {
+        "$ref": "#/$defs/ScheduleRemoveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ScheduleRemoveResult"
+      },
+      "kind": "request"
+    },
+    "schedule/run": {
+      "params": {
+        "$ref": "#/$defs/ScheduleRunParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ScheduleRunResult"
+      },
+      "kind": "request"
+    },
     "memory/read": {
       "params": {
         "$ref": "#/$defs/MemoryReadParams"
@@ -306,6 +360,18 @@
     "model/changed": {
       "params": {
         "$ref": "#/$defs/ModelUseResult"
+      },
+      "kind": "notification"
+    },
+    "schedule/changed": {
+      "params": {
+        "$ref": "#/$defs/ScheduleChangedNotification"
+      },
+      "kind": "notification"
+    },
+    "schedule/notice": {
+      "params": {
+        "$ref": "#/$defs/ScheduleNoticeNotification"
       },
       "kind": "notification"
     }
@@ -499,6 +565,10 @@
             "subdir",
             "state"
           ]
+        },
+        "schedule": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -1299,7 +1369,8 @@
               "enum": [
                 "memory",
                 "skill",
-                "compaction"
+                "compaction",
+                "schedule"
               ]
             },
             "text": {
@@ -2551,7 +2622,9 @@
                 "memoryUndo",
                 "memoryRevert",
                 "revertFiles",
-                "worktree"
+                "worktree",
+                "schedule",
+                "scheduleRun"
               ]
             },
             "value": {
@@ -2675,6 +2748,149 @@
             "missed"
           ]
         }
+      ]
+    },
+    "Schedule": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "cwd": {
+          "type": "string",
+          "format": "starts_with",
+          "pattern": "^\\/.*"
+        },
+        "web": {
+          "type": "boolean"
+        },
+        "effort": {
+          "type": "string",
+          "enum": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "time": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "days": {
+          "minItems": 1,
+          "maxItems": 7,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          }
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "nextAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "held": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "enum": [
+                "app",
+                "model",
+                "folder",
+                "previous",
+                "busy"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "text"
+          ]
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "threadId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "waiting",
+                  "done",
+                  "limit",
+                  "failed",
+                  "stopped"
+                ]
+              },
+              "error": {
+                "type": "string"
+              },
+              "unseen": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "threadId",
+              "turnId",
+              "at",
+              "status"
+            ]
+          }
+        }
+      },
+      "required": [
+        "title",
+        "text",
+        "cwd",
+        "web",
+        "time",
+        "days",
+        "id",
+        "enabled",
+        "createdAt",
+        "runs"
       ]
     },
     "ThreadStartParams": {
@@ -3451,6 +3667,9 @@
               "speed": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "unseen": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -3562,6 +3781,181 @@
       "type": "object",
       "properties": {},
       "additionalProperties": false
+    },
+    "ThreadSeenParams": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "threadId"
+      ]
+    },
+    "ThreadSeenResult": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "ScheduleListParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "ScheduleListResult": {
+      "type": "object",
+      "properties": {
+        "schedules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Schedule"
+          }
+        }
+      },
+      "required": [
+        "schedules"
+      ]
+    },
+    "ScheduleSaveParams": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "cwd": {
+          "type": "string",
+          "format": "starts_with",
+          "pattern": "^\\/.*"
+        },
+        "web": {
+          "type": "boolean"
+        },
+        "effort": {
+          "type": "string",
+          "enum": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
+        "time": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "days": {
+          "minItems": 1,
+          "maxItems": 7,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          }
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "title",
+        "text",
+        "cwd",
+        "web",
+        "time",
+        "days"
+      ]
+    },
+    "ScheduleSaveResult": {
+      "type": "object",
+      "properties": {
+        "schedule": {
+          "$ref": "#/$defs/Schedule"
+        }
+      },
+      "required": [
+        "schedule"
+      ]
+    },
+    "ScheduleSetEnabledParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "on"
+      ]
+    },
+    "ScheduleSetEnabledResult": {
+      "type": "object",
+      "properties": {
+        "schedule": {
+          "$ref": "#/$defs/Schedule"
+        }
+      },
+      "required": [
+        "schedule"
+      ]
+    },
+    "ScheduleRemoveParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "ScheduleRemoveResult": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "ScheduleRunParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "ScheduleRunResult": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "threadId"
+      ]
     },
     "MemoryReadParams": {
       "type": "object",
@@ -4612,6 +5006,9 @@
             "speed": {
               "type": "number",
               "exclusiveMinimum": 0
+            },
+            "unseen": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -4622,6 +5019,55 @@
       "required": [
         "threadId",
         "info"
+      ]
+    },
+    "ScheduleChangedNotification": {
+      "type": "object",
+      "properties": {
+        "schedules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Schedule"
+          }
+        }
+      },
+      "required": [
+        "schedules"
+      ]
+    },
+    "ScheduleNoticeNotification": {
+      "type": "object",
+      "properties": {
+        "scheduleId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "done",
+            "limit",
+            "failed",
+            "waiting",
+            "held"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "scheduleId",
+        "title",
+        "kind",
+        "text"
       ]
     }
   }

@@ -9,5 +9,6 @@ export * from "./log.js";
 export * from "./log-text.js";
 export * from "./methods.js";
 export * from "./names.js";
+export * from "./schedule.js";
 export * from "./version.js";
 export * from "./workbook.js";

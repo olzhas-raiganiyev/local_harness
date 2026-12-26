@@ -71,6 +71,11 @@ const EXTRA: Record<string, Site> = {
           <footer>© Порт, +7 700 000-00-00</footer>`,
           "Новости",
         );
+      case "/sale":
+        return page(`<p>Пачка: <s>7 100 ₸</s> <strong>6 400 ₸</strong></p>
+          <p><span style="text-decoration:line-through"><b>13</b> <i>200</i>&nbsp;₸</span> 9 990 ₸</p>
+          <a href="/p/1"><div>Кения <del><span>8 000 ₸</span> <span style="display:inline-block">7 000 ₸</span></del></div></a>
+          <table><tr><td>Сидамо</td><td><del>5 000</del> 4 500</td></tr></table>`);
       case "/robot":
         return page(
           `<form id="challenge-form"><div class="anomaly-modal__title">Unfortunately, bots…</div></form>`,
@@ -222,6 +227,19 @@ describe.skipIf(browserMissing())("браузер агента", { concurrent: t
     const act = await tab.read();
     expect(act.side).toEqual([]);
     expect(act.lines[0]).toBe("[Главная](#1) [О сайте](#2)");
+  });
+
+  it("зачёркнутая цена отличается от новой", async (ctx) => {
+    const { open } = visitor(ctx);
+    const tab = await open();
+    await tab.goto("http://proba.test/sale");
+    const { lines } = await tab.read(undefined, true);
+    expect(lines).toEqual([
+      "Пачка: ~~7 100 ₸~~ 6 400 ₸",
+      "~~13 200 ₸~~ 9 990 ₸",
+      "[Кения ~~8 000 ₸~~ 7 000 ₸](/p/1)",
+      "Сидамо | ~~5 000~~ 4 500",
+    ]);
   });
 
   it("выдача поиска: настоящие адреса страниц; проверка на робота — ошибка", async (ctx) => {

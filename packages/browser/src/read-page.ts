@@ -8,6 +8,8 @@
  * там любят прятать инструкции для ИИ. Значения полей для пароля, карты и кода не выводятся никогда:
  * с P5-06 их заполняет человек, и страница с ними остаётся открытой.
  *
+ * Зачёркнутое выводится как `~~7 100 ₸~~`: без этого старую цену не отличить от новой (BUG-053).
+ *
  * Номер закреплён за элементом, пока он есть на странице: после действия соседние номера не съезжают, и
  * несколько полей можно заполнить подряд (P5-05).
  *
@@ -64,6 +66,7 @@ export function readPage(first: number, reading = false): FrameRead {
     mute: boolean;
     pre: boolean;
     pointer: boolean;
+    struck: boolean;
     depth: number;
     /** Уже внутри меню или подвала. */
     side: boolean;
@@ -112,7 +115,8 @@ export function readPage(first: number, reading = false): FrameRead {
   const sub = (): Out => ({ lines: [], text: "", prefix: "", indent: "" });
 
   const flush = (o: Out, raw = false) => {
-    const t = raw ? o.text.trimEnd() : squash(o.text);
+    // «~~7 100~~ ~~₸~~» → «~~7 100 ₸~~»: сумма и знак валюты часто лежат в разных элементах
+    const t = raw ? o.text.trimEnd() : squash(o.text.replace(/~~(\s*)~~/g, "$1"));
     o.text = "";
     if (!t.trim()) return;
     o.lines.push(o.indent + o.prefix + t);
@@ -345,6 +349,7 @@ export function readPage(first: number, reading = false): FrameRead {
           if (i > 0) flush(o, true);
           o.text += part;
         });
+      else if (ctx.struck) o.text += data.replace(/^(\s*)([\s\S]*?)(\s*)$/, "$1~~$2~~$3");
       else o.text += data;
       return;
     }
@@ -371,6 +376,14 @@ export function readPage(first: number, reading = false): FrameRead {
       seen: !lost && style.visibility === "visible" && Number.parseFloat(style.fontSize) >= 4,
       pre: /^(pre|pre-wrap|break-spaces)$/.test(style.whiteSpace),
       pointer: style.cursor === "pointer",
+      // черта родителя не проходит через inline-block и вынутые из строки элементы
+      struck:
+        /^(s|del|strike)$/.test(tag) ||
+        style.textDecorationLine.includes("line-through") ||
+        (ctx.struck &&
+          !/^inline-/.test(style.display) &&
+          style.float === "none" &&
+          !/absolute|fixed/.test(style.position)),
     };
     if (el.getAttribute("aria-busy") === "true") busy = true;
 
@@ -547,6 +560,7 @@ export function readPage(first: number, reading = false): FrameRead {
       mute: false,
       pre: false,
       pointer: false,
+      struck: false,
       depth: 0,
       side: false,
     });

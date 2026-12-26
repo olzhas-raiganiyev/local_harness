@@ -7,6 +7,9 @@ import {
   type ModelState,
   type ReasoningEffort,
   RpcClient,
+  type Schedule,
+  type ScheduleNotice,
+  type ScheduleTask,
   type Thread,
   type ThreadInfo,
   type TurnMode,
@@ -52,6 +55,16 @@ export interface Bridge {
   docs?: DocsBridge;
   /** Журнал в файл (U-06). */
   log?: LogBridge;
+  /** Чат, который просит открыть системное уведомление (P6-02). */
+  notices?: NoticesBridge;
+}
+
+export interface NoticesBridge {
+  /** Что открыть после нажатия на уведомление: чат или «schedule»; null — нажатия не было. */
+  take(): Promise<string | null>;
+  onOpen(cb: () => void): () => void;
+  /** Чат открыт: уведомление о нём больше не нужно. */
+  seen(threadId: string): void;
 }
 
 declare global {
@@ -82,6 +95,8 @@ export interface Snapshot {
   draftFiles: string[];
   /** Растёт при правках памяти из UI: карточки «Запомнил» перечитывают свою отметку (P3-07). */
   memoryRev: number;
+  /** Задачи по расписанию (P6-02); null — ещё не знаем. */
+  schedules: Schedule[] | null;
 }
 
 function infoFromUrl(): ConnInfo | null {
@@ -108,8 +123,10 @@ export class HarnessStore {
     draft: null,
     draftFiles: [],
     memoryRev: 0,
+    schedules: null,
   };
   private readonly listeners = new Set<() => void>();
+  private readonly noticeListeners = new Set<(n: ScheduleNotice) => void>();
   private client: RpcClient | null = null;
   private readonly resolvers = new Map<string, (d: ApprovalDecision) => void>();
   private readonly answers = new Map<string, (a: Answer) => void>();
@@ -173,6 +190,10 @@ export class HarnessStore {
       if (was !== info.status) void this.refreshThreads();
     });
     client.onNotification("model/changed", (m) => this.setModels(m));
+    client.onNotification("schedule/changed", ({ schedules }) => this.set({ schedules }));
+    client.onNotification("schedule/notice", (n) => {
+      for (const l of this.noticeListeners) l(n);
+    });
     client.onServerRequest("approval/request", (req) => this.onApproval(req));
     client.onServerRequest("question/ask", (req) => this.onQuestion(req));
     client.onClose(() => {
@@ -190,6 +211,10 @@ export class HarnessStore {
     this.sendErrors();
     // не ждём: сервер модели может долго молчать, а чаты читать уже можно
     void this.refreshModels();
+    void client.request("schedule/list", {}).then(
+      ({ schedules }) => this.set({ schedules }),
+      () => {}, // оставлен работать демон прежней версии: расписания у него нет
+    );
     // догоняем открытые треды по replay
     for (const id of Object.keys(this.snap.views)) await this.sync(id);
   }
@@ -445,6 +470,36 @@ export class HarnessStore {
   async revertMemory(id: number): Promise<void> {
     await this.need().request("memory/revert", { id });
     this.set({ memoryRev: this.snap.memoryRev + 1 });
+  }
+
+  // ───── расписание (P6-02) ─────
+
+  onNotice = (l: (n: ScheduleNotice) => void): (() => void) => {
+    this.noticeListeners.add(l);
+    return () => this.noticeListeners.delete(l);
+  };
+
+  async saveSchedule(task: ScheduleTask, id?: string): Promise<void> {
+    await this.need().request("schedule/save", { ...task, ...(id ? { id } : {}) });
+  }
+
+  async setScheduleEnabled(id: string, on: boolean): Promise<void> {
+    await this.need().request("schedule/setEnabled", { id, on });
+  }
+
+  async removeSchedule(id: string): Promise<void> {
+    await this.need().request("schedule/remove", { id });
+  }
+
+  async runSchedule(id: string): Promise<void> {
+    await this.need().request("schedule/run", { id });
+    await this.refreshThreads();
+  }
+
+  /** Чат запуска открыт перед человеком. */
+  async seen(threadId: string): Promise<void> {
+    window.harness?.notices?.seen(threadId);
+    await this.need().request("thread/seen", { threadId });
   }
 
   // ───── журнал (U-06) ─────

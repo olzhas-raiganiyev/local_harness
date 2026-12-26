@@ -152,6 +152,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     model: harness.model,
     startedAt: new Date().toISOString(),
   };
+  server.schedules.start();
   const file = daemonInfoPath(opts.home);
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(info, null, 2), { mode: 0o600 });

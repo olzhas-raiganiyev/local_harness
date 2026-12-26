@@ -4,6 +4,7 @@ import { z } from "zod";
 export const ThreadId = z.string().min(1);
 export const TurnId = z.string().min(1);
 export const ItemId = z.string().min(1);
+export const ScheduleId = z.string().min(1);
 /** Время — ISO 8601 в UTC. */
 export const Timestamp = z.iso.datetime();
 
@@ -62,6 +63,8 @@ export const Thread = z.object({
   parent: z.object({ threadId: ThreadId, itemId: ItemId }).optional(),
   /** Тред работает в своём git worktree (P2-09); cwd — внутри него. */
   worktree: Worktree.optional(),
+  /** Задача расписания, которая начала этот тред (0.24.0); самой задачи уже может не быть. */
+  schedule: ScheduleId.optional(),
 });
 export type Thread = z.infer<typeof Thread>;
 
@@ -96,6 +99,8 @@ export const ThreadInfo = z.object({
   usage: TokenUsage.optional(),
   /** Скорость последнего шага, токенов в секунду; пока модель пишет — оценка (0.19.0). */
   speed: z.number().positive().optional(),
+  /** Запуск по расписанию закончился, а чат ещё не открывали (0.24.0). */
+  unseen: z.boolean().optional(),
 });
 export type ThreadInfo = z.infer<typeof ThreadInfo>;
 
@@ -304,7 +309,7 @@ export const WebSwitchItem = z.object({
 export const NudgeItem = z.object({
   ...itemBase,
   type: z.literal("nudge"),
-  kind: z.enum(["memory", "skill", "compaction"]),
+  kind: z.enum(["memory", "skill", "compaction", "schedule"]),
   text: z.string(),
 });
 

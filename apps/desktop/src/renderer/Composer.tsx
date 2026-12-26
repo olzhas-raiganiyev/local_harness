@@ -237,41 +237,13 @@ export function Composer({
         >
           {mode === "plan" ? "План" : "Сборка"} <Icon name="down" size={12} />
         </Menu>
-        <button
-          type="button"
-          className={web ? "chip web-chip lit" : "chip web-chip"}
-          disabled={disabled}
-          aria-label="Интернет"
-          aria-pressed={web}
-          title={
-            web
-              ? "Агент может искать в интернете, читать сайты и действовать на них. Нажми, чтобы выключить"
-              : "Разрешить агенту искать в интернете, читать сайты и действовать на них"
-          }
-          onClick={() => onWeb(!web)}
-        >
-          <Icon name="globe" size={15} />
-          <span className="chip-text">Интернет</span>
-        </button>
-        {thinking && thinking.efforts.length > 1 ? (
-          <Menu
-            className={thinking.effort === "none" ? "chip think-chip" : "chip think-chip lit"}
-            label={`Рассуждения: ${EFFORTS[thinking.effort].label.toLowerCase()}`}
-            title="Сколько модель думает перед ответом и каждым действием"
-            up={!tall}
-            items={thinking.efforts.map((e) => ({
-              key: e,
-              label: EFFORTS[e].label,
-              hint: EFFORTS[e].hint,
-              checked: e === thinking.effort,
-              onSelect: () => thinking.onChange(e),
-            }))}
-          >
-            <Icon name="bulb" size={15} />
-            <span className="chip-text">{EFFORTS[thinking.effort].chip}</span>
-            <Icon name="down" size={12} />
-          </Menu>
-        ) : null}
+        <WebChip on={web} disabled={disabled} onChange={onWeb} />
+        <ThinkingChip
+          efforts={thinking?.efforts}
+          effort={thinking?.effort}
+          up={!tall}
+          onChange={(e) => thinking?.onChange(e)}
+        />
         <div className="composer-end">
           {speed || context ? (
             <span className="stats">
@@ -323,6 +295,70 @@ export function Composer({
         </div>
       </div>
     </div>
+  );
+}
+
+/** «Интернет»: включённый виден цветом. */
+export function WebChip({
+  on,
+  disabled = false,
+  onChange,
+}: {
+  on: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={on ? "chip web-chip lit" : "chip web-chip"}
+      disabled={disabled}
+      aria-label="Интернет"
+      aria-pressed={on}
+      title={
+        on
+          ? "Агент может искать в интернете, читать сайты и действовать на них. Нажми, чтобы выключить"
+          : "Разрешить агенту искать в интернете, читать сайты и действовать на них"
+      }
+      onClick={() => onChange(!on)}
+    >
+      <Icon name="globe" size={15} />
+      <span className="chip-text">Интернет</span>
+    </button>
+  );
+}
+
+/** Рассуждения модели (D-087). Выбирать не из чего или модель о них не сказала — кнопки нет. */
+export function ThinkingChip({
+  efforts = [],
+  effort,
+  up = false,
+  onChange,
+}: {
+  efforts?: ReasoningEffort[] | undefined;
+  effort: ReasoningEffort | undefined;
+  up?: boolean;
+  onChange: (e: ReasoningEffort) => void;
+}) {
+  if (!effort || efforts.length < 2) return null;
+  return (
+    <Menu
+      className={effort === "none" ? "chip think-chip" : "chip think-chip lit"}
+      label={`Рассуждения: ${EFFORTS[effort].label.toLowerCase()}`}
+      title="Сколько модель думает перед ответом и каждым действием"
+      up={up}
+      items={efforts.map((e) => ({
+        key: e,
+        label: EFFORTS[e].label,
+        hint: EFFORTS[e].hint,
+        checked: e === effort,
+        onSelect: () => onChange(e),
+      }))}
+    >
+      <Icon name="bulb" size={15} />
+      <span className="chip-text">{EFFORTS[effort].chip}</span>
+      <Icon name="down" size={12} />
+    </Menu>
   );
 }
 

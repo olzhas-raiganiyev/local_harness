@@ -122,7 +122,7 @@ import {
   webFetchSchema,
   webSearchSchema,
 } from "./web.js";
-import { hasWebText, lastingRequest, markForeign } from "./web-guard.js";
+import { hasWebText, lastingRequest, markForeign, NOTE_UNSEEN } from "./web-guard.js";
 
 type ToolCallItem = Extract<Item, { type: "toolCall" }>;
 type TextItem = Extract<Item, { type: "agentMessage" | "reasoning" }>;
@@ -141,6 +141,9 @@ const SITE_STOP =
   "Не повторяй и не ищи обход: ни через другие страницы, ни через поиск и команды. Заверши то, что от этого не зависит, и прямо скажи пользователю, что не сделано: он отказал.";
 /** На сайте «другой путь» — это почти всегда то же действие в обход отказа (P5-05). */
 export const MSG_SITE_DECLINED = `Пользователь отказал, действие на сайте не выполнено. ${SITE_STOP}`;
+/** Запуск по расписанию: из-за каждой догадки работа вставала бы посреди ночи (D-096). */
+export const MSG_UNSEEN_ALONE =
+  "Адрес не открыт: его не было ни в задаче, ни в поиске, ни на прочитанных страницах, ты составил его сам. Такой адрес открывается только с разрешения пользователя, а задача идёт по расписанию, и его может не быть рядом. Возьми ссылку со страницы (меню и подвал покажет full: true) или из поиска, а если нужное уже прочитано — обойдись им. Без этого адреса никак — вызови ещё раз: работа остановится и подождёт разрешения.";
 export const MSG_SITE_REFUSED = `Пользователь уже отказал в этом же действии, второй раз его не спрашиваем. ${SITE_STOP}`;
 
 export const MSG_DECLINED =
@@ -587,6 +590,7 @@ export class Runner {
       await this.syncInstructions(thread, turn.id);
       this.syncMode(run);
       this.syncWeb(run);
+      if (thread.schedule && this.store.firstTurn(thread.id) === turn.id) this.nudge(run, "schedule", 0);
       const nudges = thread.parent ? undefined : this.opts.nudges;
       if (nudges && this.memory && memoryNudgeDue(this.store.history(thread.id), nudges.memoryTurns))
         this.nudge(run, "memory", 0);
@@ -1406,6 +1410,11 @@ export class Runner {
     if (check.action === "deny") return fail(check.reason);
     const { request } = check;
     if (this.refused(run.thread.id, request)) return fail(MSG_SITE_REFUSED);
+    if (this.guessedAlone(run, request)) {
+      const metadata = { ...item.metadata, unseen: request.detail };
+      this.store.completeItem({ ...item, status: "failed", content: MSG_UNSEEN_ALONE, metadata });
+      return false;
+    }
     const decision = await this.askApproval(run, step, request);
     if (decision === "acceptAlways" && request.rule) {
       try {
@@ -1436,6 +1445,17 @@ export class Runner {
         return i.decision === "decline";
     }
     return false;
+  }
+
+  /**
+   * Запуск по расписанию просит адрес, который модель составила сама, и просит впервые. Сначала пусть
+   * попробует обойтись: адрес не открывается в любом случае, а карточка появится, если он нужен и правда.
+   */
+  private guessedAlone({ thread, turnId }: TurnRun, action: ApprovalAction): boolean {
+    if (action.note !== NOTE_UNSEEN || !thread.schedule || this.store.firstTurn(thread.id) !== turnId)
+      return false;
+    if (action.rule && this.sessionAllowed.get(thread.id)?.has(action.rule)) return false;
+    return !this.items(thread.id).some((i) => i.type === "toolCall" && i.metadata?.unseen === action.detail);
   }
 
   /** Есть ли в чате текст с сайтов — свой или из старого чата, найденного через session_search. */

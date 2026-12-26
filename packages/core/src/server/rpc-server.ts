@@ -22,6 +22,7 @@ import type { Harness } from "../harness.js";
 import type { Journal } from "../journal.js";
 import type { MemoryFile, MemoryStore } from "../memory.js";
 import type { QuestionAnswer, QuestionRequest } from "../modes.js";
+import { Scheduler } from "../schedule.js";
 import type { MemoryLedgerEntry } from "../store/store.js";
 import type { ApprovalRequest } from "../tool-host.js";
 import { actionOf } from "./actions.js";
@@ -49,6 +50,9 @@ class RpcError extends Error {
     this.code = code;
   }
 }
+
+/** Эти запросы пишет в журнал сам dispatch: раньше запроса к модели или с тем, чего нет в ответе. */
+const SELF_LOGGED = new Set<ClientMethod>(["turn/start", "schedule/run", "schedule/remove"]);
 
 interface PendingApproval {
   req: ApprovalRequest;
@@ -240,6 +244,8 @@ export class RpcServer {
   readonly approvals: ApprovalBroker;
   readonly questions: QuestionBroker;
   readonly browser: BrowserBroker;
+  /** Расписание (P6-02): задачи пойдут после `start()`, его вызывает демон. */
+  readonly schedules: Scheduler;
   private readonly h: Harness;
   private readonly connections = new Set<Connection>();
   private readonly offs: Array<() => void> = [];
@@ -264,8 +270,29 @@ export class RpcServer {
     this.offs.push(harness.store.subscribe((e) => this.broadcast(e.threadId, "thread/event", e)));
     this.offs.push(harness.runner.onDelta((d: ItemDelta) => this.broadcast(d.threadId, "item/delta", d)));
     const changed = (threadId: string) => this.infoChanged(threadId);
-    approvals.onChange(changed);
-    questions.onChange(changed);
+    this.schedules = new Scheduler({
+      store: harness.store,
+      runner: harness.runner,
+      models: harness.models,
+      model: () => harness.model,
+      journal: harness.journal,
+      appOpen: () => browser.ready,
+      waiting: (threadId) => this.waiting(threadId),
+    });
+    this.offs.push(
+      this.schedules.onChange((schedules) => {
+        for (const c of this.connections) c.notify("schedule/changed", { schedules });
+      }),
+      this.schedules.onNotice((n) => {
+        for (const c of this.connections) c.notify("schedule/notice", n);
+      }),
+    );
+    const asked = (threadId: string) => {
+      changed(threadId);
+      this.schedules.runChanged(threadId);
+    };
+    approvals.onChange(asked);
+    questions.onChange(asked);
     this.offs.push(harness.runner.onContext(changed));
     const models = harness.models?.onChange(() => {
       for (const c of this.connections) c.notify("model/changed", this.modelState());
@@ -298,6 +325,7 @@ export class RpcServer {
   }
 
   close(): void {
+    this.schedules.stop();
     for (const off of this.offs) off();
     this.approvals.onChange(undefined);
     this.questions.onChange(undefined);
@@ -312,13 +340,19 @@ export class RpcServer {
     for (const c of this.connections) if (c.threads.has(threadId)) c.notify(method, params);
   }
 
+  /** Чего чат ждёт от человека. */
+  private waiting(threadId: string): string | undefined {
+    const [approval] = this.approvals.pendingFor(threadId);
+    if (approval) return `Ждёт твоего разрешения: ${approval.action.summary}`;
+    const [question] = this.questions.pendingFor(threadId);
+    return question && `Спрашивает: ${question.question}`;
+  }
+
   /** Живые сведения о треде для списка: что с ним сейчас, как назвать, сколько занято контекста. */
   private info(threadId: string): ThreadInfo {
     const { store, runner } = this.h;
     const turn = store.activeTurn(threadId);
-    const waits =
-      this.approvals.pendingFor(threadId).length > 0 || this.questions.pendingFor(threadId).length > 0;
-    const status = waits
+    const status = this.waiting(threadId)
       ? "waiting"
       : turn
         ? "running"
@@ -336,6 +370,7 @@ export class RpcServer {
       ...(context ? { context } : {}),
       ...(usage ? { usage } : {}),
       ...(speed ? { speed } : {}),
+      ...(status === "idle" && store.isUnseen(threadId) ? { unseen: true } : {}),
     };
   }
 
@@ -379,8 +414,7 @@ export class RpcServer {
     }
     try {
       const result = await this.dispatch(conn, msg.method, msg.params);
-      // отправку записал сам dispatch: раньше запроса к модели, а не после
-      if (msg.method !== "turn/start") this.acted(msg.method, msg.params, result);
+      if (!SELF_LOGGED.has(msg.method)) this.acted(msg.method, msg.params, result);
       conn.send({ id, result });
     } catch (e) {
       this.refused(msg.method, msg.params, e);
@@ -550,6 +584,40 @@ export class RpcServer {
         this.thread(p.threadId);
         try {
           return await runner.rewind(p.threadId, p.itemId, { files: p.files });
+        } catch (e) {
+          throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
+        }
+      }
+      case "thread/seen": {
+        const p = this.params(method, raw);
+        this.thread(p.threadId);
+        this.schedules.seen(p.threadId);
+        this.infoChanged(p.threadId);
+        return {};
+      }
+      case "schedule/list":
+        return { schedules: this.schedules.list() };
+      case "schedule/save": {
+        const { id, ...task } = this.params(method, raw);
+        return this.attempt(() => ({ schedule: this.schedules.save(task, id) }));
+      }
+      case "schedule/setEnabled": {
+        const p = this.params(method, raw);
+        return this.attempt(() => ({ schedule: this.schedules.setEnabled(p.id, p.on) }));
+      }
+      case "schedule/remove": {
+        const p = this.params(method, raw);
+        const was = this.schedules.remove(p.id);
+        this.acted(method, p, was && { schedule: was });
+        return {};
+      }
+      case "schedule/run": {
+        const p = this.params(method, raw);
+        try {
+          // без подписки: чат ещё не открыт, и карточка разрешения пришла бы в пустоту
+          const run = await this.schedules.run(p.id);
+          this.acted(method, p, { ...run, schedule: this.h.store.getSchedule(p.id) });
+          return { threadId: run.threadId };
         } catch (e) {
           throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
         }
@@ -769,6 +837,7 @@ export class RpcServer {
       }
       case "browser/attach":
         this.browser.attach(conn);
+        this.schedules.poke();
         return {};
       case "browser/event":
         this.browser.event(conn, this.params(method, raw));

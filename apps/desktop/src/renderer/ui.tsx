@@ -25,6 +25,11 @@ interface Toast {
   id: number;
   text: string;
   kind: "error" | "info";
+  action?: ToastAction | undefined;
+}
+interface ToastAction {
+  label: string;
+  run: () => void;
 }
 interface Overlay {
   confirm: (Confirm & { answer: (ok: boolean) => void }) | null;
@@ -57,9 +62,11 @@ export function confirmAction(c: Confirm): Promise<boolean> {
 
 const closeToast = (id: number) => setOverlay({ toasts: overlay.toasts.filter((t) => t.id !== id) });
 
-function toast(text: string, kind: Toast["kind"], ms: number): void {
+function toast(text: string, kind: Toast["kind"], ms: number, action?: ToastAction): void {
   const id = nextToast++;
-  setOverlay({ toasts: [...overlay.toasts.filter((t) => t.text !== text), { id, text, kind }].slice(-3) });
+  setOverlay({
+    toasts: [...overlay.toasts.filter((t) => t.text !== text), { id, text, kind, action }].slice(-3),
+  });
   setTimeout(() => closeToast(id), ms);
 }
 export const showError = (e: unknown) => {
@@ -68,6 +75,8 @@ export const showError = (e: unknown) => {
   window.dispatchEvent(new CustomEvent("harness:error", { detail: e }));
 };
 export const showInfo = (text: string) => toast(text, "info", 4000);
+/** Новость, на которую можно перейти: висит дольше обычной. */
+export const showNews = (text: string, action?: ToastAction) => toast(text, "info", 12_000, action);
 export const copyText = (text: string) =>
   void navigator.clipboard.writeText(text).then(() => showInfo("Скопировано"), showError);
 
@@ -115,6 +124,18 @@ export function Overlays() {
         {o.toasts.map((t) => (
           <div key={t.id} className={`toast toast-${t.kind}`} role={t.kind === "error" ? "alert" : "status"}>
             <span>{t.text}</span>
+            {t.action ? (
+              <button
+                type="button"
+                className="text-btn strong"
+                onClick={() => {
+                  closeToast(t.id);
+                  t.action?.run();
+                }}
+              >
+                {t.action.label}
+              </button>
+            ) : null}
             <button type="button" className="icon-btn" aria-label="Закрыть" onClick={() => closeToast(t.id)}>
               <Icon name="x" size={14} />
             </button>

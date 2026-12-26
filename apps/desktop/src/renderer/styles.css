@@ -444,6 +444,9 @@ kbd {
   padding: 7px 8px 7px 30px;
   border-radius: 8px;
 }
+.thread.scheduled {
+  padding-left: 8px;
+}
 .thread .icon {
   color: var(--sub);
 }
@@ -1938,6 +1941,219 @@ input::placeholder {
 }
 .more {
   margin-top: 8px;
+}
+
+/* ───── расписание ───── */
+.news {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--soft);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+  color: var(--acc);
+}
+.unseen {
+  color: var(--acc);
+}
+.unseen .dot {
+  background: var(--acc);
+}
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.page-lead {
+  max-width: 68ch;
+  margin-top: -24px;
+  color: var(--sub);
+  text-wrap: pretty;
+}
+.tasks-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+}
+.tasks {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  list-style: none;
+}
+.tasks > li {
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.task-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px 24px;
+}
+.task-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.task-main h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.task-main p {
+  font-size: 13px;
+}
+.task-main p::first-letter {
+  text-transform: uppercase;
+}
+.task-row.off h2 {
+  color: var(--sub);
+}
+.task-held {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ask-ink);
+}
+.task-actions {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  gap: 10px;
+}
+.switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+  background: light-dark(#c9cede, #3a3f52);
+  transition: background 0.16s;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  inset: 2px auto auto 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.16s;
+}
+.switch[aria-checked="true"] {
+  background: var(--ok);
+}
+.switch[aria-checked="true"]::after {
+  transform: translateX(14px);
+}
+.task-runs {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 6px;
+}
+.task-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.task-run:hover {
+  background: var(--pick);
+}
+.task-run .spinner {
+  width: 12px;
+  height: 12px;
+}
+.task-run.is-done .dot {
+  background: var(--ok);
+}
+.task-run.is-failed .dot {
+  background: var(--del);
+}
+.task-run.is-limit .dot,
+.task-run.is-waiting .dot {
+  background: var(--ask-ink);
+}
+.task-run.unseen,
+.task-run.is-waiting {
+  font-weight: 500;
+  color: var(--ink);
+}
+.task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.task-form textarea {
+  width: 100%;
+  min-height: 44px;
+  max-height: 40vh;
+  padding: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: none;
+}
+.task-when-row,
+.task-form-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.task-time {
+  width: 62px;
+  padding: 5px 0;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+.days {
+  display: flex;
+  gap: 2px;
+  margin: 0 4px;
+  padding: 0;
+  border: 0;
+}
+.task-time[aria-invalid="true"] {
+  border-color: var(--del);
+}
+.task-bad {
+  color: var(--del);
+  font-size: 13px;
+}
+.days button {
+  width: 34px;
+  padding: 6px 0;
+  text-align: center;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.days button:hover {
+  color: var(--ink);
+}
+.days [aria-pressed="true"] {
+  background: var(--pick);
+  color: var(--ink);
+  font-weight: 500;
 }
 
 /* ───── настройки и журнал ───── */

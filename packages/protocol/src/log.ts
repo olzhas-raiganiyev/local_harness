@@ -44,6 +44,8 @@ export const LogActionName = z.enum([
   "memoryRevert",
   "revertFiles",
   "worktree",
+  "schedule",
+  "scheduleRun",
 ]);
 export type LogActionName = z.infer<typeof LogActionName>;
 

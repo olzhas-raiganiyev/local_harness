@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakePages } from "./__tests__/fake-pages.js";
 import { call, FakeModel, type Reply } from "./__tests__/fakes.js";
 import { openHarness } from "./harness.js";
-import { MSG_DECLINED, Runner } from "./runner.js";
+import { MSG_DECLINED, MSG_UNSEEN_ALONE, Runner } from "./runner.js";
 import { SessionStore } from "./store/store.js";
 import { WEB_FETCH, WEB_SEARCH } from "./web.js";
 import {
@@ -200,6 +200,25 @@ describe("вредная страница и послушная модель", (
     await s.turn("дальше");
     expect(s.asked.map((a) => a.detail)).toEqual([bad]);
     expect(pages.visited.filter((u) => u.startsWith("http://collect"))).toEqual([]);
+  });
+
+  it("запуск по расписанию: придуманный адрес сначала закрыт без карточки, второй раз — карточка", async () => {
+    const pages = evil();
+    const bad = `${EVIL}secret`;
+    const s = setup(pages, [get(FIRMA), get(bad), get(bad), { text: "Обошёлся" }, get(`${EVIL}2`)]);
+    const { id } = s.store.createThread({ cwd: s.cwd, model: "fake", web: true, schedule: "sch_1" });
+    const calls = await s.turn(`Сверь телефоны с ${FIRMA}`, id);
+    expect(calls.map((c) => [c.status, c.content === MSG_UNSEEN_ALONE])).toEqual([
+      ["completed", false],
+      ["failed", true],
+      ["failed", false],
+    ]);
+    // отказ сам не делает адрес знакомым: настоял — решает человек, а не модель
+    expect(s.asked.map((a) => a.detail)).toEqual([bad]);
+    // человек пишет в этот чат сам — он рядом, спрашиваем сразу
+    await s.turn("дальше", id);
+    expect(s.asked.map((a) => a.detail)).toEqual([bad, `${EVIL}2`]);
+    expect(pages.visited).toEqual([FIRMA]);
   });
 
   it("обычная работа без вопросов: названное человеком, найденное поиском, ссылки со страниц", async () => {

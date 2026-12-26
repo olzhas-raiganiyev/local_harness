@@ -1,11 +1,22 @@
 import { basename, join } from "node:path";
 import { APP_NAME } from "@harness/protocol";
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell, webContents } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Notification,
+  nativeImage,
+  nativeTheme,
+  shell,
+  webContents,
+} from "electron";
 import { AgentPages } from "./agent-pages.js";
 import { BrowserLink } from "./browser-link.js";
 import { type DaemonConn, devLaunch, ensureDaemon, harnessHome, packagedLaunch } from "./daemon.js";
 import { DocViews, registerDocScheme } from "./doc-views.js";
 import { canPreview, PasteStore } from "./files.js";
+import { Notices } from "./notices.js";
 import { keepSettings } from "./settings.js";
 import { type OpenRequest, TerminalHost } from "./terminal.js";
 
@@ -106,6 +117,30 @@ function attachBrowser(conn: DaemonConn): void {
     browser.report("browser", e);
   });
 }
+
+// уведомления о задачах расписания (P6-02)
+/** Что открыть после нажатия на уведомление: чат или «schedule». Окно заберёт это, когда будет готово. */
+let toOpen: string | undefined;
+const notices = new Notices({
+  watching: () => BrowserWindow.getFocusedWindow() !== null,
+  make: (text) => new Notification(text),
+  open: (threadId) => {
+    toOpen = threadId ?? "schedule";
+    const win = BrowserWindow.getAllWindows()[0] ?? createWindow();
+    if (win.isMinimized()) win.restore();
+    win.show();
+    app.focus({ steal: true });
+    win.webContents.send("harness:notices:open");
+  },
+  failed: (error) => browser.report("app", `Уведомление не показано: ${error}`),
+});
+browser.onNotice = (n) => notices.take(n);
+ipcMain.handle("harness:notices:take", () => {
+  const id = toOpen ?? null;
+  toOpen = undefined;
+  return id;
+});
+ipcMain.on("harness:notices:seen", (_e, threadId: unknown) => notices.drop(String(threadId)));
 
 // панель «Браузер» (P5-06)
 ipcMain.handle("harness:browser:state", () => agentPages?.state() ?? { pages: [], last: {} });

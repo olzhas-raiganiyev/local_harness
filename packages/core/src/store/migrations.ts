@@ -187,6 +187,27 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
   },
   // D-087: режим рассуждений треда; пусто — как настроено у модели
   (db) => addColumn(db, "threads", "effort", "TEXT"),
+  // P6-02: расписание. `since` — всё, что должно было запуститься раньше, уже запущено или не нужно
+  (db) => {
+    db.exec(`
+  CREATE TABLE IF NOT EXISTS schedules (
+    id         TEXT PRIMARY KEY,
+    title      TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    cwd        TEXT NOT NULL,
+    web        INTEGER NOT NULL DEFAULT 0,
+    effort     TEXT,
+    time       TEXT NOT NULL,
+    days       TEXT NOT NULL,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    since      TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  `);
+    addColumn(db, "threads", "schedule", "TEXT");
+    addColumn(db, "threads", "unseen", "INTEGER NOT NULL DEFAULT 0");
+    db.exec("CREATE INDEX IF NOT EXISTS threads_schedule ON threads(schedule) WHERE schedule IS NOT NULL");
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

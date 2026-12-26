@@ -27,6 +27,10 @@ const ACTIONS: Partial<Record<ClientMethod, LogActionName>> = {
   "memory/undo": "memoryUndo",
   "memory/revert": "memoryRevert",
   "review/revert": "revertFiles",
+  "schedule/save": "schedule",
+  "schedule/setEnabled": "schedule",
+  "schedule/remove": "schedule",
+  "schedule/run": "scheduleRun",
 };
 
 /** `raw` — параметры, как их прислало окно: при отказе они могли и не пройти проверку. */
@@ -38,8 +42,10 @@ export function actionOf(method: ClientMethod, raw: unknown, result?: unknown): 
   if (method === "thread/worktree" && p.action === "status") return undefined;
   const s = (k: string) => (typeof p[k] === "string" ? (p[k] as string) : undefined);
   const thread = (result as Partial<ClientResult<"thread/start">> | undefined)?.thread;
+  const task = (result as Partial<ClientResult<"schedule/save">> | undefined)?.schedule;
   const turnId = (result as Partial<ClientResult<"turn/start">> | undefined)?.turnId ?? s("turnId");
-  const threadId = thread?.id ?? s("threadId");
+  const started = (result as Partial<ClientResult<"schedule/run">> | undefined)?.threadId;
+  const threadId = thread?.id ?? started ?? s("threadId");
   const files = Array.isArray(p.attachments) ? p.attachments.map(String) : [];
   const text = {
     start: s("cwd"),
@@ -47,6 +53,8 @@ export function actionOf(method: ClientMethod, raw: unknown, result?: unknown): 
     rewind: (result as Partial<ClientResult<"thread/rewind">> | undefined)?.text,
     memory: s("text"),
     revertFiles: Array.isArray(p.paths) ? p.paths.join("\n") : undefined,
+    schedule: s("title") ?? task?.title,
+    scheduleRun: task?.title,
   }[action as string];
   const value = {
     // «в очередь» — обычная отправка, отдельно отмечаем только сказанное вдогонку
@@ -59,12 +67,26 @@ export function actionOf(method: ClientMethod, raw: unknown, result?: unknown): 
     memory: s("target"),
     memoryUndo: p.id === undefined ? undefined : String(p.id),
     memoryRevert: p.id === undefined ? undefined : String(p.id),
+    schedule:
+      method === "schedule/save"
+        ? p.id === undefined
+          ? "new"
+          : "edit"
+        : method === "schedule/remove"
+          ? "remove"
+          : p.on === true
+            ? "on"
+            : "off",
+    scheduleRun: "hand",
   }[action as string];
   return {
     action,
     who: { ...(threadId ? { threadId } : {}), ...(turnId ? { turnId } : {}) },
     ...(value ? { value } : {}),
     ...(text ? { text } : {}),
-    body: { ...(text ? { text } : {}), ...(files.length ? { files } : {}) },
+    body: {
+      ...(task && text ? { text: task.text } : text ? { text } : {}),
+      ...(files.length ? { files } : {}),
+    },
   };
 }

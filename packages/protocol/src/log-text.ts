@@ -28,6 +28,8 @@ const ACTIONS: Record<LogActionName, string> = {
   memoryRevert: "Память возвращена к прежней правке",
   revertFiles: "Файлы возвращены к состоянию до хода",
   worktree: "Отдельная ветка",
+  schedule: "Расписание",
+  scheduleRun: "Запуск задачи",
 };
 
 const VALUES: Partial<Record<LogActionName, Record<string, string>>> = {
@@ -52,6 +54,14 @@ const VALUES: Partial<Record<LogActionName, Record<string, string>>> = {
   },
   memory: { user: "о тебе", memory: "о работе" },
   worktree: { merge: "слита", remove: "удалена", keep: "оставлена" },
+  schedule: {
+    new: "новая задача",
+    edit: "задача изменена",
+    on: "задача включена",
+    off: "задача выключена",
+    remove: "задача удалена",
+  },
+  scheduleRun: { auto: "по расписанию", hand: "вручную" },
 };
 
 const PROBLEMS: Record<string, string> = {
