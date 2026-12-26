@@ -4,15 +4,16 @@ import { AnsweredQuestion, ApprovalPanel, QuestionPanel } from "./Ask.js";
 import { browserBridge, type PageInfo } from "./browser.js";
 import { Composer } from "./Composer.js";
 import type { HarnessStore, ModelInfo } from "./connection.js";
-import { FileChip, TurnChanges } from "./Files.js";
+import { TurnChanges } from "./Files.js";
 import { averageSpeed, baseName, duration, folderOf, speedText, usageText, usageTitle } from "./format.js";
 import { Icon, Spinner } from "./icons.js";
 import { type Lost, lostTitle } from "./lost.js";
 import { Markdown } from "./Markdown.js";
 import { MemoryCard } from "./MemoryPanel.js";
-import { activeTurn, type ItemView, itemText, lastUsage, type ThreadView, waitedMs } from "./state.js";
+import { activeTurn, itemText, lastUsage, type ThreadView, waitedMs } from "./state.js";
 import type { Block } from "./timeline.js";
-import { confirmAction, showError, showInfo, useNow } from "./ui.js";
+import { UserMessage } from "./UserMessage.js";
+import { showError, showInfo, useNow } from "./ui.js";
 import { PlanCard, WorkBlock } from "./Work.js";
 
 /** Насколько близко к концу лента ещё считается прокрученной до конца. */
@@ -98,6 +99,7 @@ export function Chat({
               key={`${b.type}:${b.id}`}
               block={b}
               busy={busy}
+              archived={view.thread.archived}
               cwd={view.thread.cwd}
               store={store}
               onReview={onReview}
@@ -247,19 +249,21 @@ function Tokens({ usage }: { usage: TokenUsage | undefined }) {
 const BlockView = memo(function BlockView({
   block: b,
   busy,
+  archived,
   cwd,
   store,
   onReview,
 }: {
   block: Block;
   busy: boolean;
+  archived: boolean;
   cwd: string;
   store: HarnessStore;
   onReview: (turnId: string) => void;
 }) {
   switch (b.type) {
     case "user":
-      return <UserMessage iv={b.iv} busy={busy} store={store} />;
+      return <UserMessage iv={b.iv} busy={busy} archived={archived} store={store} />;
     case "text":
       return itemText(b.iv).trim() ? <Markdown text={itemText(b.iv)} /> : null;
     case "work":
@@ -363,57 +367,5 @@ function Note({ item: i }: { item: Item }) {
       <summary>Начало разговора сжато в резюме: {size}</summary>
       <Markdown text={i.summary} />
     </details>
-  );
-}
-
-function UserMessage({ iv, busy, store }: { iv: ItemView; busy: boolean; store: HarnessStore }) {
-  const i = iv.item;
-  if (i.type !== "userMessage") return null;
-  const rewind = async () => {
-    const ok = await confirmAction({
-      title: "Вернуться к этому сообщению?",
-      text: "Файлы станут такими, как были до него. Само сообщение и всё после него уйдут из переписки, а текст вернётся в поле ввода.",
-      ok: "Вернуться",
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      const warning = await store.rewind(i.id);
-      if (warning) showError(warning);
-    } catch (e) {
-      showError(e);
-    }
-  };
-  return (
-    <div className="user">
-      {i.attachments?.length ? (
-        <div className="file-chips">
-          {i.attachments.map((p) => (
-            <FileChip key={p} path={p} />
-          ))}
-        </div>
-      ) : null}
-      <div className="bubble">{i.text}</div>
-      <div className="user-actions">
-        <button
-          type="button"
-          className="text-btn"
-          disabled={busy}
-          title="Файлы и переписка — как до этого сообщения"
-          onClick={() => void rewind()}
-        >
-          <Icon name="undo" size={14} /> Вернуться сюда
-        </button>
-        <button
-          type="button"
-          className="text-btn"
-          disabled={busy}
-          title="Новый тред с перепиской до этого сообщения"
-          onClick={() => void store.fork(i.id).catch(showError)}
-        >
-          <Icon name="branch" size={14} /> Новый тред отсюда
-        </button>
-      </div>
-    </div>
   );
 }

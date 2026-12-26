@@ -201,6 +201,15 @@ export function activeTurn(v: ThreadView): TurnView | undefined {
   return Object.values(v.turns).find((t) => t.status === "running" || t.status === "queued");
 }
 
+/** Агент мог менять файлы после этого сообщения: перед каждым изменяющим вызовом он делает снимок. */
+export function filesTouchedAfter(v: ThreadView, itemId: string): boolean {
+  const at = v.order.indexOf(itemId);
+  return v.order.some((id, k) => {
+    const i = v.items[id]?.item;
+    return at >= 0 && k > at && i?.type === "snapshot" && i.reason === "tool";
+  });
+}
+
 /** Текст элемента для показа: живой поток, пока элемент не завершён. */
 export function itemText(iv: ItemView): string {
   const i = iv.item;

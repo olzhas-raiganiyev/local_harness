@@ -5,7 +5,6 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -16,7 +15,7 @@ import { ipcErrorMessage } from "./errors.js";
 import { FileChip } from "./Files.js";
 import { EFFORTS, speedText } from "./format.js";
 import { Icon } from "./icons.js";
-import { Menu, showError, showInfo } from "./ui.js";
+import { Menu, showError, showInfo, useAutoHeight } from "./ui.js";
 
 /** Недописанное сообщение каждого треда: переключение тредов его не теряет. */
 const drafts = new Map<string, { text: string; files: string[] }>();
@@ -76,13 +75,7 @@ export function Composer({
   useEffect(() => {
     drafts.set(draftKey, { text, files });
   }, [draftKey, text, files]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: высота зависит от текста
-  useLayoutEffect(() => {
-    const a = area.current;
-    if (!a) return;
-    a.style.height = "auto";
-    a.style.height = `${a.scrollHeight}px`;
-  }, [text]);
+  useAutoHeight(area, text);
   useEffect(() => {
     if (!disabled) area.current?.focus();
   }, [disabled]);

@@ -2,7 +2,7 @@ import { type ComponentProps, memo, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Icon } from "./icons.js";
-import { showError, showInfo } from "./ui.js";
+import { copyText } from "./ui.js";
 
 /**
  * Ответ агента с заголовками, списками, таблицами и кодом. Сырой HTML из ответа не исполняется
@@ -41,10 +41,7 @@ const PLUGINS = [remarkGfm];
 
 function CodeBlock({ children }: ComponentProps<"pre">) {
   const ref = useRef<HTMLPreElement>(null);
-  const copy = () =>
-    navigator.clipboard
-      .writeText(ref.current?.textContent ?? "")
-      .then(() => showInfo("Скопировано"), showError);
+  const copy = () => copyText(ref.current?.textContent ?? "");
   return (
     <div className="md-code">
       <pre ref={ref}>{children}</pre>

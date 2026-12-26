@@ -332,7 +332,10 @@ export class HarnessStore {
 
   async send(text: string, mode: TurnMode, attachments: string[] = []): Promise<void> {
     const id = this.snap.currentId;
-    if (!id) return;
+    if (id) await this.startTurn(id, text, mode, attachments);
+  }
+
+  private async startTurn(id: string, text: string, mode: TurnMode, attachments: string[]): Promise<void> {
     await this.need().request("turn/start", {
       threadId: id,
       text,
@@ -354,6 +357,25 @@ export class HarnessStore {
         draftFiles: item?.type === "userMessage" ? (item.attachments ?? []) : [],
       });
     return r.warning;
+  }
+
+  /**
+   * «Изменить» (U-03): сообщение и всё после него уходят из переписки, вместо него отправляется новый текст
+   * с теми же вложениями. Файлы папки возвращаются, только если попросили. Не отправилось — текст в поле ввода.
+   */
+  async resend(itemId: string, text: string, files: boolean): Promise<string | undefined> {
+    const id = this.snap.currentId;
+    const item = id ? this.snap.views[id]?.items[itemId]?.item : undefined;
+    if (!id || item?.type !== "userMessage") throw new Error("Сообщения уже нет в переписке");
+    const attachments = item.attachments ?? [];
+    const { warning } = await this.need().request("thread/rewind", { threadId: id, itemId, files });
+    try {
+      await this.startTurn(id, text, "queue", attachments);
+    } catch (e) {
+      this.set({ draft: text, draftFiles: attachments });
+      throw e;
+    }
+    return warning;
   }
 
   /** Fork (P2-05): ветка с историей до элемента (без него) — открывается сразу. */

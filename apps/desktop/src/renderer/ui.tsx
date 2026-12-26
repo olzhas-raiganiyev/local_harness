@@ -1,7 +1,9 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -62,6 +64,19 @@ function toast(text: string, kind: Toast["kind"], ms: number): void {
 }
 export const showError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), "error", 12_000);
 export const showInfo = (text: string) => toast(text, "info", 4000);
+export const copyText = (text: string) =>
+  void navigator.clipboard.writeText(text).then(() => showInfo("Скопировано"), showError);
+
+/** Поле растёт вместе с текстом. */
+export function useAutoHeight(area: RefObject<HTMLTextAreaElement | null>, text: string): void {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: высота зависит от текста
+  useLayoutEffect(() => {
+    const a = area.current;
+    if (!a) return;
+    a.style.height = "auto";
+    a.style.height = `${a.scrollHeight}px`;
+  }, [area, text]);
+}
 
 export function Overlays() {
   const o = useSyncExternalStore(
