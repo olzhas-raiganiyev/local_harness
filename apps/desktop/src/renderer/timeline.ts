@@ -28,7 +28,9 @@ export type Block =
   | { type: "spent"; id: string; ms: number; usage: TokenUsage }
   | { type: "queued"; id: string; text: string }
   | { type: "failed"; id: string; error: string }
-  | { type: "stopped"; id: string };
+  | { type: "stopped"; id: string }
+  /** Закончились шаги (P6-01). `newest` — после этого ничего не было: можно продолжить. */
+  | { type: "limit"; id: string; steps: number; newest: boolean };
 
 const time = (iso: string | undefined): number => (iso ? Date.parse(iso) : Number.NaN);
 const open = (t: TurnView | undefined) => t?.status === "running" || t?.status === "queued";
@@ -49,6 +51,7 @@ export function buildTimeline(v: ThreadView): Block[] {
   });
   const lostOf = (turnId: string) =>
     lostInTurn(v.order.flatMap((id) => v.items[id]?.item ?? []).filter((i) => i.turnId === turnId));
+  const latest = Object.keys(v.turns).at(-1);
   const newest = [...lastItem.keys()].filter((t) => mutated.has(t)).at(-1);
 
   let work: Extract<Block, { type: "work" }> | null = null;
@@ -171,6 +174,8 @@ export function buildTimeline(v: ThreadView): Block[] {
       const ms = time(turn.endedAt) - time(turn.startedAt) - waitedMs(v, turn.id);
       blocks.push({ type: "spent", id: turn.id, ms: Math.max(0, ms) || 0, usage: turn.usage });
     }
+    if (turn.limit)
+      blocks.push({ type: "limit", id: turn.id, steps: turn.limit, newest: turn.id === latest });
   });
   flush();
   for (const t of Object.values(v.turns)) {

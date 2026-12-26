@@ -13,6 +13,9 @@ import { BrowserBroker } from "./browser-broker.js";
 import { ApprovalBroker, QuestionBroker, RpcServer } from "./rpc-server.js";
 import { listenWebSocket } from "./ws.js";
 
+/** Шагов на одно сообщение в приложении: на 25 задача с ценами из нескольких магазинов обрывалась (P6-01). */
+export const APP_MAX_STEPS = 60;
+
 /** Что демон публикует для клиентов: ~/.harness/daemon.json (права 600). */
 export interface DaemonInfo {
   pid: number;
@@ -117,6 +120,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     nudges: loadNudgeOptions(opts.home),
     web: { browser, ...loadWebOptions(opts.home) },
     journal,
+    maxSteps: APP_MAX_STEPS,
     ...opts.harness,
   }).catch((e: unknown) => {
     journal.failure(e, { where: "app" });

@@ -44,6 +44,8 @@ export const DurableEvent = z.discriminatedUnion("type", [
     error: z.string().optional(),
     /** Нет, если сервер не сообщает токены или ход не дошёл до модели (0.13.0). */
     usage: TokenUsage.optional(),
+    /** Лимит шагов, на котором ход остановился: задача могла остаться недоделанной (0.23.0). */
+    limit: z.number().int().positive().optional(),
   }),
   z.object({ ...durableBase, type: z.literal("item/started"), item: Item }),
   z.object({ ...durableBase, type: z.literal("item/completed"), item: Item }),

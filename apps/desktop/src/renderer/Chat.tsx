@@ -19,6 +19,8 @@ import { PlanCard, WorkBlock } from "./Work.js";
 
 /** Насколько близко к концу лента ещё считается прокрученной до конца. */
 const NEAR = 80;
+/** Что отправляет «Продолжить»: видно в чате как обычное сообщение. */
+const CONTINUE_TEXT = "Продолжай";
 
 export function Chat({
   view,
@@ -318,10 +320,56 @@ const BlockView = memo(function BlockView({
       );
     case "stopped":
       return <p className="note">Остановлено</p>;
+    case "limit":
+      return <StepLimit steps={b.steps} open={b.newest && !archived} busy={busy} store={store} />;
     case "note":
       return <Note item={b.iv.item} />;
   }
 });
+
+/** Закончились шаги (P6-01): «Продолжить» — обычное сообщение в этот же чат, история остаётся. */
+function StepLimit({
+  steps,
+  open,
+  busy,
+  store,
+}: {
+  steps: number;
+  open: boolean;
+  busy: boolean;
+  store: HarnessStore;
+}) {
+  const [sent, setSent] = useState(false);
+  const limit = `Предел — ${steps} шагов на одно сообщение`;
+  if (!open)
+    return (
+      <p className="note" title={limit}>
+        Закончились шаги
+      </p>
+    );
+  return (
+    <section className="limit" aria-label="Закончились шаги">
+      <div>
+        <strong>Закончились шаги</strong>
+        <p title={limit}>Агент дошёл до предела. Задача может быть не закончена.</p>
+      </div>
+      <button
+        type="button"
+        className="btn btn-primary"
+        disabled={busy || sent}
+        onClick={() => {
+          setSent(true);
+          store.send(CONTINUE_TEXT, "queue").catch((e) => {
+            setSent(false);
+            showError(e);
+          });
+        }}
+      >
+        Продолжить
+      </button>
+    </section>
+  );
+}
 
 /** Ошибка в чате — одна строка; попытки и подробности — в журнале. */
 function LogLink() {

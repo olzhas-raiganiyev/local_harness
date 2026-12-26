@@ -30,6 +30,8 @@ export interface TurnView {
   startedAt?: string;
   endedAt?: string;
   usage?: TokenUsage;
+  /** Ход остановил лимит шагов (P6-01). */
+  limit?: number;
 }
 
 export type ApprovalRequest = ServerParams<"approval/request">;
@@ -84,6 +86,7 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
           endedAt: e.at,
           ...(e.error !== undefined ? { error: e.error } : {}),
           ...(e.usage ? { usage: e.usage } : {}),
+          ...(e.limit ? { limit: e.limit } : {}),
         },
       };
       // ход закрыт — его висящие одобрения больше не актуальны
@@ -141,7 +144,16 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
       next.order = keep;
       next.items = Object.fromEntries(keep.map((id) => [id, v.items[id] as ItemView]));
       const live = new Set(keep.map((id) => v.items[id]?.item.turnId));
-      next.turns = Object.fromEntries(Object.entries(v.turns).filter(([id]) => live.has(id)));
+      // от этого хода осталась часть: на лимите он уже не стоит
+      const cut = v.items[e.itemId]?.item.turnId;
+      next.turns = Object.fromEntries(
+        Object.entries(v.turns)
+          .filter(([id]) => live.has(id))
+          .map(([id, t]) => {
+            const { limit, ...rest } = t;
+            return [id, id === cut || !limit ? rest : t];
+          }),
+      );
       next.approvals = {};
       next.questions = {};
       break;

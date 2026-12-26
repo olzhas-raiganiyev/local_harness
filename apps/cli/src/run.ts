@@ -91,8 +91,10 @@ export async function runCommand(argv: string[], deps: RunDeps): Promise<number>
   let spent = "";
   const renderer = new TerminalRenderer(io, () => turnId);
   const offEvents = h.store.subscribe((e) => {
-    if (e.type === "turn/completed" && e.turnId === turnId && e.usage)
-      spent = ` · токены: ${e.usage.read} прочитано, ${e.usage.written} написано`;
+    if (e.type === "turn/completed" && e.turnId === turnId) {
+      if (e.usage) spent = ` · токены: ${e.usage.read} прочитано, ${e.usage.written} написано`;
+      if (e.limit) spent += ` · закончились шаги: ${e.limit}`;
+    }
     if (values.json) {
       if (!turnId || ("turnId" in e && e.turnId === turnId) || ("item" in e && e.item.turnId === turnId)) {
         io.out(`${JSON.stringify(e)}\n`);

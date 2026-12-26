@@ -131,7 +131,10 @@ type TextItem = Extract<Item, { type: "agentMessage" | "reasoning" }>;
 const FLUSH_MAX_TOKENS = 2_000;
 
 export const FINAL_STEP_NOTE =
-  "Лимит шагов исчерпан. Инструменты больше недоступны. Кратко подведи итог: что сделано, что не успел, что делать дальше.";
+  "Лимит шагов на это сообщение исчерпан, инструменты сейчас недоступны. Кратко подведи итог: что сделано, что не успел, что делать дальше. Работу можно продолжить здесь же следующим сообщением, сделанное сохранится: начинать заново или в новом чате не предлагай.";
+/** Прошлый ход остановил лимит: в истории модель могла написать, что инструментов больше нет (P6-01). */
+export const STEPS_BACK_NOTE =
+  "Прошлый ответ остановил лимит шагов. Теперь шаги и инструменты снова доступны. Если нужно продолжить, начни с того, что не успел: сделанное видно выше, заново его не делай.";
 export const MSG_INTERRUPTED_BEFORE = "Не выполнялся: ход прерван пользователем.";
 export const MSG_INTERRUPTED_DURING = "Прервано пользователем во время выполнения.";
 const SITE_STOP =
@@ -587,6 +590,7 @@ export class Runner {
       const nudges = thread.parent ? undefined : this.opts.nudges;
       if (nudges && this.memory && memoryNudgeDue(this.store.history(thread.id), nudges.memoryTurns))
         this.nudge(run, "memory", 0);
+      if (this.store.limitBefore(turn.id)) run.nudge = STEPS_BACK_NOTE;
       for (let step = 1; ; step++) {
         const consumed = this.store.consumeInbox(turn.id, step);
         // после inbox: если работать не с чем, сообщение человека всё равно останется в чате
@@ -606,7 +610,8 @@ export class Runner {
         }
         if (outcome === "continue") continue;
         // Если пока шёл шаг пришло steer-сообщение, ход не закрывается — нужен ещё шаг.
-        if (this.store.finishTurn(turn.id, "completed", undefined, run.usage)) return;
+        const limit = step >= run.maxSteps ? run.maxSteps : undefined;
+        if (this.store.finishTurn(turn.id, "completed", undefined, run.usage, limit)) return;
       }
     } catch (e) {
       // оборванный шаг сервер не посчитал: берём оценку

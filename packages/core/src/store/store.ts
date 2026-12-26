@@ -438,20 +438,40 @@ export class SessionStore {
   /**
    * Завершает ход. Для completed: если в inbox успели прийти steer-сообщения — не завершает
    * и возвращает false (раннер сделает ещё шаг). Для interrupted/failed непрочитанные
-   * сообщения переезжают в новый ход в очереди.
+   * сообщения переезжают в новый ход в очереди. `limit` — ход остановил лимит шагов (P6-01).
    */
   finishTurn(
     turnId: string,
     status: "completed" | "interrupted" | "failed",
     error?: string,
     usage?: TokenUsage,
+    limit?: number,
   ): boolean {
     const turn = this.requireTurn(turnId);
     return this.tx(() => {
       if (status === "completed" && this.hasPendingInbox(turnId)) return false;
-      this.closeTurn(turn, status, error, usage);
+      this.closeTurn(turn, status, error, usage, limit);
       return true;
     });
+  }
+
+  /**
+   * Лимит шагов, на котором остановился последний законченный ход перед этим; undefined — он
+   * закончил сам (P6-01). Оборванные ходы между ними не считаются: после ошибки модели
+   * продолжать всё ещё надо с того же места.
+   */
+  limitBefore(turnId: string): number | undefined {
+    const { threadId } = this.requireTurn(turnId);
+    const turns = this.listTurns(threadId);
+    const at = turns.findIndex((t) => t.id === turnId);
+    const prev = turns.slice(0, Math.max(0, at)).findLast((t) => t.status === "completed");
+    if (!prev) return undefined;
+    const row = this.stmt(
+      `SELECT json_extract(data, '$.limit') AS n FROM events
+       WHERE thread_id = ? AND type = 'turn/completed' AND json_extract(data, '$.turnId') = ?
+       ORDER BY seq DESC LIMIT 1`,
+    ).get(threadId, prev.id) as { n: number | null } | undefined;
+    return row?.n ?? undefined;
   }
 
   /** Отмена хода, который ещё стоит в очереди. */
@@ -730,11 +750,15 @@ export class SessionStore {
       entries = entries.slice(0, i);
     }
     const turns = new Map(this.listTurns(threadId).map((t) => [t.id, t]));
-    // ход, от которого ветка взяла только часть, токены не наследует: они посчитаны за весь ход
+    // ход, от которого ветка взяла только часть, токены и лимит не наследует: они про весь ход
     const cutTurn = fromItemId === undefined ? undefined : this.getItem(fromItemId)?.item.turnId;
-    const usages = new Map<string, TokenUsage>();
+    const ends = new Map<string, { usage?: TokenUsage; limit?: number }>();
     for (const e of this.eventsAfter(threadId, 0, Number.MAX_SAFE_INTEGER))
-      if (e.type === "turn/completed" && e.usage && e.turnId !== cutTurn) usages.set(e.turnId, e.usage);
+      if (e.type === "turn/completed" && e.turnId !== cutTurn)
+        ends.set(e.turnId, {
+          ...(e.usage ? { usage: e.usage } : {}),
+          ...(e.limit ? { limit: e.limit } : {}),
+        });
     entries = entries.filter((e) => {
       const st = turns.get(e.item.turnId)?.status;
       return st === "completed" || st === "interrupted" || st === "failed";
@@ -776,12 +800,11 @@ export class SessionStore {
       const closeOpen = () => {
         if (!openTurn) return;
         const st = openTurn.status as "completed" | "interrupted" | "failed";
-        const usage = usages.get(openTurn.old);
         this.append(thread.id, {
           type: "turn/completed",
           turnId: turnIds.get(openTurn.old) as string,
           status: st,
-          ...(usage ? { usage } : {}),
+          ...ends.get(openTurn.old),
         });
         openTurn = undefined;
       };
@@ -865,6 +888,7 @@ export class SessionStore {
     status: "completed" | "interrupted" | "failed",
     error?: string,
     usage?: TokenUsage,
+    limit?: number,
   ): void {
     const at = this.iso();
     this.run(
@@ -880,6 +904,7 @@ export class SessionStore {
       status,
       ...(error !== undefined ? { error } : {}),
       ...(usage ? { usage } : {}),
+      ...(limit ? { limit } : {}),
     });
     // steer-сообщения, не успевшие попасть в ход, переезжают в новый ход.
     const leftovers = this.stmt(
