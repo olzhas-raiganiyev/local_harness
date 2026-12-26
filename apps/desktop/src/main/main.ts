@@ -3,12 +3,14 @@ import { APP_NAME } from "@harness/protocol";
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, shell, webContents } from "electron";
 import { AgentPages } from "./agent-pages.js";
 import { BrowserLink } from "./browser-link.js";
-import { type DaemonConn, devLaunch, ensureDaemon, packagedLaunch } from "./daemon.js";
+import { type DaemonConn, devLaunch, ensureDaemon, harnessHome, packagedLaunch } from "./daemon.js";
+import { DocViews, registerDocScheme } from "./doc-views.js";
 import { canPreview, PasteStore } from "./files.js";
 import { keepSettings } from "./settings.js";
 import { type OpenRequest, TerminalHost } from "./terminal.js";
 
 keepSettings(app.getPath("appData"), app.getPath("userData"));
+registerDocScheme();
 
 // Терминал (P2-10): shell'ы живут здесь, рендереру уходят только байты по каналу harness:term
 const terminals = new TerminalHost((owner, ev) => {
@@ -47,9 +49,13 @@ function createWindow(): BrowserWindow {
     if (!d.isMainFrame || d.isSameDocument) return;
     terminals.closeOwner(owner);
     void agentPages?.leave();
+    documents.closeAll();
   });
   // страница из панели не должна пропасть вместе с окном: агент может ещё работать
-  win.on("close", () => void agentPages?.leave());
+  win.on("close", () => {
+    void agentPages?.leave();
+    documents.closeAll();
+  });
   const dev = process.env.VITE_DEV_SERVER_URL;
   if (dev) void win.loadURL(dev);
   else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
@@ -103,12 +109,14 @@ ipcMain.handle("harness:browser:state", () => agentPages?.state() ?? { pages: []
 ipcMain.on("harness:browser:place", (e, chat: string, box: Electron.Rectangle | null) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   if (!win || !box) return void agentPages?.place();
-  // размеры — в точках страницы окна, а его масштаб меняют Cmd+ и Cmd−
-  const zoom = e.sender.getZoomFactor();
-  const px = (n: number) => Math.round(Number(n) * zoom);
-  const bounds = { x: px(box.x), y: px(box.y), width: px(box.width), height: px(box.height) };
-  void agentPages?.place({ chat: String(chat), win, bounds });
+  void agentPages?.place({ chat: String(chat), win, bounds: inWindow(e.sender, box) });
 });
+/** Размеры приходят в точках страницы окна, а его масштаб меняют Cmd+ и Cmd−. */
+function inWindow(wc: Electron.WebContents, box: Electron.Rectangle): Electron.Rectangle {
+  const zoom = wc.getZoomFactor();
+  const px = (n: number) => Math.round(Number(n) * zoom);
+  return { x: px(box.x), y: px(box.y), width: px(box.width), height: px(box.height) };
+}
 ipcMain.handle("harness:browser:cover", (_e, chat: string) => agentPages?.cover(chat) ?? null);
 ipcMain.on("harness:browser:control", (_e, chat: string, human: unknown) => {
   void agentPages?.control(chat, human === true);
@@ -142,6 +150,36 @@ ipcMain.handle("harness:pickFolder", async (e) => {
 
 // вложения и превью (P4-07)
 const pasted = new PasteStore(app.getPath("temp"));
+/** Файлы, которые человек выбрал сам: их можно открыть вкладкой и до отправки. */
+const picked = new Set<string>();
+
+// документы вкладками рядом с чатом (U-04)
+const documents = new DocViews({
+  emit: (event) => {
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send("harness:docs", event);
+  },
+  allowed: async (chat) => ({
+    folder: await browser.folder(chat),
+    own: ["attachments", "images"].map((d) => join(harnessHome(), d)),
+    picked,
+  }),
+});
+ipcMain.handle("harness:docs:open", (_e, chat: unknown, path: unknown) => documents.open(chat, path));
+ipcMain.on("harness:docs:close", (_e, id: unknown) => documents.close(id));
+ipcMain.on("harness:docs:place", (e, id: unknown, box: Electron.Rectangle | null) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win || !box) return void documents.place();
+  void documents.place({ id: String(id), win, bounds: inWindow(e.sender, box) });
+});
+ipcMain.handle("harness:docs:cover", (_e, id: unknown) => documents.cover(id));
+ipcMain.handle("harness:docs:text", (_e, id: unknown) => documents.text(id));
+ipcMain.on("harness:docs:reload", (_e, id: unknown) => documents.reload(id));
+ipcMain.handle("harness:docs:online", (_e, id: unknown, on: unknown) => documents.setOnline(id, on));
+ipcMain.on("harness:docs:find", (_e, id: unknown, text: unknown, how: unknown) =>
+  documents.find(id, text, (how ?? {}) as { back?: boolean; next?: boolean }),
+);
+ipcMain.handle("harness:docs:outside", (_e, id: unknown) => documents.openOutside(id));
+ipcMain.on("harness:docs:reveal", (_e, id: unknown) => documents.reveal(id));
 ipcMain.handle("harness:files:pick", async (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   const opts = {
@@ -149,9 +187,19 @@ ipcMain.handle("harness:files:pick", async (e) => {
     properties: ["openFile", "multiSelections"] as Array<"openFile" | "multiSelections">,
   };
   const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
-  return r.canceled ? [] : r.filePaths;
+  if (r.canceled) return [];
+  for (const f of r.filePaths) picked.add(f);
+  return r.filePaths;
 });
-ipcMain.handle("harness:files:paste", (_e, type: unknown, data: unknown) => pasted.save(type, data));
+// путь сообщает preload, и только для файла, который человек перетащил или вставил
+ipcMain.on("harness:files:dropped", (_e, path: unknown) => {
+  if (typeof path === "string") picked.add(path);
+});
+ipcMain.handle("harness:files:paste", (_e, type: unknown, data: unknown) => {
+  const file = pasted.save(type, data);
+  picked.add(file);
+  return file;
+});
 ipcMain.handle("harness:files:thumbnail", async (_e, path: unknown, side: unknown) => {
   if (!canPreview(path)) return null;
   const px = Math.min(1024, Math.max(16, Number(side) || 160));
@@ -182,6 +230,7 @@ app.on("before-quit", () => {
 });
 
 void app.whenReady().then(() => {
+  documents.serveWindow();
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

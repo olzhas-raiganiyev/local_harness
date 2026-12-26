@@ -1629,6 +1629,9 @@ input::placeholder {
   font-size: 13px;
   font-weight: 500;
 }
+.review-file-head .review-path {
+  margin-right: auto;
+}
 .review-diff {
   flex: 1;
   min-height: 0;
@@ -2169,6 +2172,185 @@ section.terminal {
 }
 .app.no-sidebar:has(.browser) .toasts {
   left: 16px;
+}
+
+/* ───── вкладки панели и документы (U-04) ───── */
+.side-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 8px 8px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.side-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 200px;
+  border-radius: 8px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.side-tab:hover {
+  background: var(--pick);
+}
+.side-tab.on {
+  background: var(--pick);
+  color: var(--ink);
+  font-weight: 500;
+}
+.side-tab [role="tab"] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.side-tab [role="tab"]:not(:last-child) {
+  padding-right: 2px;
+}
+.side-tab [role="tab"] span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-tab .icon {
+  flex: none;
+}
+.side-tab-x {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  border-radius: 6px;
+  color: var(--sub);
+}
+.side-tab-x:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+.doc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 12px 8px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--sub);
+  font-size: 13px;
+}
+.doc-find {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 8px 16px;
+  font-size: 13px;
+}
+.doc-find input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  outline: 0;
+  background: none;
+}
+.doc-find .muted {
+  margin-right: 6px;
+  white-space: nowrap;
+}
+.doc-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+.doc-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px 28px 40px;
+}
+.doc-plain,
+.doc-code {
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.doc-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.doc-code {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  padding: 12px 0;
+}
+.doc-code pre:first-child {
+  position: sticky;
+  left: 0;
+  padding: 0 12px 0 16px;
+  background: var(--card);
+  color: var(--sub);
+  text-align: right;
+  user-select: none;
+}
+.doc-code pre:last-child {
+  padding: 0 20px 0 8px;
+  tab-size: 4;
+}
+.doc-note {
+  padding: 16px;
+  color: var(--sub);
+}
+.doc-picture {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 16px;
+  cursor: zoom-in;
+}
+/* прозрачная картинка видна и в тёмной теме */
+.doc-picture img {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  background: repeating-conic-gradient(#ffffff 0 25%, #eceef4 0 50%) 0 0 / 16px 16px;
+}
+.doc-picture.real {
+  width: max-content;
+  height: auto;
+  min-width: 100%;
+  cursor: zoom-out;
+}
+.doc-picture.real img {
+  max-width: none;
+  max-height: none;
+}
+.doc-audio,
+.doc-video {
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.doc-audio audio {
+  width: min(560px, 100%);
+}
+.doc-video video {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+}
+::highlight(doc-found) {
+  background-color: light-dark(#ffe9a8, #5a4a12);
+}
+::highlight(doc-now) {
+  background-color: light-dark(#ffb84d, #b8741a);
 }
 
 /* ───── узкое окно ───── */

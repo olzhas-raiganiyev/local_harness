@@ -44,11 +44,14 @@ export function addFiles(have: string[], more: string[]): { files: string[]; err
     : { files: all };
 }
 
+export const fullPath = (path: string, cwd: string): string =>
+  path.startsWith("/") ? path : `${cwd.replace(/\/+$/, "")}/${path}`;
+
 /** Документы, картинки и записи, которые ход создал или изменил: их показываем под ответом. */
 export function resultFiles(files: ReviewFile[], cwd: string): string[] {
   return files
     .filter((f) => f.status !== "deleted" && isVisual(f.path))
-    .map((f) => (f.path.startsWith("/") ? f.path : `${cwd.replace(/\/+$/, "")}/${f.path}`))
+    .map((f) => fullPath(f.path, cwd))
     .slice(0, 12);
 }
 

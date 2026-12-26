@@ -12,6 +12,7 @@ import {
 } from "@harness/protocol";
 import type { FilesBridge } from "./attachments.js";
 import type { BrowserBridge } from "./browser.js";
+import type { DocsBridge } from "./documents.js";
 import { ipcErrorMessage } from "./errors.js";
 import { titleFrom } from "./format.js";
 import {
@@ -45,6 +46,8 @@ export interface Bridge {
   files?: FilesBridge;
   /** Панель «Браузер» (P5-06). */
   browser?: BrowserBridge;
+  /** Документы вкладками (U-04). */
+  docs?: DocsBridge;
 }
 
 declare global {

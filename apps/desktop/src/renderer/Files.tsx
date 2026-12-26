@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { fileName, fileType, isVisual } from "./attachments.js";
+import { createContext, useContext, useEffect, useState } from "react";
+import { fileName, fileType, fullPath, isVisual } from "./attachments.js";
 import type { HarnessStore } from "./connection.js";
 import { plural } from "./format.js";
 import { Icon, type IconName } from "./icons.js";
@@ -33,14 +33,17 @@ function useThumbnail(path: string): string | null {
   return thumb;
 }
 
-/** Системный просмотр (Quick Look). */
-async function openPreview(path: string): Promise<void> {
+/** Системный просмотр (Quick Look): для файлов, которые вкладкой не показать, и пока чата ещё нет. */
+export async function openPreview(path: string): Promise<void> {
   const files = window.harness?.files;
   if (files && !(await files.preview(path)))
     showError(`Не удалось показать «${fileName(path)}»: файла уже нет или такой тип не просматривается.`);
 }
 
-/** Файл с миниатюрой (P4-07): нажатие открывает системный Quick Look. */
+/** Как открыть файл: внутри чата — вкладкой рядом (U-04). */
+export const OpenFile = createContext<(path: string) => Promise<void>>(openPreview);
+
+/** Файл с миниатюрой (P4-07): нажатие открывает его. */
 export function FileChip({
   path,
   name = fileName(path),
@@ -51,9 +54,15 @@ export function FileChip({
   onRemove?: () => void;
 }) {
   const thumb = useThumbnail(path);
+  const openFile = useContext(OpenFile);
   return (
     <span className="file-chip">
-      <button type="button" className="file-chip-open" title={path} onClick={() => void openPreview(path)}>
+      <button
+        type="button"
+        className="file-chip-open"
+        title={path}
+        onClick={() => void openFile(path).catch(showError)}
+      >
         {thumb ? <img src={thumb} alt="" /> : <Icon name={fileIconName(path)} />}
         <span className="file-chip-name">{name}</span>
       </button>
@@ -69,8 +78,14 @@ export function FileChip({
 /** Готовый документ под ответом. */
 function FileCard({ path, status }: { path: string; status: ReviewFile["status"] }) {
   const thumb = useThumbnail(path);
+  const openFile = useContext(OpenFile);
   return (
-    <button type="button" className="file-card" title={path} onClick={() => void openPreview(path)}>
+    <button
+      type="button"
+      className="file-card"
+      title={path}
+      onClick={() => void openFile(path).catch(showError)}
+    >
       <span className="file-tile">
         {thumb ? <img src={thumb} alt="" /> : <Icon name={fileIconName(path)} size={18} />}
       </span>
@@ -128,7 +143,7 @@ export function TurnChanges({
   if (!files?.length) return null;
   const sum = totals(files);
   const cards = files
-    .filter((f) => f.status !== "deleted" && (isVisual(f.path) || /\.(md|txt|csv|html)$/i.test(f.path)))
+    .filter((f) => f.status !== "deleted" && (isVisual(f.path) || /\.(md|txt|csv|html?|svg)$/i.test(f.path)))
     .slice(0, MAX_CARDS);
   const revert = async () => {
     const ok = await confirmAction({
@@ -150,11 +165,7 @@ export function TurnChanges({
       {cards.length ? (
         <section className="file-cards" aria-label="Файлы хода">
           {cards.map((f) => (
-            <FileCard
-              key={f.path}
-              status={f.status}
-              path={f.path.startsWith("/") ? f.path : `${cwd.replace(/\/+$/, "")}/${f.path}`}
-            />
+            <FileCard key={f.path} status={f.status} path={fullPath(f.path, cwd)} />
           ))}
         </section>
       ) : null}

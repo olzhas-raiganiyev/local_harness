@@ -74,6 +74,13 @@ const PATHS = {
       <path d="M8 1.7v1.3M8 13v1.3M1.7 8H3M13 8h1.3M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1" />
     </>
   ),
+  more: (
+    <g fill="currentColor" stroke="none">
+      <circle cx="3.5" cy="8" r="1.2" />
+      <circle cx="8" cy="8" r="1.2" />
+      <circle cx="12.5" cy="8" r="1.2" />
+    </g>
+  ),
   copy: (
     <>
       <rect x="5.3" y="5.3" width="8.2" height="8.2" rx="1.6" />

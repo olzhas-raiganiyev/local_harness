@@ -89,6 +89,12 @@ export class BrowserLink {
     await client.request("browser/attach", {});
   }
 
+  /** Папка чата — со слов демона: окну в этом не верим (U-04). */
+  async folder(chat: string): Promise<string | undefined> {
+    const r = await this.client?.request("thread/list", { includeArchived: true }).catch(() => undefined);
+    return r?.threads.find((t) => t.id === chat)?.cwd;
+  }
+
   detach(): void {
     const c = this.client;
     this.client = undefined;

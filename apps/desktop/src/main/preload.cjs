@@ -6,7 +6,12 @@ contextBridge.exposeInMainWorld("harness", {
   pickFolder: () => ipcRenderer.invoke("harness:pickFolder"),
   // вложения и превью (P4-07)
   files: {
-    pathFor: (file) => webUtils.getPathForFile(file),
+    pathFor: (file) => {
+      // подделать файл с путём страница не может: путь есть только у того, что принёс человек
+      const path = webUtils.getPathForFile(file);
+      if (path) ipcRenderer.send("harness:files:dropped", path);
+      return path;
+    },
     pick: () => ipcRenderer.invoke("harness:files:pick"),
     savePasted: (type, data) => ipcRenderer.invoke("harness:files:paste", type, data),
     thumbnail: (path, side) => ipcRenderer.invoke("harness:files:thumbnail", path, side),
@@ -24,6 +29,24 @@ contextBridge.exposeInMainWorld("harness", {
       const h = (_e, ev) => cb(ev);
       ipcRenderer.on("harness:browser", h);
       return () => ipcRenderer.removeListener("harness:browser", h);
+    },
+  },
+  // документы вкладками (U-04): страницы PDF и HTML живут в main, здесь — место под них и команды
+  docs: {
+    open: (chat, path) => ipcRenderer.invoke("harness:docs:open", chat, path),
+    close: (id) => ipcRenderer.send("harness:docs:close", id),
+    place: (id, box) => ipcRenderer.send("harness:docs:place", id, box),
+    cover: (id) => ipcRenderer.invoke("harness:docs:cover", id),
+    text: (id) => ipcRenderer.invoke("harness:docs:text", id),
+    reload: (id) => ipcRenderer.send("harness:docs:reload", id),
+    online: (id, on) => ipcRenderer.invoke("harness:docs:online", id, on),
+    find: (id, text, how) => ipcRenderer.send("harness:docs:find", id, text, how),
+    outside: (id) => ipcRenderer.invoke("harness:docs:outside", id),
+    reveal: (id) => ipcRenderer.send("harness:docs:reveal", id),
+    onEvent: (cb) => {
+      const h = (_e, ev) => cb(ev);
+      ipcRenderer.on("harness:docs", h);
+      return () => ipcRenderer.removeListener("harness:docs", h);
     },
   },
   // терминал (P2-10): открыть shell в папке, ввод, размер, закрыть, поток событий

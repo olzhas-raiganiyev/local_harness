@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useReducer } from "react";
-import { fileName, isVisual, resultFiles } from "./attachments.js";
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useReducer } from "react";
+import { fileName, fullPath, isVisual, resultFiles } from "./attachments.js";
 import type { HarnessStore } from "./connection.js";
-import { FileChip, fileIconName, PlusMinus } from "./Files.js";
+import { FileChip, fileIconName, OpenFile, PlusMinus } from "./Files.js";
 import { plural } from "./format.js";
 import { Icon } from "./icons.js";
 import { type DiffRow, initialReview, parseDiff, reviewReducer, STATUS_LABEL, totals } from "./review.js";
-import { confirmAction } from "./ui.js";
+import { confirmAction, showError } from "./ui.js";
 
 /** Изменения хода (P2-06) рядом с чатом: файлы, построчное сравнение, откат файла или всего хода. */
 export function ReviewPanel({
@@ -13,15 +13,18 @@ export function ReviewPanel({
   cwd,
   busy,
   store,
+  tabs,
   onClose,
 }: {
   turnId: string;
   cwd: string;
   busy: boolean;
   store: HarnessStore;
+  tabs: ReactNode;
   onClose: () => void;
 }) {
   const [s, dispatch] = useReducer(reviewReducer, turnId, initialReview);
+  const openFile = useContext(OpenFile);
   const load = useCallback(async () => {
     try {
       const r = await store.review(turnId);
@@ -36,6 +39,7 @@ export function ReviewPanel({
   }, [load, busy]);
   const file = s.files.find((f) => f.path === s.selected);
   const visual = Boolean(file && isVisual(file.path));
+  const canShow = file && file.status !== "deleted" && !visual && !file.binary;
   const rows = useMemo(() => (file?.diff && !visual ? parseDiff(file.diff) : []), [file?.diff, visual]);
   const sum = totals(s.files);
   const revert = async (path?: string) => {
@@ -57,6 +61,7 @@ export function ReviewPanel({
   };
   return (
     <aside className="review" aria-label="Изменения хода">
+      {tabs}
       <header className="review-head">
         <h2>Изменения хода</h2>
         <PlusMinus {...sum} />
@@ -107,6 +112,16 @@ export function ReviewPanel({
             <span className="review-path" title={file.path}>
               {file.path}
             </span>
+            {canShow ? (
+              <button
+                type="button"
+                className="text-btn"
+                title="Открыть вкладкой рядом с чатом"
+                onClick={() => void openFile(fullPath(file.path, cwd)).catch(showError)}
+              >
+                <Icon name="eye" size={14} /> Открыть
+              </button>
+            ) : null}
             <button
               type="button"
               className="text-btn"

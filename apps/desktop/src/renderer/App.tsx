@@ -1,12 +1,26 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { BrowserPanel, NARROW } from "./BrowserPanel.js";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { BrowserPanel } from "./BrowserPanel.js";
 import { browserBridge, onPanelEvent, usePanel } from "./browser.js";
 import { Chat } from "./Chat.js";
 import type { HarnessStore } from "./connection.js";
+import { DocPanel } from "./DocPanel.js";
+import { changeDocs, closeDoc, openDoc, useDocs } from "./documents.js";
+import { fileIconName, OpenFile, openPreview } from "./Files.js";
 import { folderOf, shortFolder, threadTitle } from "./format.js";
 import { Icon } from "./icons.js";
 import { MemoryPage } from "./MemoryPanel.js";
 import { ReviewPanel } from "./ReviewPanel.js";
+import { ChatNews, NARROW, type SideTab, SideTabs } from "./Side.js";
 import { Search, Sidebar } from "./Sidebar.js";
 import { Start } from "./Start.js";
 import { activeTurn, type ThreadView } from "./state.js";
@@ -47,6 +61,8 @@ export function App({ store }: { store: HarnessStore }) {
   const [terminal, toggleTerminal] = useStoredFlag(TERMINAL_KEY);
   const [hidden, toggleSidebar] = useStoredFlag(SIDEBAR_KEY);
   const [reviewTurn, setReviewTurn] = useState<string | null>(null);
+  // какой ход смотрели: вкладка «Изменения» вернёт к нему, пока агент не сделал новых правок
+  const [reviewed, setReviewed] = useState<{ turn: string; latest: string | undefined }>();
   // панель «Браузер» (P5-06): место то же, что у «Изменений», поэтому открыто что-то одно
   const [browser, setBrowser] = useState(false);
   const [full, setFull] = useState<Full>("");
@@ -56,6 +72,7 @@ export function App({ store }: { store: HarnessStore }) {
     return () => clearTimeout(t);
   }, [full]);
   const panel = usePanel();
+  const docs = useDocs();
   useEffect(() => onPanelEvent((e) => e.type === "note" && showInfo(e.text)), []);
   useEffect(() => {
     // модель могли сменить в LM Studio, пока окно было не на виду
@@ -106,29 +123,94 @@ export function App({ store }: { store: HarnessStore }) {
   const chat = page === "chat" && view;
   const site = chat ? panel.pages.find((p) => p.chat === chat.thread.id) : undefined;
   const canBrowse = Boolean(chat && browserBridge() && (chat.thread.web || site));
-  const showBrowser = () => {
-    setReviewTurn(null);
-    setBrowser(true);
-  };
-  const hideBrowser = () => {
+  // справа что-то одно: изменения хода, документ или браузер
+  const mine = chat ? docs.docs.filter((d) => d.chat === chat.thread.id) : [];
+  const doc = chat ? mine.find((d) => d.id === docs.active[chat.thread.id]) : undefined;
+  const side = !chat ? null : reviewTurn ? "review" : doc ? "doc" : browser && canBrowse ? "browser" : null;
+  const selectDoc = (id: string | null) => chat && changeDocs({ type: "selected", chat: chat.thread.id, id });
+  const leaveBrowser = () => {
     // без панели управлять нечем: иначе агент ждал бы вечно
     if (site?.human) {
       browserBridge()?.control(site.chat, false);
       showInfo("Страницей снова управляет агент");
     }
     setBrowser(false);
+  };
+  const showBrowser = () => {
+    setReviewTurn(null);
+    selectDoc(null);
+    setBrowser(true);
+  };
+  const lastDoc = chat ? (mine.find((d) => d.id === docs.last[chat.thread.id]) ?? mine.at(-1)) : undefined;
+  const showDoc = (id: string) => {
+    leaveBrowser();
+    setReviewTurn(null);
+    selectDoc(id);
+  };
+  const hideSide = () => {
+    leaveBrowser();
+    setReviewTurn(null);
+    selectDoc(null);
     setFull((f) => (f ? "back" : f));
   };
+  const openFile = async (path: string) => {
+    if (!chat || !(await openDoc(chat.thread.id, path))) return await openPreview(path);
+    leaveBrowser();
+    setReviewTurn(null);
+  };
+  // карточкам нужна одна и та же функция: иначе вся лента рисовалась бы заново на каждое слово ответа
+  const opener = useRef(openFile);
+  useLayoutEffect(() => {
+    opener.current = openFile;
+  });
+  const openStable = useCallback((path: string) => opener.current(path), []);
   const wide = full === "going" || full === "on";
   const showChat = () => {
     setFull("back");
     // в узком окне панель лежит поверх переписки
-    if (window.matchMedia(NARROW).matches) hideBrowser();
+    if (window.matchMedia(NARROW).matches) hideSide();
   };
   const showReview = (turnId: string | null) => {
-    if (turnId && browser) hideBrowser();
+    if (turnId) {
+      hideSide();
+      setReviewed({ turn: turnId, latest: changed });
+    }
     setReviewTurn(turnId);
   };
+  const tabs: SideTab[] = [];
+  const turn = reviewTurn ?? (changed && reviewed?.latest === changed ? reviewed.turn : changed);
+  if (mine.length && turn)
+    tabs.push({
+      key: "review",
+      icon: "diff",
+      name: "Изменения",
+      title: "Что изменил ход",
+      on: side === "review",
+      onSelect: () => showReview(turn),
+    });
+  if (mine.length && canBrowse)
+    tabs.push({
+      key: "browser",
+      icon: "globe",
+      name: "Браузер",
+      title: site ? site.title || site.url : "Страница, на которой работает агент",
+      on: side === "browser",
+      onSelect: showBrowser,
+    });
+  for (const d of mine)
+    tabs.push({
+      key: d.id,
+      icon: fileIconName(d.path),
+      name: d.name,
+      title: d.path,
+      on: side === "doc" && d === doc,
+      onSelect: () => showDoc(d.id),
+      onClose: () => {
+        closeDoc(d.id);
+        if (d === doc && mine.length === 1) hideSide();
+      },
+    });
+  const tabRow = tabs.length ? <SideTabs tabs={tabs} /> : null;
   return (
     <div className={`app${hidden ? " no-sidebar" : ""}`}>
       {hidden ? null : (
@@ -177,15 +259,26 @@ export function App({ store }: { store: HarnessStore }) {
                 <button
                   type="button"
                   className={`tab-btn${site ? " has-page" : ""}`}
-                  aria-pressed={browser}
+                  aria-pressed={side === "browser"}
                   title={
                     site
                       ? `Открыта страница: ${site.title || site.url}`
                       : "Страница, на которой работает агент"
                   }
-                  onClick={browser ? hideBrowser : showBrowser}
+                  onClick={side === "browser" ? hideSide : showBrowser}
                 >
                   <Icon name="globe" /> Браузер
+                </button>
+              ) : null}
+              {lastDoc ? (
+                <button
+                  type="button"
+                  className="tab-btn"
+                  aria-pressed={side === "doc"}
+                  title={mine.map((d) => d.name).join("\n")}
+                  onClick={() => (side === "doc" ? hideSide() : showDoc(lastDoc.id))}
+                >
+                  <Icon name="doc" /> Документы
                 </button>
               ) : null}
               <button
@@ -214,42 +307,65 @@ export function App({ store }: { store: HarnessStore }) {
           <Start snap={snap} store={store} onOpen={openThread} onStarted={() => setPage("chat")} />
         ) : null}
         {chat ? (
-          <div className={`workspace${full && browser && canBrowse && !reviewTurn ? ` full-${full}` : ""}`}>
-            <Chat
-              key={chat.thread.id}
-              view={chat}
-              blocks={blocks}
-              info={snap.info[chat.thread.id]}
-              model={snap.model}
-              store={store}
-              onReview={showReview}
-              page={site}
-              onShowPage={browser ? undefined : showBrowser}
-            />
-            {reviewTurn ? (
-              <ReviewPanel
-                key={reviewTurn}
-                turnId={reviewTurn}
-                cwd={chat.thread.cwd}
-                busy={Boolean(activeTurn(chat))}
-                store={store}
-                onClose={() => setReviewTurn(null)}
-              />
-            ) : browser && canBrowse ? (
-              <BrowserPanel
+          <OpenFile value={openStable}>
+            <div
+              className={`workspace${full && (side === "browser" || side === "doc") ? ` full-${full}` : ""}`}
+            >
+              <Chat
                 key={chat.thread.id}
-                chat={chat.thread.id}
+                view={chat}
+                blocks={blocks}
+                info={snap.info[chat.thread.id]}
+                model={snap.model}
+                store={store}
+                onReview={showReview}
                 page={site}
-                last={panel.last[chat.thread.id]}
-                asking={Object.keys(chat.approvals).length + Object.keys(chat.questions).length > 0}
-                busy={Boolean(activeTurn(chat))}
-                full={wide}
-                onFull={() => setFull(wide ? "back" : "going")}
-                onChat={showChat}
-                onClose={hideBrowser}
+                onShowPage={side === "browser" ? undefined : showBrowser}
               />
-            ) : null}
-          </div>
+              {reviewTurn ? (
+                <ReviewPanel
+                  key={reviewTurn}
+                  turnId={reviewTurn}
+                  cwd={chat.thread.cwd}
+                  busy={Boolean(activeTurn(chat))}
+                  store={store}
+                  tabs={tabRow}
+                  onClose={() => setReviewTurn(null)}
+                />
+              ) : doc ? (
+                <DocPanel
+                  key={doc.id}
+                  doc={doc}
+                  full={wide}
+                  tabs={tabRow}
+                  news={
+                    <ChatNews
+                      asking={asking(chat)}
+                      busy={Boolean(activeTurn(chat))}
+                      full={wide}
+                      onChat={showChat}
+                    />
+                  }
+                  onFull={() => setFull(wide ? "back" : "going")}
+                  onClose={hideSide}
+                />
+              ) : side === "browser" ? (
+                <BrowserPanel
+                  key={chat.thread.id}
+                  chat={chat.thread.id}
+                  page={site}
+                  last={panel.last[chat.thread.id]}
+                  asking={asking(chat)}
+                  busy={Boolean(activeTurn(chat))}
+                  full={wide}
+                  tabs={tabRow}
+                  onFull={() => setFull(wide ? "back" : "going")}
+                  onChat={showChat}
+                  onClose={hideSide}
+                />
+              ) : null}
+            </div>
+          </OpenFile>
         ) : null}
         {chat && terminal ? (
           <Suspense fallback={<div className="terminal terminal-off">Загрузка терминала…</div>}>
@@ -262,6 +378,9 @@ export function App({ store }: { store: HarnessStore }) {
     </div>
   );
 }
+
+/** Агент ждёт ответа в чате. */
+const asking = (v: ThreadView) => Object.keys(v.approvals).length + Object.keys(v.questions).length > 0;
 
 /** Отдельная ветка треда (P2-09): состояние, «Слить», «Оставить», «Удалить». */
 function WorktreeMenu({ view, store }: { view: ThreadView; store: HarnessStore }) {

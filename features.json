@@ -281,7 +281,7 @@
       "id": "U-04",
       "phase": 6,
       "name": "Документы вкладками в панели: PDF, HTML, картинки, Markdown, код, звук и видео",
-      "passes": false
+      "passes": true
     },
     {
       "id": "U-05",
