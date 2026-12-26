@@ -129,7 +129,7 @@ pnpm check
 ## Как устроено
 
 ```mermaid
-flowchart LR
+flowchart TB
   UI["Окно<br/>Electron + React"] <-->|"протокол, WebSocket"| Core["Ядро<br/>ходы, память, разрешения"]
   CLI["Терминал"] --> Core
   Core <--> LM["LM Studio<br/>локальная модель"]
