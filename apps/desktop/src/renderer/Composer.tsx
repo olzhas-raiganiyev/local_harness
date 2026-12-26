@@ -5,20 +5,23 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { addFiles } from "./attachments.js";
 import type { HarnessStore } from "./connection.js";
+import { draftOf, drafts } from "./drafts.js";
 import { ipcErrorMessage } from "./errors.js";
 import { FileChip } from "./Files.js";
 import { EFFORTS, speedText } from "./format.js";
 import { Icon } from "./icons.js";
 import { Menu, showError, showInfo, useAutoHeight } from "./ui.js";
+import { VoiceBar, voice } from "./VoiceBar.js";
+import { insertSaid } from "./voice.js";
 
-/** Недописанное сообщение каждого треда: переключение тредов его не теряет. */
-const drafts = new Map<string, { text: string; files: string[] }>();
+const noVoice = () => () => {};
 
 export function Composer({
   draftKey,
@@ -66,8 +69,8 @@ export function Composer({
   context?: { used: number; window: number } | undefined;
   tall?: boolean;
 }) {
-  const [text, setText] = useState(() => drafts.get(draftKey)?.text ?? "");
-  const [files, setFiles] = useState<string[]>(() => drafts.get(draftKey)?.files ?? []);
+  const [text, setText] = useState(() => draftOf(draftKey).text);
+  const [files, setFiles] = useState<string[]>(() => draftOf(draftKey).files);
   const [sending, setSending] = useState(false);
   const [dropping, setDropping] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -138,6 +141,47 @@ export function Composer({
     e.preventDefault();
     void take(list);
   };
+  // диктовка (U-02): сказанное встаёт туда, где курсор
+  const recording = useSyncExternalStore(voice?.subscribe ?? noVoice, () => voice?.step(draftKey) ?? "idle");
+  const caret = useRef<number | null>(null);
+  useEffect(
+    () =>
+      voice?.attach(draftKey, {
+        text: (said) => {
+          const a = area.current;
+          if (!a) return;
+          const r = insertSaid(a.value, a.selectionStart, a.selectionEnd, said);
+          caret.current = r.caret;
+          setText(r.text);
+        },
+        file: (path) => attach([path]),
+      }),
+    [draftKey, attach],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: курсор ставим, когда новый текст уже в поле
+  useLayoutEffect(() => {
+    if (caret.current === null) return;
+    area.current?.focus();
+    area.current?.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [text]);
+  useEffect(() => {
+    if (recording === "idle" || recording === "asking") return;
+    // Esc отменяет запись, где бы ни был фокус; остальным, кто слушает Esc, он уже не нужен
+    const onEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      voice?.cancel();
+    };
+    window.addEventListener("keydown", onEsc, true);
+    return () => window.removeEventListener("keydown", onEsc, true);
+  }, [recording]);
+  const dictate = () => {
+    area.current?.focus();
+    if (recording === "recording") voice?.finish();
+    else void voice?.start(draftKey);
+  };
   // откат к сообщению возвращает его текст и файлы; экран нового треда чужой черновик не берёт
   const draft = useSyncExternalStore(store.subscribe, () => store.getSnapshot().draft);
   useEffect(() => {
@@ -175,7 +219,8 @@ export function Composer({
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      void send(busy ? "steer" : "queue");
+      if (recording === "recording") voice?.finish();
+      else void send(busy ? "steer" : "queue");
     }
   };
   return (
@@ -199,6 +244,7 @@ export function Composer({
         disabled={disabled}
         aria-label="Сообщение агенту"
       />
+      {voice ? <VoiceBar voice={voice} draftKey={draftKey} /> : null}
       {options ? <div className="composer-row">{options}</div> : null}
       <div className="composer-row">
         {bridge ? (
@@ -211,6 +257,20 @@ export function Composer({
             onClick={() => void bridge.pick().then(attach, showError)}
           >
             <Icon name="plus" size={18} />
+          </button>
+        ) : null}
+        {voice ? (
+          <button
+            type="button"
+            className={recording === "recording" ? "icon-btn mic-btn on" : "icon-btn mic-btn"}
+            disabled={disabled || (recording !== "idle" && recording !== "recording")}
+            title={
+              recording === "recording" ? "Закончить запись" : "Надиктовать: речь распознаётся на этом Mac"
+            }
+            aria-label={recording === "recording" ? "Закончить запись" : "Надиктовать"}
+            onClick={dictate}
+          >
+            <Icon name="mic" size={18} />
           </button>
         ) : null}
         <Menu

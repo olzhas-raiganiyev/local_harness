@@ -33,7 +33,7 @@ export const AUDIO_TYPES = new Set([
 export const isAudio = (path: string) => AUDIO_TYPES.has(extname(path).toLowerCase());
 
 /** Меняется модель или разбор — меняется и ключ: старые расшифровки не подойдут. */
-const VERSION = "whisper-large-v3-turbo-1";
+const VERSION = "whisper-large-v3-turbo-2";
 const MAX_FILE = 4 * 1024 ** 3;
 const TIMEOUT_MS = 3_600_000;
 /** Короткие фразы собираем в строку примерно такой длины: меньше меток — меньше токенов. */
@@ -52,6 +52,12 @@ export function whisperModel(envDir: string): string | null {
     return null;
   }
 }
+
+/** Что читать ради модели: веса в кэше Hugging Face — ссылка на файл в общей папке, открываем только его. */
+export const modelFiles = (model: string): string[] => [
+  model,
+  ...["config.json", "weights.safetensors"].map((f) => realpathSync(join(model, f))),
+];
 
 export interface Transcript {
   duration: number;
@@ -180,12 +186,13 @@ export async function transcript(
       throw new ToolError(
         "Расшифровка звука не установлена. Попроси пользователя выполнить в терминале: harness docs install --audio",
       );
-    // веса в кэше Hugging Face — ссылка на файл в общей папке: открываем только его
-    const weights = ["config.json", "weights.safetensors"].map((f) => realpathSync(join(model, f)));
-    const t = await mediaScript<Transcript & { mute?: boolean }>("transcribe.py", path, [model], o, [
-      model,
-      ...weights,
-    ]);
+    const t = await mediaScript<Transcript & { mute?: boolean }>(
+      "transcribe.py",
+      path,
+      [model],
+      o,
+      modelFiles(model),
+    );
     if (t.mute && mute === "ok") return { duration: 0, language: null, segments: [] };
     if (t.error !== undefined) throw new ToolError(t.error);
     return t;

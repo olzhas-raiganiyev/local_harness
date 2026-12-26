@@ -1,5 +1,6 @@
 export * from "./audio.js";
 export * from "./define.js";
+export * from "./dictation.js";
 export * from "./diff.js";
 export * from "./documents.js";
 export * from "./exec.js";

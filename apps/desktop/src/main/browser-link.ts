@@ -30,6 +30,8 @@ export interface Pages {
   ): Promise<{ name: string; type: string; bytes: number }>;
 }
 
+const OFFLINE_VOICE = "Агент сейчас не на связи: распознать речь некому.";
+
 /**
  * Своё соединение главного процесса с демоном: по нему приходят команды страницам агента и уходят
  * события (P5-02). Окно чата в этом не участвует. Связь оборвалась — страницы закрываются.
@@ -134,6 +136,17 @@ export class BrowserLink {
   async preview(path: string, as: "pdf" | "table"): Promise<ClientResult<"document/preview">> {
     if (!this.client) return { problem: "Агент сейчас не на связи: перевести документ некому." };
     return await this.client.request("document/preview", { path, as });
+  }
+
+  /** Диктовка (U-02): модель речи грузится, пока человек говорит. */
+  async prepareVoice(): Promise<ClientResult<"dictation/prepare">> {
+    if (!this.client) return { problem: OFFLINE_VOICE };
+    return await this.client.request("dictation/prepare", {});
+  }
+
+  async dictate(p: ClientParams<"dictation/text">): Promise<ClientResult<"dictation/text">> {
+    if (!this.client) return { problem: OFFLINE_VOICE };
+    return await this.client.request("dictation/text", p);
   }
 
   detach(): void {

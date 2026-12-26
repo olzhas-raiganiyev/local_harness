@@ -311,7 +311,7 @@
       "id": "P6-03",
       "phase": 6,
       "name": "Выбор модели в приложении, сравнение Qwen4-35B-A3B",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P6-04",

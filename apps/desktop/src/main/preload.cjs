@@ -53,6 +53,14 @@ contextBridge.exposeInMainWorld("harness", {
   },
   // журнал (U-06): спросить место и сохранить; сам журнал окно читает у демона
   log: { save: (filter) => ipcRenderer.invoke("harness:log:save", filter) },
+  // диктовка (U-02): микрофон слушает само окно, распознаёт демон
+  voice: {
+    start: () => ipcRenderer.invoke("harness:voice:start"),
+    keep: () => ipcRenderer.send("harness:voice:keep"),
+    text: (wav, chat, draft) => ipcRenderer.invoke("harness:voice:text", wav, chat, draft),
+    file: (wav) => ipcRenderer.invoke("harness:voice:file", wav),
+    settings: () => ipcRenderer.send("harness:voice:settings"),
+  },
   // уведомления расписания (P6-02): какой чат открыть после нажатия; сами уведомления показывает main
   notices: {
     take: () => ipcRenderer.invoke("harness:notices:take"),

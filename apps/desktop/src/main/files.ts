@@ -32,6 +32,8 @@ const PASTE: Record<string, string> = {
   "application/pdf": "pdf",
 };
 const MAX_PASTE = 100 * 1024 ** 2;
+/** Час записи с микрофона — 115 МБ. */
+const MAX_VOICE = 130 * 1024 ** 2;
 
 /** Вставленные байты ждут отправки во временной папке: при отправке демон сделает свою копию. */
 export class PasteStore {
@@ -48,10 +50,24 @@ export class PasteStore {
     if (!ext || !(data instanceof ArrayBuffer))
       throw new Error("Такое содержимое вставить нельзя. Сохрани его файлом и перетащи в чат.");
     if (data.byteLength > MAX_PASTE) throw new Error("Вставка больше 100 МБ. Перетащи её файлом.");
+    return this.put((n) => `Вставка ${n}.${ext}`, data);
+  }
+
+  /** Запись с микрофона (U-02): WAV, который собрало окно. */
+  saveVoice(data: unknown): string {
+    const wav = data instanceof ArrayBuffer && Buffer.from(data, 0, Math.min(12, data.byteLength));
+    if (!wav || wav.toString("latin1", 0, 4) !== "RIFF" || wav.toString("latin1", 8, 12) !== "WAVE")
+      throw new Error("Запись повреждена.");
+    if (data.byteLength > MAX_VOICE) throw new Error("Запись длиннее часа.");
+    const at = new Date().toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+    return this.put(() => `Запись ${at.replace(":", ".")}.wav`, data);
+  }
+
+  private put(name: (n: number) => string, data: ArrayBuffer): string {
     this.dir ??= mkdtempSync(join(this.base, "harness-paste-"));
     const sub = join(this.dir, String(++this.n));
     mkdirSync(sub, { mode: 0o700 });
-    const file = join(sub, `Вставка ${this.n}.${ext}`);
+    const file = join(sub, name(this.n));
     writeFileSync(file, Buffer.from(data), { mode: 0o600, flag: "wx" });
     return file;
   }

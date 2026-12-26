@@ -32,3 +32,16 @@ it("вставка из буфера: байты в свой файл, чужи�
   p.dispose();
   expect(existsSync(a)).toBe(false);
 });
+
+it("запись с микрофона (U-02): только WAV, имя со временем, своя папка", () => {
+  const p = new PasteStore(dir);
+  const wav = new Uint8Array(Buffer.from("RIFF....WAVEfmt ")).buffer;
+  const a = p.saveVoice(wav);
+  expect(a).toMatch(/\/Запись \d\d\.\d\d\.wav$/);
+  expect(p.saveVoice(wav)).not.toBe(a);
+  expect(readFileSync(a, "utf8")).toBe("RIFF....WAVEfmt ");
+  for (const bad of ["RIFF....WAVE", null, new ArrayBuffer(0), new Uint8Array([1, 2, 3]).buffer])
+    expect(() => p.saveVoice(bad)).toThrow("повреждена");
+  p.dispose();
+  expect(existsSync(a)).toBe(false);
+});

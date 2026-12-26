@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { APP_NAME } from "@harness/protocol";
 import {
@@ -8,7 +9,9 @@ import {
   Notification,
   nativeImage,
   nativeTheme,
+  session,
   shell,
+  systemPreferences,
   webContents,
 } from "electron";
 import { AgentPages } from "./agent-pages.js";
@@ -219,6 +222,54 @@ const pasted = new PasteStore(app.getPath("temp"));
 /** Файлы, которые человек выбрал сам: их можно открыть вкладкой и до отправки. */
 const picked = new Set<string>();
 
+// диктовка (U-02): окно пишет звук, демон распознаёт; запись после этого удаляется
+const MIC_CLOSED = {
+  problem: `macOS не даёт доступ к микрофону. Включи ${APP_NAME} в настройках: Конфиденциальность → Микрофон.`,
+  need: "permission",
+};
+ipcMain.handle("harness:voice:start", async () => {
+  const r = await browser.prepareVoice();
+  if (r.problem) return r;
+  return (await systemPreferences.askForMediaAccess("microphone")) ? {} : MIC_CLOSED;
+});
+ipcMain.on("harness:voice:keep", () => void browser.prepareVoice().catch(() => {}));
+ipcMain.handle("harness:voice:text", async (_e, wav: unknown, chat: unknown, draft: unknown) => {
+  const path = pasted.saveVoice(wav);
+  try {
+    return await browser.dictate({
+      path,
+      ...(typeof chat === "string" ? { threadId: chat } : {}),
+      ...(typeof draft === "string" ? { draft: draft.slice(-10_000) } : {}),
+    });
+  } finally {
+    rmSync(path, { force: true });
+  }
+});
+ipcMain.handle("harness:voice:file", (_e, wav: unknown) => {
+  const file = pasted.saveVoice(wav);
+  picked.add(file);
+  return file;
+});
+ipcMain.on("harness:voice:settings", () => {
+  void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone");
+});
+/** Что можно странице самого окна: слушать микрофон и класть текст в буфер. Остальным — ничего. */
+function guardWindow(): void {
+  const own = (wc: Electron.WebContents | null) =>
+    BrowserWindow.getAllWindows().some((w) => w.webContents === wc);
+  session.defaultSession.setPermissionRequestHandler((wc, permission, allow, details) => {
+    const sound = permission === "media" && "mediaTypes" in details && !details.mediaTypes?.includes("video");
+    allow(own(wc) && (sound || permission === "clipboard-sanitized-write"));
+  });
+  session.defaultSession.setPermissionCheckHandler(
+    (wc, permission, _origin, details) =>
+      own(wc) &&
+      ((permission === "media" && details.mediaType !== "video") ||
+        permission === "clipboard-sanitized-write"),
+  );
+  session.defaultSession.setDevicePermissionHandler(() => false);
+}
+
 // документы вкладками рядом с чатом (U-04)
 const documents = new DocViews({
   emit: (event) => {
@@ -300,6 +351,7 @@ app.on("before-quit", () => {
 
 void app.whenReady().then(() => {
   documents.serveWindow();
+  guardWindow();
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -12,6 +12,7 @@ import {
 import { AGENT_NAME, APP_NAME, type ApprovalAction, modelName, type Thread } from "@harness/protocol";
 import {
   createToolHost,
+  Dictation,
   defaultHarnessHome,
   defaultSandbox,
   loadRules,
@@ -188,6 +189,8 @@ export interface Harness {
   attachments: Attachments;
   /** Документы Office для вкладок приложения (U-05). */
   previews: Previews;
+  /** Речь в текст для поля ввода (U-02). */
+  dictation: Dictation;
   journal?: Journal;
   /** Разбор чатов (P6-05); нет — выключен или нет памяти. Сам начинает работу после `start()`. */
   learner?: Learner;
@@ -235,6 +238,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     sandbox: opts.sandbox ?? defaultSandbox(),
     documentsEnv,
   });
+  const dictation = new Dictation({ sandbox: opts.sandbox ?? defaultSandbox(), documentsEnv });
   const permissionHome = opts.permissionHome === undefined ? defaultHarnessHome() : opts.permissionHome;
   const rules = (cwd: string) =>
     loadRules(cwd, {
@@ -340,6 +344,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     },
     attachments,
     previews,
+    dictation,
     ...(journal ? { journal } : {}),
     worktrees: new Worktrees({
       dir:
@@ -350,6 +355,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     }),
     async close() {
       previews.close();
+      dictation.close();
       await learner?.stop();
       await runner.stop();
       store.close();

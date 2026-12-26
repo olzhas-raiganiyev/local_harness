@@ -345,6 +345,29 @@ export const ClientRequests = {
     ]),
   },
   /**
+   * Диктовка (0.27.0, U-02): загрузить модель речи, пока человек говорит. Повтор раз в полминуты держит её
+   * в памяти; минуту не просят — выгружается. Чего-то не хватает — `problem` словами для человека.
+   */
+  "dictation/prepare": {
+    params: Empty,
+    result: z.object({ problem: z.string().optional(), need: z.enum(["audio"]).optional() }),
+  },
+  /**
+   * Что сказано в записи (WAV 16 кГц, моно); пустой текст — речи не слышно. Чат и набранное в поле — только
+   * чтобы узнать названия. Демон запись не хранит и не удаляет: она принадлежит приложению.
+   */
+  "dictation/text": {
+    params: z.object({
+      path: z.string().startsWith("/"),
+      threadId: ThreadId.optional(),
+      draft: z.string().max(100_000).optional(),
+    }),
+    result: z.union([
+      z.object({ text: z.string() }),
+      z.object({ problem: z.string(), need: z.enum(["audio"]).optional() }),
+    ]),
+  },
+  /**
    * Журнал (0.22.0, U-06), новые записи первыми: старше `before` или новее `after`. `next` — откуда искать
    * дальше; его нет — раньше ничего не осталось.
    */

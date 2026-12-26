@@ -1507,6 +1507,55 @@ input::placeholder {
 .composer-row .round-btn {
   margin-left: 4px;
 }
+/* запись голоса (U-02) */
+.voice-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-left: -6px;
+  padding: 6px 6px 6px 12px;
+  border-radius: 10px;
+  background: var(--pick);
+  font-size: 13px;
+}
+.voice-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--acc);
+}
+.voice-text {
+  min-width: 0;
+}
+.voice-time {
+  min-width: 34px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.voice-levels {
+  flex: 1 1 80px;
+  min-width: 0;
+  max-width: 260px;
+  height: 20px;
+  fill: var(--acc);
+}
+.voice-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.voice-end .btn {
+  gap: 6px;
+  padding: 5px 12px;
+}
+.mic-btn.on,
+.mic-btn.on:hover:enabled {
+  background: var(--soft);
+  color: var(--acc);
+}
 .drop-hint {
   position: absolute;
   z-index: 5;

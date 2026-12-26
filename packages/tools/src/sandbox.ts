@@ -139,6 +139,11 @@ const ESCAPE_RULES = [
   "(deny appleevent-send)",
   "(deny job-creation)",
   '(deny mach-lookup (global-name "com.apple.siriactionsd.xpc") (global-name "com.apple.siri.VoiceShortcuts.xpc"))',
+  // Микрофон (U-02): разрешение, которое человек дал приложению для диктовки, наследуют и команды агента.
+  // Звуковые службы закрыты целиком: команда не видит ни одного устройства, а файлы обрабатывает как раньше.
+  "(deny device-microphone)",
+  "(deny device-camera)",
+  '(deny mach-lookup (global-name "com.apple.audio.audiohald") (global-name "com.apple.audio.coreaudiod"))',
 ].join("\n");
 
 /**
@@ -149,7 +154,7 @@ const ESCAPE_RULES = [
  *    и подключённые диски (BUG-024);
  * 3. чтение тулчейнов, рабочей папки и временных папок треда разрешено;
  * 4. запись — только рабочая папка и временные папки треда; `.git` и `.harness` в ней — нет;
- * 5. запуск программ вне песочницы закрыт (BUG-057);
+ * 5. запуск программ вне песочницы закрыт (BUG-057), микрофон и камера — тоже (U-02);
  * 6. секреты запрещены последними — их не откроет ни одно разрешение выше.
  */
 export function seatbeltProfile(workspace: string, opts: SeatbeltOptions | string = {}): string {

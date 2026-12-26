@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Tulpar AI protocol",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -289,6 +289,24 @@
       },
       "result": {
         "$ref": "#/$defs/DocumentPreviewResult"
+      },
+      "kind": "request"
+    },
+    "dictation/prepare": {
+      "params": {
+        "$ref": "#/$defs/DictationPrepareParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DictationPrepareResult"
+      },
+      "kind": "request"
+    },
+    "dictation/text": {
+      "params": {
+        "$ref": "#/$defs/DictationTextParams"
+      },
+      "result": {
+        "$ref": "#/$defs/DictationTextResult"
       },
       "kind": "request"
     },
@@ -4441,6 +4459,78 @@
               "enum": [
                 "libreoffice",
                 "docs"
+              ]
+            }
+          },
+          "required": [
+            "problem"
+          ]
+        }
+      ]
+    },
+    "DictationPrepareParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "DictationPrepareResult": {
+      "type": "object",
+      "properties": {
+        "problem": {
+          "type": "string"
+        },
+        "need": {
+          "type": "string",
+          "enum": [
+            "audio"
+          ]
+        }
+      }
+    },
+    "DictationTextParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "format": "starts_with",
+          "pattern": "^\\/.*"
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "draft": {
+          "type": "string",
+          "maxLength": 100000
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "DictationTextResult": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "problem": {
+              "type": "string"
+            },
+            "need": {
+              "type": "string",
+              "enum": [
+                "audio"
               ]
             }
           },

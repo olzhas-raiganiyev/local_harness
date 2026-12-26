@@ -34,6 +34,7 @@ import {
   type ThreadView,
 } from "./state.js";
 import type { TermBridge } from "./terminal.js";
+import type { VoiceBridge } from "./voice.js";
 
 type Answer = { answer?: string; skipped?: boolean };
 
@@ -58,6 +59,8 @@ export interface Bridge {
   log?: LogBridge;
   /** Чат, который просит открыть системное уведомление (P6-02). */
   notices?: NoticesBridge;
+  /** Диктовка (U-02). */
+  voice?: VoiceBridge;
 }
 
 export interface NoticesBridge {

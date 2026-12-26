@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { docpyBin, docpyEnv, documentsProject } from "./documents.js";
 import type { Sandbox } from "./sandbox.js";
-import { agentTemp, agentTempEnv } from "./temp.js";
+import { type AgentTemp, agentTemp, agentTempEnv } from "./temp.js";
 
 const MAX_CAPTURE = 2 * 1024 * 1024;
 
@@ -31,6 +31,19 @@ export interface CommandOptions {
   onOutput?: (chunk: string) => void;
 }
 
+/** Минимальное окружение процесса агента: ни токенов, ни настроек из окружения демона. */
+export const commandEnv = (temp: AgentTemp, documentsEnv?: string): Record<string, string> => ({
+  PATH: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin${documentsEnv ? `:${docpyBin()}` : ""}`,
+  HOME: homedir(),
+  LANG: "en_US.UTF-8",
+  LC_ALL: "en_US.UTF-8",
+  ...agentTempEnv(temp),
+  ...(documentsEnv ? docpyEnv(documentsEnv) : {}),
+  PYTHONDONTWRITEBYTECODE: "1",
+  TERM: "dumb",
+  NO_COLOR: "1",
+});
+
 /**
  * Запуск команды bash в песочнице: своя группа процессов (по таймауту/прерыванию убивается всё дерево),
  * stdout и stderr вперемешку, минимальное окружение. Общий код для инструмента bash и грейдеров evals.
@@ -46,17 +59,7 @@ export async function runCommand(opts: CommandOptions): Promise<CommandResult> {
     cwd: opts.cwd,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      PATH: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin${opts.documentsEnv ? `:${docpyBin()}` : ""}`,
-      HOME: homedir(),
-      LANG: "en_US.UTF-8",
-      LC_ALL: "en_US.UTF-8",
-      ...agentTempEnv(temp),
-      ...(opts.documentsEnv ? docpyEnv(opts.documentsEnv) : {}),
-      PYTHONDONTWRITEBYTECODE: "1",
-      TERM: "dumb",
-      NO_COLOR: "1",
-    },
+    env: commandEnv(temp, opts.documentsEnv),
   });
   let output = "";
   let dropped = 0;

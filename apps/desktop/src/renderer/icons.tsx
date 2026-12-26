@@ -68,6 +68,12 @@ const PATHS = {
   back: <path d="M13 8H3.4M7.4 3.8 3.2 8l4.2 4.2" />,
   reload: <path d="M13 8a5 5 0 1 1-1.6-3.7M13.2 2.4v3.2H10" />,
   x: <path d="m4 4 8 8M12 4l-8 8" />,
+  mic: (
+    <>
+      <rect x="5.9" y="1.8" width="4.2" height="7.8" rx="2.1" />
+      <path d="M3.4 7.6a4.6 4.6 0 0 0 9.2 0M8 12.2v2" />
+    </>
+  ),
   stop: <rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4" />,
   eye: (
     <>

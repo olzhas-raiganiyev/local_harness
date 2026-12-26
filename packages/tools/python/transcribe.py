@@ -16,6 +16,7 @@ MAX_HOURS = 4
 KEEP_SILENCE = 1.5  # секунд остаётся от длинной паузы: короче — Whisper сливает реплики под одной меткой
 LONG_SILENCE = 2.0
 BLOCK_SECONDS = 300
+FASTEST = 30  # знаков в секунду: быстрее человек не говорит
 # Титры из обучающих данных: Whisper пишет их вместо шума и музыки
 CREDITS = re.compile(
     r"\W*(субтитры\s+(сделал|создавал|подогнал|делал|добавил)|редактор субтитров|спасибо за субтитры|"
@@ -47,20 +48,45 @@ def decode(path, ffmpeg):
     return raw
 
 
-def speech(pcm):
-    """Куски записи [начало, конец) в отсчётах без длинной тишины: на тишине Whisper выдумывает текст."""
+def heard(pcm, loudest=50):
+    """Номера кадров, где слышен голос. Громкость речи — по самым громким кадрам: речи в записи может быть и 1 %."""
     import numpy as np
 
     n = len(pcm) // FRAME
+    if not n:
+        return np.empty(0, dtype=np.int64)
     level = np.empty(n, dtype=np.float32)
     for i in range(0, n, 50_000):
         part = pcm[i * FRAME : min(n, i + 50_000) * FRAME].reshape(-1, FRAME).astype(np.float32) / 32768
         level[i : i + len(part)] = np.sqrt((part**2).mean(axis=1))
-    # громкость речи — по самой громкой секунде: речи в записи может быть и 1 %
-    low, high = float(np.percentile(level, 10)), float(np.median(np.sort(level)[-50:]))
+    low, high = float(np.percentile(level, 10)), float(np.median(np.sort(level)[-loudest:]))
     if high < 1.5 * low:
-        return []  # ровный шум: у речи громкость всё время меняется
-    loud = np.flatnonzero(level > max(3e-4, 0.02 * high, min(2 * low, 0.1 * high)))
+        return np.empty(0, dtype=np.int64)  # ровный шум: у речи громкость всё время меняется
+    return np.flatnonzero(level > max(3e-4, 0.02 * high, min(2 * low, 0.1 * high)))
+
+
+def said(pcm, segments):
+    """Фразы без выдуманных: после речи Whisper иногда дописывает «Продолжение следует…», хотя звука уже нет.
+
+    Признак — фраза началась, когда звук кончается, и успеть её сказать нельзя. Сказанная вслух остаётся.
+    """
+    loud = heard(pcm)
+    if not len(loud):
+        return list(segments)
+    end = (int(loud[-1]) + 1) * FRAME / RATE
+
+    def invented(s):
+        left = end - s["start"]
+        return left < 0.5 and len(s["text"].strip()) > 10 + FASTEST * max(0.0, left)
+
+    return [s for s in segments if not invented(s)]
+
+
+def speech(pcm, loudest=50):
+    """Куски записи [начало, конец) в отсчётах без длинной тишины: на тишине Whisper выдумывает текст."""
+    import numpy as np
+
+    loud = heard(pcm, loudest)
     if not len(loud):
         return []
     breaks = np.flatnonzero(np.diff(loud) * FRAME > LONG_SILENCE * RATE)
@@ -114,12 +140,13 @@ def transcribe(path, ffmpeg, model):
     language, out = None, []
     print(f"Длительность {clock(total)}, распознаю…", flush=True)
     for block in blocks(pcm, speech(pcm)):
-        sound = np.concatenate([pcm[a:b] for a, b in block]).astype(np.float32) / 32768
+        sound = np.concatenate([pcm[a:b] for a, b in block])
         r = mlx_whisper.transcribe(
-            sound, path_or_hf_repo=model, language=language, verbose=None, condition_on_previous_text=False
+            sound.astype(np.float32) / 32768, path_or_hf_repo=model, language=language, verbose=None,
+            condition_on_previous_text=False,
         )
         language = language or r["language"]
-        for s in r["segments"]:
+        for s in said(sound, r["segments"]):
             text = " ".join(s["text"].split())
             if not text or CREDITS.fullmatch(text):
                 continue

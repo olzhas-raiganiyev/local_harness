@@ -18,6 +18,7 @@ import {
   type Worktree,
 } from "@harness/protocol";
 import { AttachmentError } from "../attachments.js";
+import { dictationHint } from "../dictation-hint.js";
 import type { Harness } from "../harness.js";
 import type { Journal } from "../journal.js";
 import type { MemoryFile, MemoryStore } from "../memory.js";
@@ -793,6 +794,19 @@ export class RpcServer {
       case "document/preview": {
         const p = this.params(method, raw);
         return await this.h.previews.get(p.path, p.as);
+      }
+      case "dictation/prepare":
+        return this.h.dictation.prepare();
+      case "dictation/text": {
+        const p = this.params(method, raw);
+        // свои имена человек чаще всего называет вслед за последними сообщениями
+        const said = (p.threadId ? store.history(p.threadId) : [])
+          .flatMap(({ item }) =>
+            item.type === "userMessage" || item.type === "agentMessage" ? [item.text] : [],
+          )
+          .slice(-12)
+          .reverse();
+        return await this.h.dictation.text(p.path, dictationHint([p.draft ?? "", ...said]));
       }
       case "model/info":
         return { key: this.h.model, efforts: this.h.efforts, effort: this.h.reasoningEffort };

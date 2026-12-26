@@ -151,6 +151,7 @@ for (const f of [
   "read_document.py",
   "docs_kit.py",
   "transcribe.py",
+  "dictate.py",
   "video_frames.py",
   "fetch_whisper.py",
   "pyproject.toml",
@@ -214,7 +215,11 @@ await build({
       hardenedRuntime: false,
       gatekeeperAssess: false,
       notarize: false,
-      extendInfo: { NSHumanReadableCopyright: "© Olzhas Raiganiyev" },
+      extendInfo: {
+        NSHumanReadableCopyright: "© Olzhas Raiganiyev",
+        NSMicrophoneUsageDescription:
+          "Чтобы надиктовать сообщение агенту. Речь распознаётся на этом Mac и никуда не отправляется.",
+      },
     },
   },
 });
