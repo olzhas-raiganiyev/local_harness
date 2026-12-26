@@ -22,6 +22,7 @@ import {
 import { Attachments } from "./attachments.js";
 import type { CompactionPolicy } from "./compaction.js";
 import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
+import type { Journal } from "./journal.js";
 import type { MemoryOptions } from "./memory.js";
 import { ModelNotLoadedError, Models } from "./models.js";
 import type { QuestionHandler } from "./modes.js";
@@ -145,6 +146,8 @@ export interface HarnessOptions {
    */
   snapshots?: SnapshotOptions | false;
   onStep?: (info: StepInfo) => void;
+  /** Журнал запросов, действий и ошибок (U-06). Ведёт демон; у команд и evals его нет. */
+  journal?: Journal;
   /**
    * Инструкции проекта (AGENTS.md → CLAUDE.md) и окружение в префиксе (D-044).
    * По умолчанию включены, глобальный файл — ~/.harness/AGENTS.md; false — выключить.
@@ -182,6 +185,7 @@ export interface Harness {
   attachments: Attachments;
   /** Документы Office для вкладок приложения (U-05). */
   previews: Previews;
+  journal?: Journal;
   close(): Promise<void>;
 }
 
@@ -251,6 +255,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       permissions: rules,
       permissionHome,
     });
+  const { journal } = opts;
   const store = new SessionStore({ path: opts.dbPath });
   const runner = new Runner({
     store,
@@ -286,6 +291,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
         }
       : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
+    ...(journal ? { journal, onError: (e: unknown) => journal.failure(e) } : {}),
     ...(opts.contextWindow ? { contextWindow: opts.contextWindow } : {}),
     ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),
     ...(snapshotOpts ? { snapshots: new Snapshots(snapshotOpts) } : {}),
@@ -312,6 +318,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     },
     attachments,
     previews,
+    ...(journal ? { journal } : {}),
     worktrees: new Worktrees({
       dir:
         opts.worktreesDir ??

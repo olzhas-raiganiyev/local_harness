@@ -1919,6 +1919,395 @@ input::placeholder {
   margin-top: 8px;
 }
 
+/* ───── настройки и журнал ───── */
+.sidebar-foot .icon-btn.active {
+  background: var(--active);
+  color: var(--ink);
+}
+.settings {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 28px;
+  flex: none;
+  padding: 4px 24px 18px;
+}
+.settings-head h1 {
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.segments {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.segments button {
+  padding: 6px 11px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.segments button:hover {
+  color: var(--ink);
+}
+.segments [aria-selected="true"],
+.segments [aria-pressed="true"] {
+  background: var(--pick);
+  color: var(--ink);
+  font-weight: 500;
+}
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 24px 56px;
+  overflow-y: auto;
+}
+.setting {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.setting legend {
+  margin-bottom: 14px;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+.theme {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.theme input {
+  position: absolute;
+  opacity: 0;
+}
+.theme-look {
+  --paper: #ffffff;
+  --edge: #f0f1f6;
+  --words: #c4c9d8;
+  display: grid;
+  grid-template: 1fr / 34px 1fr;
+  width: 132px;
+  height: 82px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: linear-gradient(90deg, var(--edge) 34px, var(--paper) 34px);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.theme-dark {
+  --paper: #12141d;
+  --edge: #0c0e15;
+  --words: #3a4058;
+}
+.theme-system {
+  background:
+    linear-gradient(90deg, #0c0e15 34px, #12141d 34px) 0 100% / 100% 50% no-repeat,
+    linear-gradient(90deg, #f0f1f6 34px, #ffffff 34px);
+}
+.theme-look i {
+  align-self: center;
+  height: 5px;
+  margin: 0 8px;
+  border-radius: 3px;
+  background: var(--words);
+}
+.theme-system i {
+  background: #8b91a8;
+  align-self: start;
+  margin-top: 18px;
+}
+.theme:has(:checked) {
+  font-weight: 500;
+}
+.theme:has(:checked) .theme-look {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.theme:has(:focus-visible) .theme-look {
+  outline: 2px solid var(--ask-ink);
+  outline-offset: 4px;
+}
+.log {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.log-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  flex: none;
+  padding: 0 24px 12px;
+}
+.log-bar .segments {
+  margin-left: -4px;
+}
+.log-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 180px;
+  min-width: 150px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--side);
+  color: var(--sub);
+}
+.log-find:focus-within {
+  box-shadow: 0 0 0 1px var(--ask-line);
+}
+.log-find input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 13px;
+  color: var(--ink);
+}
+.log-find input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+.log-save {
+  padding: 5px 12px;
+  font-size: 13px;
+}
+.log-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-top: 1px solid var(--line);
+}
+.log-list {
+  flex: 0 0 min(420px, 44%);
+  min-width: 0;
+  padding: 0 12px 24px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+.log-list h2 {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 12px 10px 6px;
+  background: var(--bg);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sub);
+}
+.log-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 52px;
+}
+.log-item:hover {
+  background: var(--side);
+}
+.log-item.active,
+.log-item.active:hover {
+  background: var(--pick);
+}
+.log-item:focus-visible {
+  outline-offset: -2px;
+}
+.log-item .icon {
+  margin-top: 3px;
+  color: var(--sub);
+}
+.log-item-text {
+  flex: 1;
+  min-width: 0;
+}
+.log-item-title,
+.log-item-note {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-item-note,
+.log-item time {
+  font-size: 12px;
+  color: var(--sub);
+}
+.log-item time {
+  flex: none;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.log-item.bad .log-item-title,
+.log-item.bad .icon {
+  color: var(--del);
+}
+.log-hint {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 16px 10px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.log-hint.error {
+  color: var(--del);
+}
+.log-older {
+  margin: 10px;
+}
+.log-about {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 440px;
+  padding: 28px 32px;
+  color: var(--sub);
+}
+.log-record {
+  flex: 1;
+  min-width: 0;
+  padding: 0 24px 56px;
+  overflow-y: auto;
+}
+.log-record header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 10px;
+  background: var(--bg);
+}
+.log-record header h2 {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.log-back {
+  display: none;
+}
+.log-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  font-size: 13px;
+}
+.log-facts div {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 12px;
+}
+.log-facts dt {
+  color: var(--sub);
+}
+.log-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.log-request {
+  margin: 14px 0;
+}
+.log-record h3 {
+  margin: 24px 0 8px;
+}
+.log-record pre {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--side);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.log-record pre + pre {
+  margin-top: 8px;
+}
+.log-prose {
+  max-width: 76ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.log-fold {
+  border-top: 1px solid var(--line);
+}
+.log-fold[open] {
+  padding-bottom: 14px;
+}
+.log-fold .log-fold {
+  margin-left: 21px;
+}
+.log-fold > .log-prose,
+.log-fold > pre {
+  margin-left: 21px;
+}
+.log-fold > .log-prose + pre {
+  margin-top: 10px;
+}
+.log-record > h3 + .log-fold {
+  border-top: 0;
+}
+.log-fold summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 0;
+  font-size: 13px;
+  list-style: none;
+}
+.log-fold summary::-webkit-details-marker {
+  display: none;
+}
+.log-fold summary .icon {
+  color: var(--sub);
+  transition: transform 0.15s;
+}
+.log-fold[open] > summary .icon {
+  transform: rotate(90deg);
+}
+.log-fold-title {
+  flex: none;
+  max-width: 60%;
+  font-weight: 500;
+}
+.log-fold-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sub);
+}
+.log-fold[open] > summary .log-fold-hint {
+  visibility: hidden;
+}
+
 /* ───── терминал ───── */
 /* xterm вешает класс terminal и на свой экран: стили панели — только для section */
 section.terminal {
@@ -2576,6 +2965,25 @@ section.terminal {
   }
   .browser.sized {
     max-width: none;
+  }
+}
+@media (max-width: 1040px) {
+  /* рядом не помещаются: либо список, либо запись */
+  .log-list {
+    flex: 1;
+    border-right: 0;
+  }
+  .log-about,
+  .log.has-record .log-list {
+    display: none;
+  }
+  .log-back {
+    display: grid;
+    margin-left: -8px;
+  }
+  .log-find {
+    order: 1;
+    flex-basis: 100%;
   }
 }
 @media (max-width: 1160px) {

@@ -19,6 +19,7 @@ import {
   fitEffort,
   type Item,
   type ItemDelta,
+  modelName,
   type Thread,
   type TokenUsage,
   type Turn,
@@ -37,6 +38,7 @@ import {
 import { buildMessages, PLACEHOLDER_IN_ARGS } from "./history.js";
 import { newId } from "./ids.js";
 import { fileRefs, type InstructionSource, renderSnapshot, renderUpdate } from "./instructions.js";
+import type { Journal, LogWho } from "./journal.js";
 import { lostMetadata, lostNotice } from "./lost-files.js";
 import {
   knownMemory,
@@ -243,6 +245,8 @@ export interface RunnerOptions {
   /** Мост к клиенту для approval/request. Без него запросы одобрения отклоняются. */
   requestApproval?: ApprovalHandler;
   onError?: (error: unknown) => void;
+  /** Журнал (U-06): запросы к модели, ответы, инструменты и сбои. */
+  journal?: Journal;
   /** Итог каждого шага модели: токены, время, число вызовов (метрики evals и UI). */
   onStep?: (info: StepInfo) => void;
   /**
@@ -326,6 +330,8 @@ interface TurnRun {
   /** Окно контекста и лимит ответа модели, на которой идёт ход. */
   window: number | undefined;
   maxTokens: number | undefined;
+  /** Сколько ход ждал ответов человека, мс. */
+  waited: number;
   /** Рассуждение съело весь ответ: следующий шаг — без него. */
   hurry?: boolean;
 }
@@ -568,6 +574,7 @@ export class Runner {
       calib: this.calib.get(thread.id),
       lost: [],
       usageShownAt: 0,
+      waited: 0,
       effort: thread.effort ?? this.opts.reasoningEffort,
       window: this.opts.contextWindow,
       maxTokens: this.opts.maxTokens,
@@ -606,7 +613,10 @@ export class Runner {
       this.spend(run, run.partial);
       if (run.ac.signal.aborted || isAbort(e))
         this.store.finishTurn(turn.id, "interrupted", undefined, run.usage);
-      else this.store.finishTurn(turn.id, "failed", describeError(e), run.usage);
+      else {
+        this.opts.journal?.failure(e, { ...this.who(run), model: run.thread.model });
+        this.store.finishTurn(turn.id, "failed", describeError(e), run.usage);
+      }
     } finally {
       this.active.delete(thread.id);
       const now = this.store.getThread(thread.id);
@@ -630,6 +640,13 @@ export class Runner {
       throw e;
     }
     if (now.key !== model) {
+      this.opts.journal?.write({
+        ...this.who(run),
+        kind: "problem",
+        code: "other_model",
+        model: now.key,
+        text: `Раньше в этом чате отвечала ${modelName(model)}, сейчас загружена ${modelName(now.key)}: дальше отвечает она.`,
+      });
       run.thread = this.store.setThreadModel(id, now.key);
       // у другой модели свои токены и свой кэш
       run.calib = undefined;
@@ -723,18 +740,15 @@ export class Runner {
     if (!schemas.some((s) => FLUSH_TOOLS.has(s.name))) return;
     let calls: ToolCall[] = [];
     try {
-      const res = await this.model.chat(
-        {
-          model: thread.model,
-          messages: [...messages, { role: "user", content: NUDGE_TEXT.compaction }],
-          tools: schemas,
-          toolChoice: "auto",
-          // режим тот же, что у хода: другой меняет начало промпта, и модель перечитала бы весь чат
-          ...(run.effort ? { reasoningEffort: run.effort } : {}),
-          maxTokens: this.answerTokens(run, FLUSH_MAX_TOKENS),
-        },
-        { signal: run.ac.signal },
-      );
+      const res = await this.ask(run, step, "memory", {
+        model: thread.model,
+        messages: [...messages, { role: "user", content: NUDGE_TEXT.compaction }],
+        tools: schemas,
+        toolChoice: "auto",
+        // режим тот же, что у хода: другой меняет начало промпта, и модель перечитала бы весь чат
+        ...(run.effort ? { reasoningEffort: run.effort } : {}),
+        maxTokens: this.answerTokens(run, FLUSH_MAX_TOKENS),
+      });
       this.count(run, res);
       calls = res.toolCalls.filter((c) => FLUSH_TOOLS.has(c.name));
     } catch (e) {
@@ -845,16 +859,13 @@ export class Runner {
     await this.flushMemory(run, step, schemas, messages);
     let text = "";
     try {
-      const res = await this.model.chat(
-        {
-          model: thread.model,
-          messages: [...messages, { role: "user", content: SUMMARY_INSTRUCTION }],
-          ...(schemas.length ? { tools: schemas, toolChoice: "none" as const } : {}),
-          ...(run.effort ? { reasoningEffort: run.effort } : {}),
-          maxTokens: this.answerTokens(run, policy.summaryMaxTokens),
-        },
-        { signal: run.ac.signal },
-      );
+      const res = await this.ask(run, step, "summary", {
+        model: thread.model,
+        messages: [...messages, { role: "user", content: SUMMARY_INSTRUCTION }],
+        ...(schemas.length ? { tools: schemas, toolChoice: "none" as const } : {}),
+        ...(run.effort ? { reasoningEffort: run.effort } : {}),
+        maxTokens: this.answerTokens(run, policy.summaryMaxTokens),
+      });
       this.count(run, res);
       text = res.content.trim();
     } catch (e) {
@@ -867,6 +878,37 @@ export class Runner {
     this.store.recordItem({ ...summary, tokensAfter: measure(summary) }, step);
     this.seen.delete(thread.id);
     return buildMessages(system, this.store.history(thread.id));
+  }
+
+  /** О ком запись журнала: помощник пишется в чат, который его позвал. */
+  private who({ thread, turnId }: TurnRun, step?: number): LogWho {
+    return {
+      threadId: thread.parent?.threadId ?? thread.id,
+      ...(thread.parent ? { helper: true } : {}),
+      turnId,
+      ...(step !== undefined ? { step } : {}),
+    };
+  }
+
+  /** Служебный запрос целиком, без показа в чате. */
+  private async ask(
+    run: TurnRun,
+    step: number,
+    purpose: "memory" | "summary",
+    req: ChatRequest,
+  ): Promise<ChatResult> {
+    const log = this.opts.journal?.ask(this.who(run, step), run.thread.id, req, purpose);
+    try {
+      const res = await this.model.chat(req, {
+        signal: run.ac.signal,
+        ...(log ? { onRetry: log.retry } : {}),
+      });
+      log?.answer(res);
+      return res;
+    } catch (e) {
+      log?.failed(e);
+      throw e;
+    }
   }
 
   /** Один шаг: модель → (вызовы инструментов). "done" — модель ответила без вызовов. */
@@ -1002,8 +1044,10 @@ export class Runner {
     const sent = this.estimate(run, req.messages, req.tools ?? []);
     const live: TokenUsage = { read: Math.max(0, sent - (this.seen.get(thread.id) ?? 0)), written: 0, sent };
     const pace = { from: 0, at: 0, tokens: 0, ms: 0 };
+    const log = this.opts.journal?.ask(this.who(run, step), thread.id, req, "step");
     try {
-      for await (const ev of this.model.stream(req, { signal: run.ac.signal })) {
+      const call = { signal: run.ac.signal, ...(log ? { onRetry: log.retry } : {}) };
+      for await (const ev of this.model.stream(req, call)) {
         // одно событие стрима — примерно один токен; точное число придёт в конце шага
         if (ev.type !== "done" && this.countsTokens !== false) {
           live.written++;
@@ -1032,6 +1076,7 @@ export class Runner {
         }
       }
       if (!result) throw new ModelError("protocol", "Стрим модели закончился без итогового события");
+      log?.answer(result);
       if (result.usage && live.written >= 30 && !result.toolCalls.length)
         this.perEvent = result.usage.completionTokens / live.written;
       if (result.reasoning && !open.reasoning) ensure("reasoning");
@@ -1039,6 +1084,10 @@ export class Runner {
       if (open.reasoning) open.reasoning.text = result.reasoning || open.reasoning.text;
       if (open.agentMessage) open.agentMessage.text = result.content || open.agentMessage.text;
       return result;
+    } catch (e) {
+      if (!result)
+        log?.failed(e, { text: open.agentMessage?.text ?? "", reasoning: open.reasoning?.text ?? "" });
+      throw e;
     } finally {
       // и при успехе, и при обрыве: начатые элементы закрываются тем, что успело прийти
       if (open.reasoning) this.store.completeItem(open.reasoning);
@@ -1047,6 +1096,20 @@ export class Runner {
   }
 
   private async executeCall(
+    run: TurnRun,
+    item: ToolCallItem,
+    step: number,
+    schemas: ToolSchema[],
+  ): Promise<void> {
+    const from = performance.now() - run.waited;
+    await this.runCall(run, item, step, schemas);
+    const { journal } = this.opts;
+    const done = journal && this.store.getItem(item.id)?.item;
+    if (done?.type === "toolCall")
+      journal?.tool(this.who(run, step), done, performance.now() - run.waited - from);
+  }
+
+  private async runCall(
     run: TurnRun,
     item: ToolCallItem,
     step: number,
@@ -1770,6 +1833,7 @@ export class Runner {
     this.store.startItem(item, step);
 
     let decision: ApprovalDecision = "decline";
+    const asked = performance.now();
     if (this.opts.requestApproval) {
       try {
         decision = await raceAbort(
@@ -1783,6 +1847,7 @@ export class Runner {
         decision = "cancel";
       }
     }
+    run.waited += performance.now() - asked;
     this.store.resolveApproval(item, decision);
     const lasts = decision === "acceptForSession" || decision === "acceptAlways";
     if (!action.once && (lasts || (action.chat && decision === "accept"))) {

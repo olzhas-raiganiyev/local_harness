@@ -5,8 +5,7 @@ import type { HarnessStore, Snapshot } from "./connection.js";
 import { duration, folderOf, groupThreads, shortFolder, threadTitle, when } from "./format.js";
 import { Icon, Spinner } from "./icons.js";
 import { ModelMenu } from "./ModelMenu.js";
-import { applyTheme, savedTheme, type Theme } from "./theme.js";
-import { Dialog, Menu, useNow } from "./ui.js";
+import { Dialog, useNow } from "./ui.js";
 
 /** Состояние треда справа от названия: ждёт тебя, работает или когда был. */
 export function ThreadStatus({
@@ -54,11 +53,6 @@ export function Sidebar({
   const groups = useMemo(() => groupThreads(snap.threads), [snap.threads]);
   const busy = Object.values(snap.info).some((i) => i.status === "running" || i.status === "queued");
   const now = useNow(true, busy ? 1000 : 60_000);
-  const [theme, setTheme] = useState(savedTheme);
-  const pick = (t: Theme) => {
-    applyTheme(t);
-    setTheme(t);
-  };
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
@@ -128,22 +122,16 @@ export function Sidebar({
       </nav>
       <div className="sidebar-foot">
         <ModelMenu snap={snap} store={store} busy={busy} />
-        <Menu
-          className="icon-btn"
-          label="Тема окна"
-          title="Тема окна"
-          align="right"
-          up
-          items={(
-            [
-              ["system", "Как в системе"],
-              ["light", "Светлая"],
-              ["dark", "Тёмная"],
-            ] as const
-          ).map(([key, label]) => ({ key, label, checked: theme === key, onSelect: () => pick(key) }))}
+        <button
+          type="button"
+          className={`icon-btn${page === "settings" ? " active" : ""}`}
+          title="Настройки — ⌘,"
+          aria-label="Настройки"
+          aria-pressed={page === "settings"}
+          onClick={() => onPage("settings")}
         >
-          <Icon name="sun" />
-        </Menu>
+          <Icon name="gear" />
+        </button>
       </div>
     </aside>
   );

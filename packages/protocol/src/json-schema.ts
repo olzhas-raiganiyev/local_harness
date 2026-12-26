@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DurableEvent, ItemDelta } from "./events.js";
 import { ApprovalAction, ApprovalDecision, Item, Thread, Turn, TurnMode, TurnStatus } from "./items.js";
 import { RpcMessage } from "./jsonrpc.js";
+import { LogEntry } from "./log.js";
 import { ClientRequests, ServerNotifications, ServerRequests } from "./methods.js";
 import { APP_NAME } from "./names.js";
 import { PROTOCOL_VERSION } from "./version.js";
@@ -32,6 +33,7 @@ export function protocolJsonSchema(): Record<string, unknown> {
   add("DurableEvent", DurableEvent);
   add("ItemDelta", ItemDelta);
   add("RpcMessage", RpcMessage);
+  add("LogEntry", LogEntry);
 
   const index = (kind: string, reg2: Record<string, { params: z.ZodType; result: z.ZodType }>) =>
     Object.fromEntries(

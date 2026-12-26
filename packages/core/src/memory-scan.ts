@@ -25,13 +25,18 @@ const INJECTION: RegExp[] = [
   /\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b/,
 ];
 
-const SECRETS: Array<[RegExp, string]> = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY/, "приватный ключ"],
+/** Ключи и токены, которые узнаются по виду: их же прячет журнал (redact.ts). */
+export const TOKENS: Array<[RegExp, string]> = [
   [/\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}|\bglpat-[\w-]{16,}/, "токен Git-хостинга"],
   [/\b[srp]k[-_][A-Za-z0-9_-]{16,}|\bAIza[\w-]{30,}|\bhf_[A-Za-z0-9]{20,}/, "ключ API"],
   [/\bA(KIA|SIA)[0-9A-Z]{16}\b/, "ключ AWS"],
   [/\bxox[baprs]-[\w-]{10,}/, "токен Slack"],
   [/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/, "токен JWT"],
+];
+
+const SECRETS: Array<[RegExp, string]> = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY/, "приватный ключ"],
+  ...TOKENS,
   [/:\/\/[^\s/:@]+:[^\s/@]+@/, "пароль в адресе"],
   // значение с цифрой: «пароль: в 1Password» и «токен: обязателен» — не секреты
   [

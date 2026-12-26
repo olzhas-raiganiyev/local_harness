@@ -51,6 +51,8 @@ contextBridge.exposeInMainWorld("harness", {
       return () => ipcRenderer.removeListener("harness:docs", h);
     },
   },
+  // журнал (U-06): спросить место и сохранить; сам журнал окно читает у демона
+  log: { save: (filter) => ipcRenderer.invoke("harness:log:save", filter) },
   // терминал (P2-10): открыть shell в папке, ввод, размер, закрыть, поток событий
   terminal: {
     open: (req) => ipcRenderer.invoke("harness:term:open", req),

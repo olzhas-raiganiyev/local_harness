@@ -1,3 +1,4 @@
+import type { ModelError } from "./errors.js";
 import type { ReasoningEffort } from "./reasoning.js";
 
 /** JSON Schema параметров инструмента (как в OpenAI tools). */
@@ -64,6 +65,8 @@ export type StreamEvent =
 
 export interface CallOptions {
   signal?: AbortSignal;
+  /** Попытка номер `attempt` не удалась, будет ещё одна. */
+  onRetry?: (error: ModelError, attempt: number) => void;
 }
 
 /** Единый интерфейс модели для ядра. Адаптеры: Chat Completions (основной), позже Responses и Anthropic. */

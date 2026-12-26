@@ -1,5 +1,5 @@
 import { fitEffort, type Item, type ThreadInfo, type TokenUsage } from "@harness/protocol";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnsweredQuestion, ApprovalPanel, QuestionPanel } from "./Ask.js";
 import { browserBridge, type PageInfo } from "./browser.js";
 import { Composer } from "./Composer.js";
@@ -7,6 +7,7 @@ import type { HarnessStore, ModelInfo } from "./connection.js";
 import { TurnChanges } from "./Files.js";
 import { averageSpeed, baseName, duration, folderOf, speedText, usageText, usageTitle } from "./format.js";
 import { Icon, Spinner } from "./icons.js";
+import { OpenLog } from "./log.js";
 import { type Lost, lostTitle } from "./lost.js";
 import { Markdown } from "./Markdown.js";
 import { MemoryCard } from "./MemoryPanel.js";
@@ -311,6 +312,7 @@ const BlockView = memo(function BlockView({
           <div>
             <strong>Ход остановился из-за ошибки</strong>
             <p>{b.error || "Причина неизвестна."}</p>
+            <LogLink />
           </div>
         </div>
       );
@@ -320,6 +322,16 @@ const BlockView = memo(function BlockView({
       return <Note item={b.iv.item} />;
   }
 });
+
+/** Ошибка в чате — одна строка; попытки и подробности — в журнале. */
+function LogLink() {
+  const openLog = useContext(OpenLog);
+  return (
+    <button type="button" className="link" onClick={() => openLog("model")}>
+      Подробности в журнале
+    </button>
+  );
+}
 
 /** Итог хода не должен молчать о пропаже, даже если агент пишет «готово». */
 function LostFiles({ lost }: { lost: Lost }) {

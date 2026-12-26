@@ -166,7 +166,7 @@ export class ChatCompletionsClient implements ModelClient {
 
   async *stream(req: ChatRequest, opts: CallOptions = {}): AsyncGenerator<StreamEvent, ChatResult> {
     const started = performance.now();
-    const res = await this.connect(req, opts.signal);
+    const res = await this.connect(req, opts);
     if (!res.body) throw new ModelError("protocol", "Пустое тело ответа");
 
     let content = "";
@@ -259,13 +259,14 @@ export class ChatCompletionsClient implements ModelClient {
   }
 
   /** Соединение с повторами: только до получения успешных заголовков ответа. */
-  private async connect(req: ChatRequest, signal?: AbortSignal): Promise<Response> {
+  private async connect(req: ChatRequest, { signal, onRetry }: CallOptions): Promise<Response> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
 
     let lastError: ModelError | undefined;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       if (attempt > 0) {
+        if (lastError) onRetry?.(lastError, attempt);
         const delay = Math.min(this.retryBaseMs * 2 ** (attempt - 1), 8000) * (0.5 + Math.random() / 2);
         await sleep(delay, signal);
       }

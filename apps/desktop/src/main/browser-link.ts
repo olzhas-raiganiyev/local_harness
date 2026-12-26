@@ -1,6 +1,8 @@
+import { copyFile, rm } from "node:fs/promises";
 import {
   type BrowserCommand,
   type BrowserEvent,
+  type ClientParams,
   type ClientResult,
   connectWebSocket,
   RpcClient,
@@ -37,6 +39,8 @@ export class BrowserLink {
   private pages: Pages | undefined;
   private client: RpcClient | undefined;
   private url = "";
+  /** Ошибки приложения, о которых демон ещё не знает. */
+  private unsent: ClientParams<"log/report">[] = [];
 
   constructor(
     makePages: (emit: (e: BrowserEvent) => void) => Pages,
@@ -89,6 +93,31 @@ export class BrowserLink {
       pages.closeAll();
     });
     await client.request("browser/attach", {});
+    this.sendErrors();
+  }
+
+  /** Ошибка приложения — в журнал (U-06). Связи нет — уйдёт, когда появится. */
+  report(where: "window" | "browser" | "app", e: unknown): void {
+    const text = (e instanceof Error ? e.message : String(e)).slice(0, 5_000);
+    const stack = e instanceof Error ? e.stack?.slice(0, 20_000) : undefined;
+    this.unsent = [...this.unsent, { where, text, ...(stack ? { stack } : {}) }].slice(-20);
+    this.sendErrors();
+  }
+
+  private sendErrors(): void {
+    if (!this.client) return;
+    for (const r of this.unsent.splice(0)) this.client.request("log/report", r).catch(() => {});
+  }
+
+  /** Журнал текстом — туда, куда выбрал человек. Свой файл демона после этого не нужен. */
+  async saveLog(filter: ClientParams<"log/export">, to: string): Promise<void> {
+    if (!this.client) throw new Error("Агент сейчас не на связи: журнал хранится у него.");
+    const { file } = await this.client.request("log/export", filter);
+    try {
+      await copyFile(file, to);
+    } finally {
+      await rm(file, { force: true });
+    }
   }
 
   /** Папка чата — со слов демона: окну в этом не верим (U-04). */

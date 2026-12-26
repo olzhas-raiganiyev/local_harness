@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { renameSync, rmSync } from "node:fs";
 import {
   type BrowserCommand,
   type BrowserEvent,
@@ -311,7 +311,9 @@ export class AgentPages {
         url,
         take: (item) => {
           clearTimeout(timer);
-          item.setSavePath(file);
+          // под своим именем файл появится только целым: после отмены Chromium может дописать своё
+          const part = `${file}.part`;
+          item.setSavePath(part);
           let tooBig = false;
           const measure = () => {
             tooBig ||= Math.max(item.getReceivedBytes(), item.getTotalBytes()) > maxBytes;
@@ -323,11 +325,17 @@ export class AgentPages {
             if (!wc.isDestroyed()) wc.off("destroyed", gone);
             const bytes = item.getReceivedBytes();
             if (state === "completed" && bytes <= maxBytes) {
+              try {
+                renameSync(part, file);
+              } catch (e) {
+                reject(e as Error);
+                return;
+              }
               resolve({ name: item.getFilename(), type: item.getMimeType(), bytes });
               return;
             }
             // небольшой файл успевает докачаться раньше, чем мы его отменим
-            rmSync(file, { force: true });
+            rmSync(part, { force: true });
             const why =
               tooBig || bytes > maxBytes
                 ? `Файл больше ${Math.round(maxBytes / 1024 / 1024)} МБ`

@@ -62,7 +62,11 @@ function toast(text: string, kind: Toast["kind"], ms: number): void {
   setOverlay({ toasts: [...overlay.toasts.filter((t) => t.text !== text), { id, text, kind }].slice(-3) });
   setTimeout(() => closeToast(id), ms);
 }
-export const showError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), "error", 12_000);
+export const showError = (e: unknown) => {
+  toast(e instanceof Error ? e.message : String(e), "error", 12_000);
+  // то, что человек увидел, должно остаться и в журнале
+  window.dispatchEvent(new CustomEvent("harness:error", { detail: e }));
+};
 export const showInfo = (text: string) => toast(text, "info", 4000);
 export const copyText = (text: string) =>
   void navigator.clipboard.writeText(text).then(() => showInfo("Скопировано"), showError);

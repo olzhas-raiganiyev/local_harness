@@ -101,7 +101,10 @@ function attachBrowser(conn: DaemonConn): void {
   const url = new URL(conn.url);
   url.searchParams.set("ticket", conn.ticket);
   // демон прежней версии про браузер не знает — тогда просто нет веб-инструментов
-  browser.attach(url.href).catch((e: Error) => console.warn(`Браузер агента: ${e.message}`));
+  browser.attach(url.href).catch((e: Error) => {
+    console.warn(`Браузер агента: ${e.message}`);
+    browser.report("browser", e);
+  });
 }
 
 // панель «Браузер» (P5-06)
@@ -125,6 +128,34 @@ ipcMain.on("harness:browser:go", (_e, chat: string, where: unknown) =>
   agentPages?.go(chat, where === "back" ? "back" : "reload"),
 );
 ipcMain.handle("harness:browser:clear", () => agentPages?.clear());
+
+// ошибки приложения — в журнал (U-06); сам сбой обрабатывается как раньше
+process.on("uncaughtExceptionMonitor", (e) => browser.report("app", e));
+process.on("unhandledRejection", (e) => {
+  console.error(e);
+  browser.report("app", e);
+});
+app.on("render-process-gone", (_e, wc, { reason }) => {
+  if (reason === "clean-exit") return;
+  const own = BrowserWindow.getAllWindows().some((w) => w.webContents === wc);
+  browser.report(own ? "window" : "browser", `Страница упала: ${reason}`);
+});
+app.on("child-process-gone", (_e, { type, reason }) => {
+  if (reason !== "clean-exit" && reason !== "killed")
+    browser.report("app", `Процесс ${type} упал: ${reason}`);
+});
+ipcMain.handle("harness:log:save", async (e, filter: Parameters<BrowserLink["saveLog"]>[0]) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const day = new Date().toLocaleDateString("sv");
+  const opts = {
+    title: "Сохранить журнал",
+    defaultPath: join(app.getPath("downloads"), `Журнал ${APP_NAME} ${day}.txt`),
+  };
+  const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+  if (r.canceled || !r.filePath) return null;
+  await browser.saveLog(filter, r.filePath);
+  return r.filePath;
+});
 
 async function askReplace(): Promise<boolean> {
   const r = await dialog.showMessageBox({

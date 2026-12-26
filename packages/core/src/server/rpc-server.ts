@@ -7,6 +7,7 @@ import {
   ErrorCode,
   type ItemDelta,
   isClientMethod,
+  type LogEntry,
   type MemoryFileView,
   type MemoryLogEntry,
   type ModelState,
@@ -18,10 +19,12 @@ import {
 } from "@harness/protocol";
 import { AttachmentError } from "../attachments.js";
 import type { Harness } from "../harness.js";
+import type { Journal } from "../journal.js";
 import type { MemoryFile, MemoryStore } from "../memory.js";
 import type { QuestionAnswer, QuestionRequest } from "../modes.js";
 import type { MemoryLedgerEntry } from "../store/store.js";
 import type { ApprovalRequest } from "../tool-host.js";
+import { actionOf } from "./actions.js";
 import { BrowserBroker, type BrowserPeer } from "./browser-broker.js";
 
 function stripUndefined(a: { answer?: string | undefined; skipped?: boolean | undefined }): QuestionAnswer {
@@ -90,6 +93,10 @@ export class ApprovalBroker {
     return true;
   }
 
+  find(requestId: string): ApprovalRequest | undefined {
+    return this.pending.get(requestId)?.req;
+  }
+
   pendingFor(threadId: string): ApprovalRequest[] {
     return [...this.pending.values()].filter((p) => p.req.threadId === threadId).map((p) => p.req);
   }
@@ -134,6 +141,10 @@ export class QuestionBroker {
     if (!p) return false;
     p.resolve(answer);
     return true;
+  }
+
+  find(requestId: string): QuestionRequest | undefined {
+    return this.pending.get(requestId)?.req;
   }
 
   pendingFor(threadId: string): QuestionRequest[] {
@@ -204,11 +215,15 @@ class Connection implements BrowserPeer {
     // вопросы ask_user — requestId с префиксом qst_, одобрения — все остальные
     if (requestId.startsWith("qst_")) {
       const q = ServerRequests["question/ask"].result.safeParse(result);
-      if (q.success) this.server.questions.resolve(requestId, stripUndefined(q.data));
+      const asked = this.server.questions.find(requestId);
+      if (q.success && this.server.questions.resolve(requestId, stripUndefined(q.data)) && asked)
+        this.server.answered(asked, q.data.skipped ? "skipped" : undefined, q.data.answer);
       return;
     }
     const parsed = ServerRequests["approval/request"].result.safeParse(result);
-    if (parsed.success) this.server.approvals.resolve(requestId, parsed.data.decision);
+    const asked = this.server.approvals.find(requestId);
+    if (parsed.success && this.server.approvals.resolve(requestId, parsed.data.decision) && asked)
+      this.server.answered(asked, parsed.data.decision);
   }
 }
 
@@ -228,6 +243,10 @@ export class RpcServer {
   private readonly h: Harness;
   private readonly connections = new Set<Connection>();
   private readonly offs: Array<() => void> = [];
+  /** О какой беде с моделью уже записано в журнал. */
+  private problem: string | undefined;
+  /** Когда в чате вернулись к сообщению: новый текст сразу за этим — кнопка «Изменить». */
+  private readonly rewound = new Map<string, number>();
 
   constructor(
     harness: Harness,
@@ -360,8 +379,11 @@ export class RpcServer {
     }
     try {
       const result = await this.dispatch(conn, msg.method, msg.params);
+      // отправку записал сам dispatch: раньше запроса к модели, а не после
+      if (msg.method !== "turn/start") this.acted(msg.method, msg.params, result);
       conn.send({ id, result });
     } catch (e) {
+      this.refused(msg.method, msg.params, e);
       const code = e instanceof RpcError ? e.code : ErrorCode.Internal;
       conn.send({ id, error: { code, message: (e as Error).message } });
     }
@@ -375,7 +397,72 @@ export class RpcServer {
 
   private modelState(): ModelState {
     const { models, model: key, efforts, reasoningEffort: effort } = this.h;
-    return models?.state(effort) ?? { current: { key, efforts, effort }, models: [] };
+    const state = models?.state(effort) ?? { current: { key, efforts, effort }, models: [] };
+    if (state.problem && state.problem !== this.problem)
+      this.h.journal?.write({
+        kind: "problem",
+        code: "unavailable",
+        text: state.problem,
+        server: this.h.journal.server,
+      });
+    this.problem = state.problem;
+    return state;
+  }
+
+  // ───── журнал (U-06) ─────
+
+  private acted(method: ClientMethod, raw: unknown, result: unknown): void {
+    const a = this.h.journal && actionOf(method, raw, result);
+    if (!a) return;
+    const { threadId = "" } = a.who;
+    // между возвратом и отправкой человек не успел бы ничего нажать
+    const edited = a.action === "send" && Date.now() - (this.rewound.get(threadId) ?? 0) < 1000;
+    if (a.action === "rewind") this.rewound.set(threadId, Date.now());
+    else this.rewound.delete(threadId);
+    const { who, body, action, ...rest } = a;
+    this.h.journal?.action(edited ? "edit" : action, { ...who, ...rest }, body);
+  }
+
+  private refused(method: ClientMethod, raw: unknown, e: unknown): void {
+    const { journal } = this.h;
+    if (!journal || method.startsWith("log/")) return;
+    const why = (e as Error).message;
+    const a = actionOf(method, raw);
+    if (a) {
+      const { who, body, action, ...rest } = a;
+      journal.action(action, { ...who, ...rest, refused: why }, body);
+    } else
+      journal.write(
+        { kind: "error", where: "request", text: `${method}: ${why}` },
+        { text: why, ...(e instanceof RpcError || !(e as Error).stack ? {} : { stack: (e as Error).stack }) },
+      );
+  }
+
+  /** Человек ответил на карточку: разрешение или вопрос агента. */
+  answered(req: ApprovalRequest | QuestionRequest, value: string | undefined, answer = ""): void {
+    const about = "action" in req ? req.action.summary : req.question;
+    const detail = "action" in req ? (req.action.detail ?? "") : answer && `Ответ: ${answer}`;
+    this.h.journal?.action(
+      "action" in req ? "approval" : "answer",
+      {
+        threadId: this.h.store.getThread(req.threadId)?.parent?.threadId ?? req.threadId,
+        turnId: req.turnId,
+        ...(value ? { value } : {}),
+        text: answer || about,
+      },
+      { text: [about, detail].filter(Boolean).join("\n\n") },
+    );
+  }
+
+  private named(e: LogEntry): LogEntry {
+    const threadTitle = e.threadId && this.h.store.getThread(e.threadId)?.title;
+    return threadTitle ? { ...e, threadTitle } : e;
+  }
+
+  private get journal(): Journal {
+    const { journal } = this.h;
+    if (!journal) throw new RpcError(ErrorCode.InvalidRequest, "Журнал не ведётся");
+    return journal;
   }
 
   private thread(threadId: string) {
@@ -649,11 +736,36 @@ export class RpcServer {
             })
           : undefined;
         this.subscribe(conn, thread.id);
-        return runner.submit(thread.id, {
+        const turn = runner.submit(thread.id, {
           text: p.text,
           mode: p.mode,
           ...(attachments ? { attachments } : {}),
         });
+        this.acted(method, p, turn);
+        return turn;
+      }
+      case "log/list": {
+        const { entries, next } = await this.journal.list(this.params(method, raw));
+        return { entries: entries.map((e) => this.named(e)), ...(next ? { next } : {}) };
+      }
+      case "log/read": {
+        const { id } = this.params(method, raw);
+        try {
+          const { entry, body } = await this.journal.read(id);
+          return { entry: this.named(entry), body };
+        } catch (e) {
+          throw new RpcError(ErrorCode.InvalidRequest, (e as Error).message);
+        }
+      }
+      case "log/export":
+        return await this.journal.export(this.params(method, raw), (id) => store.getThread(id)?.title);
+      case "log/report": {
+        const { where, text, stack, threadId } = this.params(method, raw);
+        this.h.journal?.write(
+          { kind: "error", where, text, ...(threadId ? { threadId } : {}) },
+          { text, ...(stack ? { stack } : {}) },
+        );
+        return {};
       }
       case "browser/attach":
         this.browser.attach(conn);

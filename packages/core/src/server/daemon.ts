@@ -3,8 +3,10 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@harness/protocol";
 import { type ApprovalMode, type Harness, type HarnessOptions, openHarness } from "../harness.js";
+import { Journal } from "../journal.js";
 import { loadMemoryOptions } from "../memory.js";
 import { loadNudgeOptions } from "../nudges.js";
+import { envSecrets } from "../redact.js";
 import { loadSkillsOptions, withBuiltinSkills } from "../skills.js";
 import { loadWebOptions } from "../web.js";
 import { BrowserBroker } from "./browser-broker.js";
@@ -93,6 +95,12 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
   const questions = new QuestionBroker();
   const browser = new BrowserBroker();
   const memory = loadMemoryOptions(opts.home);
+  const ticket = randomBytes(24).toString("base64url");
+  const journal = new Journal({
+    dir: join(opts.home, "logs"),
+    server: opts.baseUrl,
+    secrets: [ticket, ...(opts.apiKey ? [opts.apiKey] : []), ...envSecrets(process.env)],
+  });
   const harness = await openHarness({
     baseUrl: opts.baseUrl,
     ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
@@ -108,11 +116,24 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     skills: withBuiltinSkills(loadSkillsOptions(opts.home)),
     nudges: loadNudgeOptions(opts.home),
     web: { browser, ...loadWebOptions(opts.home) },
+    journal,
     ...opts.harness,
+  }).catch((e: unknown) => {
+    journal.failure(e, { where: "app" });
+    throw e;
   });
   const server = new RpcServer(harness, approvals, questions, browser);
-  harness.runner.start();
-  const ticket = randomBytes(24).toString("base64url");
+  const { turns: recovered } = harness.runner.start();
+  journal.write({
+    kind: "start",
+    ...(harness.model ? { model: harness.model } : {}),
+    server: journal.server,
+    protocol: PROTOCOL_VERSION,
+    recovered,
+  });
+  // процесс всё равно упадёт: здесь только запись о причине
+  const crash = (e: unknown) => journal.failure(e, { where: "app" });
+  process.on("uncaughtExceptionMonitor", crash);
   const ws = await listenWebSocket(server, {
     ticket,
     ...(opts.port !== undefined ? { port: opts.port } : {}),
@@ -139,6 +160,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     async stop() {
       if (stopped) return;
       stopped = true;
+      process.off("uncaughtExceptionMonitor", crash);
       server.close();
       await ws.close();
       await harness.close();

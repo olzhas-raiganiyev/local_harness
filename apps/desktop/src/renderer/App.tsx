@@ -1,3 +1,4 @@
+import type { LogGroup } from "@harness/protocol";
 import {
   lazy,
   Suspense,
@@ -18,8 +19,11 @@ import { changeDocs, closeDoc, openDoc, useDocs } from "./documents.js";
 import { fileIconName, OpenFile, openPreview } from "./Files.js";
 import { folderOf, shortFolder, threadTitle } from "./format.js";
 import { Icon } from "./icons.js";
+import type { LogStart } from "./LogView.js";
+import { OpenLog } from "./log.js";
 import { MemoryPage } from "./MemoryPanel.js";
 import { ReviewPanel } from "./ReviewPanel.js";
+import { Settings, type SettingsTab } from "./Settings.js";
 import { ChatNews, NARROW, type SideTab, SideTabs } from "./Side.js";
 import { Search, Sidebar } from "./Sidebar.js";
 import { Start } from "./Start.js";
@@ -36,7 +40,7 @@ const SIDEBAR_KEY = "harness.sidebar.hidden";
 /** Браузер на месте переписки: она сначала гаснет, потом уступает место; обратно — проявляется. */
 type Full = "" | "going" | "on" | "back";
 
-export type Page = "new" | "chat" | "memory";
+export type Page = "new" | "chat" | "memory" | "settings";
 
 /** Переключатель, который помнит себя между запусками. */
 function useStoredFlag(key: string): [boolean, (next?: boolean) => void] {
@@ -57,6 +61,19 @@ export function App({ store }: { store: HarnessStore }) {
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [page, setPage] = useState<Page>("new");
   const [search, setSearch] = useState(false);
+  const [settings, setSettings] = useState<{ tab: SettingsTab; log: LogStart }>({ tab: "look", log: {} });
+  // ⌘, второй раз возвращает туда, откуда пришли
+  const before = useRef<Page>("new");
+  /** Из окна настройки открываются на прежнем разделе, но журнал — весь: отбор по чату был для другого раза. */
+  const openPage = useCallback((to: Page) => {
+    if (to === "settings") setSettings((s) => ({ ...s, log: {} }));
+    setPage(to);
+  }, []);
+  const pageNow = useRef(page);
+  useLayoutEffect(() => {
+    pageNow.current = page;
+    if (page !== "settings") before.current = page;
+  }, [page]);
   // терминал (P2-10): открыт/скрыт — общее для всех тредов, shell у каждого треда свой
   const [terminal, toggleTerminal] = useStoredFlag(TERMINAL_KEY);
   const [hidden, toggleSidebar] = useStoredFlag(SIDEBAR_KEY);
@@ -114,13 +131,24 @@ export function App({ store }: { store: HarnessStore }) {
       } else if (e.code === "KeyB") {
         hit();
         toggleSidebar();
+      } else if (e.key === ",") {
+        hit();
+        openPage(pageNow.current === "settings" ? before.current : "settings");
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [toggleTerminal, toggleSidebar]);
+  }, [toggleTerminal, toggleSidebar, openPage]);
 
   const chat = page === "chat" && view;
+  const chatId = chat ? chat.thread.id : undefined;
+  const openLog = useCallback(
+    (group?: LogGroup) => {
+      setSettings({ tab: "log", log: { threadId: chatId, group } });
+      setPage("settings");
+    },
+    [chatId],
+  );
   const site = chat ? panel.pages.find((p) => p.chat === chat.thread.id) : undefined;
   const canBrowse = Boolean(chat && browserBridge() && (chat.thread.web || site));
   // справа что-то одно: изменения хода, документ или браузер
@@ -218,7 +246,7 @@ export function App({ store }: { store: HarnessStore }) {
           snap={snap}
           store={store}
           page={page}
-          onPage={setPage}
+          onPage={openPage}
           onSearch={() => setSearch(true)}
           onOpen={openThread}
           onHide={() => toggleSidebar(true)}
@@ -290,6 +318,15 @@ export function App({ store }: { store: HarnessStore }) {
               >
                 <Icon name="term" /> Терминал
               </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Журнал этого чата"
+                aria-label="Журнал этого чата"
+                onClick={() => openLog()}
+              >
+                <Icon name="list" />
+              </button>
             </>
           ) : null}
         </header>
@@ -303,6 +340,16 @@ export function App({ store }: { store: HarnessStore }) {
           </div>
         ) : null}
         {page === "memory" ? <MemoryPage store={store} onOpen={openThread} /> : null}
+        {page === "settings" ? (
+          <Settings
+            snap={snap}
+            store={store}
+            tab={settings.tab}
+            log={settings.log}
+            onTab={(tab) => setSettings((s) => ({ ...s, tab }))}
+            onOpen={openThread}
+          />
+        ) : null}
         {page === "new" || (page === "chat" && !view) ? (
           <Start snap={snap} store={store} onOpen={openThread} onStarted={() => setPage("chat")} />
         ) : null}
@@ -311,17 +358,19 @@ export function App({ store }: { store: HarnessStore }) {
             <div
               className={`workspace${full && (side === "browser" || side === "doc") ? ` full-${full}` : ""}`}
             >
-              <Chat
-                key={chat.thread.id}
-                view={chat}
-                blocks={blocks}
-                info={snap.info[chat.thread.id]}
-                model={snap.model}
-                store={store}
-                onReview={showReview}
-                page={site}
-                onShowPage={side === "browser" ? undefined : showBrowser}
-              />
+              <OpenLog value={openLog}>
+                <Chat
+                  key={chat.thread.id}
+                  view={chat}
+                  blocks={blocks}
+                  info={snap.info[chat.thread.id]}
+                  model={snap.model}
+                  store={store}
+                  onReview={showReview}
+                  page={site}
+                  onShowPage={side === "browser" ? undefined : showBrowser}
+                />
+              </OpenLog>
               {reviewTurn ? (
                 <ReviewPanel
                   key={reviewTurn}

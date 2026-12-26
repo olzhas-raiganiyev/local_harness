@@ -1,6 +1,7 @@
 import {
   type AgentMode,
   type ApprovalDecision,
+  type ClientParams,
   connectWebSocket,
   type DurableEvent,
   type ModelState,
@@ -15,6 +16,7 @@ import type { BrowserBridge } from "./browser.js";
 import type { DocsBridge } from "./documents.js";
 import { ipcErrorMessage } from "./errors.js";
 import { titleFrom } from "./format.js";
+import { type LogBridge, type WindowError, windowError } from "./log.js";
 import {
   type ApprovalRequest,
   applyAsks,
@@ -48,6 +50,8 @@ export interface Bridge {
   browser?: BrowserBridge;
   /** Документы вкладками (U-04). */
   docs?: DocsBridge;
+  /** Журнал в файл (U-06). */
+  log?: LogBridge;
 }
 
 declare global {
@@ -112,6 +116,8 @@ export class HarnessStore {
   private readonly early = new Map<string, PendingAsk[]>();
   private attempt = 0;
   private stopped = false;
+  /** Ошибки окна, о которых демон ещё не знает. */
+  private unsent: WindowError[] = [];
 
   subscribe = (l: () => void): (() => void) => {
     this.listeners.add(l);
@@ -181,6 +187,7 @@ export class HarnessStore {
     this.client = client;
     const list = await client.request("thread/list", {});
     this.set({ status: "online", error: null, threads: list.threads, info: list.info ?? {} });
+    this.sendErrors();
     // не ждём: сервер модели может долго молчать, а чаты читать уже можно
     void this.refreshModels();
     // догоняем открытые треды по replay
@@ -438,6 +445,29 @@ export class HarnessStore {
   async revertMemory(id: number): Promise<void> {
     await this.need().request("memory/revert", { id });
     this.set({ memoryRev: this.snap.memoryRev + 1 });
+  }
+
+  // ───── журнал (U-06) ─────
+
+  async log(p: ClientParams<"log/list">) {
+    return await this.need().request("log/list", p);
+  }
+
+  async logRecord(id: string) {
+    return await this.need().request("log/read", { id });
+  }
+
+  /** Ошибка окна — в журнал. Связи нет — уйдёт, когда появится. */
+  report(e: unknown): void {
+    const error = windowError(e);
+    if (!error) return;
+    this.unsent = [...this.unsent, error].slice(-20);
+    this.sendErrors();
+  }
+
+  private sendErrors(): void {
+    if (!this.client) return;
+    for (const e of this.unsent.splice(0)) this.client.request("log/report", e).catch(() => {});
   }
 
   takeDraft(): { text: string; files: string[] } | null {

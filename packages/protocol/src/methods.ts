@@ -14,6 +14,7 @@ import {
   TurnId,
   TurnMode,
 } from "./items.js";
+import { LogBody, LogEntry, LogFilter, LogId } from "./log.js";
 
 const Empty = z.object({}).strict();
 
@@ -272,6 +273,37 @@ export const ClientRequests = {
       z.object({ file: z.string().startsWith("/") }),
       z.object({ problem: z.string(), need: z.enum(["libreoffice", "docs"]).optional() }),
     ]),
+  },
+  /**
+   * Журнал (0.22.0, U-06), новые записи первыми: старше `before` или новее `after`. `next` — откуда искать
+   * дальше; его нет — раньше ничего не осталось.
+   */
+  "log/list": {
+    params: LogFilter.extend({
+      before: LogId.optional(),
+      after: LogId.optional(),
+      limit: z.number().int().min(1).max(500).default(100),
+    }),
+    result: z.object({ entries: z.array(LogEntry), next: LogId.optional() }),
+  },
+  "log/read": {
+    params: z.object({ id: LogId }),
+    result: z.object({ entry: LogEntry, body: LogBody }),
+  },
+  /** Журнал текстом для сообщения об ошибке. Ответ — файл в папке демона; забирает его приложение. */
+  "log/export": {
+    params: LogFilter,
+    result: z.object({ file: z.string().startsWith("/"), records: z.number().int() }),
+  },
+  /** Приложение сообщает о своей ошибке: окно, браузер агента, главный процесс. */
+  "log/report": {
+    params: z.object({
+      where: z.enum(["window", "browser", "app"]),
+      text: z.string().max(5_000),
+      stack: z.string().max(20_000).optional(),
+      threadId: ThreadId.optional(),
+    }),
+    result: Empty,
   },
   /** Клиент берётся открывать страницы агента (P5-02). Окно одно: новое заменяет прежнее. */
   "browser/attach": { params: Empty, result: Empty },
