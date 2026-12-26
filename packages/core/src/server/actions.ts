@@ -26,6 +26,7 @@ const ACTIONS: Partial<Record<ClientMethod, LogActionName>> = {
   "memory/write": "memory",
   "memory/undo": "memoryUndo",
   "memory/revert": "memoryRevert",
+  "skills/write": "memory",
   "review/revert": "revertFiles",
   "schedule/save": "schedule",
   "schedule/setEnabled": "schedule",
@@ -64,7 +65,7 @@ export function actionOf(method: ClientMethod, raw: unknown, result?: unknown): 
     effort: s("effort"),
     worktree: s("action"),
     model: s("key"),
-    memory: s("target"),
+    memory: s("target") ?? s("name"),
     memoryUndo: p.id === undefined ? undefined : String(p.id),
     memoryRevert: p.id === undefined ? undefined : String(p.id),
     schedule:

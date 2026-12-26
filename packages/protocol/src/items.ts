@@ -309,7 +309,8 @@ export const WebSwitchItem = z.object({
 export const NudgeItem = z.object({
   ...itemBase,
   type: z.literal("nudge"),
-  kind: z.enum(["memory", "skill", "compaction", "schedule"]),
+  /** skillHint — для такой работы уже есть свой навык (0.25.0, P6-05). */
+  kind: z.enum(["memory", "skill", "compaction", "schedule", "skillHint"]),
   text: z.string(),
 });
 

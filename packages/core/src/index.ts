@@ -31,6 +31,7 @@ export * from "./history.js";
 export * from "./ids.js";
 export * from "./instructions.js";
 export * from "./journal.js";
+export * from "./learn.js";
 export type { MemoryLedger } from "./ledger-file.js";
 export * from "./memory.js";
 export * from "./memory-scan.js";

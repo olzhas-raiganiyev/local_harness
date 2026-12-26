@@ -1,6 +1,6 @@
 import type { Item, MemoryLogEntry } from "@harness/protocol";
 import { describe, expect, it } from "vitest";
-import { fill, logRow, memoryCard, usedChars } from "./memory.js";
+import { fill, isNew, learnLine, logRow, memoryCard, usedChars } from "./memory.js";
 
 type ToolCall = Extract<Item, { type: "toolCall" }>;
 const tool = (name: string, args: unknown, extra: Partial<ToolCall> = {}): ToolCall => ({
@@ -82,6 +82,32 @@ describe("журнал", () => {
       canRevert: false,
     });
     expect(logRow(entry({ action: "external", source: "external" })).origin).toBe("вне приложения");
+  });
+
+  it("запись из разбора чата: слова человека одной строкой, длинные — обрезаны по слову", () => {
+    expect(logRow(entry({ after: "Чай", quote: "Пью\n  только чай" })).quote).toBe("Пью только чай");
+    const long = logRow(entry({ quote: "слово ".repeat(100) })).quote ?? "";
+    expect(long).toMatch(/слово…$/);
+    expect(long.length).toBeLessThan(225);
+    expect(logRow(entry({})).quote).toBeUndefined();
+  });
+
+  it("«новое» — то, что агент записал после прошлого захода", () => {
+    expect(isNew(entry({ id: 5 }), 4)).toBe(true);
+    expect(isNew(entry({ id: 4 }), 4)).toBe(false);
+    expect(isNew(entry({ id: 5, source: "user" }), 4)).toBe(false);
+    expect(isNew(entry({ id: 5, undone: true }), 4)).toBe(false);
+    // страницу открыли впервые: старый журнал новым не считаем
+    expect(isNew(entry({ id: 5 }), null)).toBe(false);
+    expect(isNew(entry({ id: 5, quote: "Пью чай" }), null)).toBe(true);
+  });
+
+  it("строка о разборе чатов", () => {
+    expect(learnLine({ waiting: 0 })).toBe("Все чаты разобраны.");
+    expect(learnLine({ waiting: 2 })).toContain("Ждут разбора: 2 чата.");
+    const now = { threadId: "t", title: "Отчёт" };
+    expect(learnLine({ now, waiting: 0 })).toBe("Сейчас разбирает чат «Отчёт».");
+    expect(learnLine({ now, waiting: 1 })).toBe("Сейчас разбирает чат «Отчёт», потом ещё 1 чат.");
   });
 
   it("счётчик символов как в ядре: без заголовков, пустых строк и маркеров", () => {

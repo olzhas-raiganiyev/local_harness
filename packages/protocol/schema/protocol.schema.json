@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Tulpar AI protocol",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -274,6 +274,15 @@
       },
       "kind": "request"
     },
+    "skills/write": {
+      "params": {
+        "$ref": "#/$defs/SkillsWriteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsWriteResult"
+      },
+      "kind": "request"
+    },
     "document/preview": {
       "params": {
         "$ref": "#/$defs/DocumentPreviewParams"
@@ -372,6 +381,12 @@
     "schedule/notice": {
       "params": {
         "$ref": "#/$defs/ScheduleNoticeNotification"
+      },
+      "kind": "notification"
+    },
+    "learn/changed": {
+      "params": {
+        "$ref": "#/$defs/LearnChangedNotification"
       },
       "kind": "notification"
     }
@@ -1370,7 +1385,8 @@
                 "memory",
                 "skill",
                 "compaction",
-                "schedule"
+                "schedule",
+                "skillHint"
               ]
             },
             "text": {
@@ -2305,7 +2321,8 @@
               "enum": [
                 "step",
                 "summary",
-                "memory"
+                "memory",
+                "learn"
               ]
             },
             "effort": {
@@ -4011,6 +4028,9 @@
               "limit"
             ]
           }
+        },
+        "learn": {
+          "$ref": "#/$defs/LearnChangedNotification"
         }
       },
       "required": [
@@ -4172,6 +4192,9 @@
                 "type": "string",
                 "minLength": 1
               },
+              "quote": {
+                "type": "string"
+              },
               "target": {
                 "type": "integer",
                 "minimum": -9007199254740991,
@@ -4287,6 +4310,9 @@
               },
               "body": {
                 "type": "string"
+              },
+              "text": {
+                "type": "string"
               }
             },
             "required": [
@@ -4303,6 +4329,30 @@
         "enabled",
         "skills"
       ]
+    },
+    "SkillsWriteParams": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text",
+        "base"
+      ]
+    },
+    "SkillsWriteResult": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
     },
     "DocumentPreviewParams": {
       "type": "object",
@@ -5068,6 +5118,35 @@
         "title",
         "kind",
         "text"
+      ]
+    },
+    "LearnChangedNotification": {
+      "type": "object",
+      "properties": {
+        "now": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "threadId",
+            "title"
+          ]
+        },
+        "waiting": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "waiting"
       ]
     }
   }

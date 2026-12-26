@@ -4,6 +4,7 @@ import {
   type ClientParams,
   connectWebSocket,
   type DurableEvent,
+  type LearnState,
   type ModelState,
   type ReasoningEffort,
   RpcClient,
@@ -97,6 +98,8 @@ export interface Snapshot {
   memoryRev: number;
   /** Задачи по расписанию (P6-02); null — ещё не знаем. */
   schedules: Schedule[] | null;
+  /** Разбор законченных чатов (P6-05); null — ещё не знаем или он выключен. */
+  learn: LearnState | null;
 }
 
 function infoFromUrl(): ConnInfo | null {
@@ -124,6 +127,7 @@ export class HarnessStore {
     draftFiles: [],
     memoryRev: 0,
     schedules: null,
+    learn: null,
   };
   private readonly listeners = new Set<() => void>();
   private readonly noticeListeners = new Set<(n: ScheduleNotice) => void>();
@@ -191,6 +195,10 @@ export class HarnessStore {
     });
     client.onNotification("model/changed", (m) => this.setModels(m));
     client.onNotification("schedule/changed", ({ schedules }) => this.set({ schedules }));
+    client.onNotification("learn/changed", (learn) =>
+      // разбор закончился — открытая страница памяти перечитает записи
+      this.set({ learn, ...(learn.now ? {} : { memoryRev: this.snap.memoryRev + 1 }) }),
+    );
     client.onNotification("schedule/notice", (n) => {
       for (const l of this.noticeListeners) l(n);
     });
@@ -451,6 +459,7 @@ export class HarnessStore {
       c.request("memory/log", {}),
       c.request("skills/list", cwd ? { cwd } : {}),
     ]);
+    this.set({ learn: memory.learn ?? null });
     return { memory, log: log.entries, skills };
   }
 
@@ -460,6 +469,11 @@ export class HarnessStore {
 
   async saveMemory(target: "user" | "memory", text: string, base: string): Promise<void> {
     await this.need().request("memory/write", { target, text, base });
+  }
+
+  /** Свой навык целиком; пустой текст — удалить. */
+  async saveSkill(name: string, text: string, base: string): Promise<void> {
+    await this.need().request("skills/write", { name, text, base });
   }
 
   async undoMemory(id: number): Promise<void> {

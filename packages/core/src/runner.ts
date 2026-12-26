@@ -69,6 +69,7 @@ import {
   NUDGE_TEXT,
   type NudgeKind,
   type NudgeOptions,
+  skillHint,
   skillNudgeDue,
 } from "./nudges.js";
 import { SESSION_SEARCH, SESSION_SEARCH_HINT, sessionSearch, sessionSearchSchema } from "./session-search.js";
@@ -603,6 +604,10 @@ export class Runner {
         // субагент только читает — снимки ему не нужны
         if (step === 1 && first && !thread.parent)
           run.startTree = await this.snapshot(run, step, first.id, "turn");
+        if (step === 1 && nudges && this.skills && first?.type === "userMessage") {
+          const text = skillHint(first.text, this.skills, this.store.history(thread.id));
+          if (text) this.nudge(run, "skillHint", step, text);
+        }
         // на последнем шаге инструментов уже нет
         if (nudges && this.skills && step > 1 && step < run.maxSteps) {
           if (skillNudgeDue(this.store.history(thread.id), nudges.skillCalls)) this.nudge(run, "skill", step);
@@ -719,7 +724,7 @@ export class Runner {
     if (text) this.store.recordItem({ ...base, kind: "update", text }, 0);
   }
 
-  private nudge(run: TurnRun, kind: NudgeKind, step: number): void {
+  private nudge(run: TurnRun, kind: NudgeKind, step: number, text: string = NUDGE_TEXT[kind]): void {
     this.store.recordItem(
       {
         id: newId("itm"),
@@ -728,7 +733,7 @@ export class Runner {
         createdAt: new Date().toISOString(),
         type: "nudge",
         kind,
-        text: NUDGE_TEXT[kind],
+        text,
       },
       step,
     );

@@ -2,6 +2,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { BrowserHost } from "@harness/browser";
 import {
+  DEFAULT_LEARN,
   DEFAULT_NUDGES,
   defaultSandbox,
   type HarnessOptions,
@@ -33,6 +34,8 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
   --no-memory          набор memory без памяти (базовая линия)
   --ideal-memory       начать с последней сессии, а память и навыки взять из эталона: сколько шагов вообще
                        можно сберечь; для задач "repeat-*" набора learn
+  --learn              после каждого чата агент разбирает его и сам записывает нужное (P6-05); что записано и
+                       что отклонено — в learn.json рядом с трейсом
   --no-nudges          память и навыки без пинков (P3-06), для сравнения
   --holdout            задачи из evals/holdout (отложенный набор)
   --model <ключ>       модель (по умолчанию — загруженная в LM Studio)
@@ -90,6 +93,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       "no-memory": { type: "boolean" },
       "no-nudges": { type: "boolean" },
       "ideal-memory": { type: "boolean" },
+      learn: { type: "boolean" },
       parallel: { type: "string" },
       "tasks-dir": { type: "string" },
       "base-url": { type: "string" },
@@ -125,6 +129,9 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
     throw new UsageError('--ideal-memory: только для задач, где последнюю сессию решает модель: "repeat-*"');
   if (idealMemory && values["no-memory"])
     throw new UsageError("--ideal-memory и --no-memory исключают друг друга");
+  const learn = Boolean(values.learn);
+  if (learn && (idealMemory || values["no-memory"]))
+    throw new UsageError("--learn записывает в память: с --ideal-memory и --no-memory не сочетается");
   const sandbox = defaultSandbox();
 
   if (values["self-test"]) return selfTest(tasks, runsDir, deps.io, sandbox);
@@ -157,6 +164,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
           sessionSearch: true,
           skills: withBuiltinSkills({ dir: skillsDirOf(dir) }),
           ...(values["no-nudges"] ? {} : { nudges: DEFAULT_NUDGES }),
+          ...(learn ? { learn: DEFAULT_LEARN } : {}),
         }
       : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
@@ -169,7 +177,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       `${h.model} · reasoning=${h.reasoningEffort} · задач ${tasks.length} · параллельно ${parallel}` +
         ` · окно ${h.contextWindow ?? "?"}${contextWindow ? " (эмуляция)" : ""}` +
         ` · компакция ${values["no-compact"] ? "выкл" : "вкл"}` +
-        `${values.explore ? " · субагенты вкл" : ""}${memory ? " · память вкл" : ""}\n\n`,
+        `${values.explore ? " · субагенты вкл" : ""}${memory ? " · память вкл" : ""}${learn ? " · разбор чатов вкл" : ""}\n\n`,
     );
     const { summary } = await runSuite(tasks, {
       harness: h,
@@ -187,6 +195,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       explore: Boolean(values.explore),
       memory,
       idealMemory,
+      learn,
       // память и прошлые сессии — свои у каждой задачи (P3-01)
       ...(multi || memory
         ? {

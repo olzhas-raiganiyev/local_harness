@@ -1939,6 +1939,39 @@ input::placeholder {
   display: block;
   color: var(--sub);
 }
+.log-new {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--acc);
+}
+.learn-now {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.skill .memory-actions {
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.skill-edit {
+  margin: 8px 0 14px;
+}
+.skill-edit textarea {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px 14px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.skill-edit .memory-actions {
+  gap: 8px;
+  margin-bottom: 0;
+}
 .more {
   margin-top: 8px;
 }

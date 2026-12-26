@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sameWork } from "./learn-words.js";
 import { MEMORY } from "./memory.js";
-import { SKILL_MANAGE } from "./skills.js";
+import { SKILL_MANAGE, SKILL_VIEW, type SkillStore } from "./skills.js";
 import type { HistoryEntry } from "./store/store.js";
 
 /**
@@ -48,8 +49,43 @@ export const NUDGE_TEXT = {
     "[Служебно: следующее сообщение отправлено само, по расписанию, которое составил пользователь. Сейчас его может не быть рядом. Доведи задачу до конца без вопросов: что можно решить самому, реши и напиши об этом в итоге. Команды bash и действия на сайтах ждут его разрешения, и работа на них встаёт: где хватает файловых инструментов и web_fetch, обойдись ими, а что без разрешения не сделать, оставь напоследок. Итог напиши так, чтобы он был понятен без остальной переписки. Если дальше пользователь напишет сам, значит, он уже рядом. Об этой записке не упоминай.]",
   compaction:
     "[Служебно: старая часть разговора сейчас будет заменена кратким резюме, и слова пользователя из неё пропадут. Перечитай каждое его сообщение целиком: нет ли там, кроме самой задачи, предпочтения, правила или факта на будущее («всегда», «на будущее», «у нас принято», «запомни»). Есть, а в памяти ещё нет — сохрани сейчас через memory его словами; порядок действий на будущее — через skill_manage. Сама задача и её условия («тесты не меняй»), содержание файлов, твои приёмы работы, язык и стиль ответов — не для памяти. Если кроме задачи пользователь ничего не говорил — ответь «нет».]",
+  skillHint:
+    "[Служебно: похожую работу ты уже делал, вот её порядок из навыка {name}. Иди сразу по нему, а не разбирайся заново; даты, числа и имена файлов возьми из нового сообщения. Работа всё-таки другая — не обращай внимания. Об этой записке не пиши.]\n\n{body}\n\n[Конец навыка. Сейчас задача такая, даты и имена бери отсюда: «{task}»]",
 } as const;
 export type NudgeKind = keyof typeof NUDGE_TEXT;
+
+/** Длиннее в записку не кладём: такой навык модель откроет сама. */
+const MAX_HINT = 4_000;
+
+/**
+ * Записка со своим навыком для такой же работы (P6-05): по строке в общем списке Qwen4 открывал его через
+ * раз и подбирал всё заново. Уже открыт или подсказан в этом чате — null.
+ */
+export function skillHint(message: string, skills: SkillStore, entries: HistoryEntry[]): string | null {
+  let best = { name: "", score: 0 };
+  for (const s of skills.list(skills.dir)) {
+    if (s.source !== "user") continue;
+    const text = skills.text(s.name);
+    // порядок — слова человека о той же работе; у навыков самого агента тело слишком общее
+    const score = sameWork(
+      message,
+      `${s.name} ${s.description}\n${text.match(/^> .*$/gm)?.join("\n") ?? ""}`,
+      text,
+    );
+    if (score > best.score) best = { name: s.name, score };
+  }
+  const known = ({ item }: HistoryEntry) =>
+    (item.type === "nudge" && item.kind === "skillHint" && item.text.includes(` ${best.name}.`)) ||
+    (item.type === "toolCall" && item.tool === SKILL_VIEW && item.arguments.includes(`"${best.name}"`));
+  if (!best.score || entries.some(known)) return null;
+  const body = skills.view({ name: best.name }, skills.dir).content;
+  const shown =
+    body.length > MAX_HINT ? `Он длинный: открой его через skill_view, name: ${best.name}.` : body;
+  return NUDGE_TEXT.skillHint
+    .replace("{name}", best.name)
+    .replace("{body}", () => shown)
+    .replace("{task}", () => message.slice(0, 600));
+}
 
 /** Инструменты, которые исполняются на шаге перед компакцией. */
 export const FLUSH_TOOLS = new Set([MEMORY, SKILL_MANAGE]);

@@ -1,4 +1,5 @@
-import type { Item, MemoryLogEntry } from "@harness/protocol";
+import type { Item, LearnState, MemoryLogEntry } from "@harness/protocol";
+import { plural } from "./format.js";
 
 /** Модель вкладки «Память и навыки» и карточек «Запомнил» (P3-07) — без React. */
 
@@ -54,6 +55,8 @@ export interface LogRow {
   /** Откуда правка: тред или «вы». */
   origin: string;
   threadId?: string;
+  /** Слова человека, из которых агент сделал запись, разбирая чат (P6-05). */
+  quote?: string;
   undone: boolean;
   /** Можно отменить одну эту правку. */
   canUndo: boolean;
@@ -78,10 +81,33 @@ export function logRow(e: MemoryLogEntry): LogRow {
     ...(e.after ? { after: e.after } : {}),
     origin: e.source === "agent" ? (e.threadTitle ?? "агент") : e.source === "user" ? "вы" : "вне приложения",
     ...(e.threadId ? { threadId: e.threadId } : {}),
+    ...(e.quote ? { quote: short(e.quote) } : {}),
     undone: e.undone,
     canUndo: !e.undone && ["add", "replace", "remove"].includes(e.action),
     canRevert: e.kind !== "skill",
   };
+}
+
+const MAX_QUOTE = 220;
+function short(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > MAX_QUOTE ? `${line.slice(0, MAX_QUOTE).replace(/\s+\S*$/, "")}…` : line;
+}
+
+/**
+ * Записи, которых человек ещё не видел: `seen` — последняя правка прошлого захода. Первый заход: журнал
+ * вёлся и раньше, поэтому новыми считаем только записи из разбора чатов.
+ */
+export const isNew = (e: MemoryLogEntry, seen: number | null): boolean =>
+  e.source === "agent" && !e.undone && (seen === null ? e.quote !== undefined : e.id > seen);
+
+/** Строка о разборе чатов под заголовком страницы. */
+export function learnLine(s: LearnState): string {
+  const waiting = plural(s.waiting, "чат", "чата", "чатов");
+  if (s.now) return `Сейчас разбирает чат «${s.now.title}»${s.waiting ? `, потом ещё ${waiting}` : ""}.`;
+  return s.waiting
+    ? `Ждут разбора: ${waiting}. Разбор начнётся, когда модель освободится.`
+    : "Все чаты разобраны.";
 }
 
 /** Сколько символов займут записи (как считает ядро): без пустых строк, заголовков и маркеров. */

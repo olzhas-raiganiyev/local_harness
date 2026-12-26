@@ -290,7 +290,16 @@ export class RpcServer {
     const asked = (threadId: string) => {
       changed(threadId);
       this.schedules.runChanged(threadId);
+      // человек ответил, и ход пошёл дальше: модель снова нужна чату
+      if (!this.waiting(threadId)) harness.learner?.yieldModel();
     };
+    const { learner } = harness;
+    if (learner)
+      this.offs.push(
+        learner.onChange(() => {
+          for (const c of this.connections) c.notify("learn/changed", learner.state());
+        }),
+      );
     approvals.onChange(asked);
     questions.onChange(asked);
     this.offs.push(harness.runner.onContext(changed));
@@ -310,6 +319,11 @@ export class RpcServer {
 
   get clientCount(): number {
     return this.connections.size;
+  }
+
+  /** Разбирать законченные чаты, когда модель свободна (P6-05); вызывает демон. */
+  startLearning(): void {
+    this.h.learner?.start((threadId) => this.waiting(threadId) !== undefined);
   }
 
   connect(transport: ServerTransport): void {
@@ -530,6 +544,7 @@ export class RpcServer {
       ...(e.threadId ? { threadId: e.threadId } : {}),
       ...(title ? { threadTitle: title } : {}),
       ...(e.turnId ? { turnId: e.turnId } : {}),
+      ...(e.quote !== undefined ? { quote: e.quote } : {}),
       ...(e.revertTo !== undefined ? { target: e.revertTo } : {}),
       undone: this.h.store.isMemoryChangeUndone(e.id),
     };
@@ -624,7 +639,12 @@ export class RpcServer {
       }
       case "memory/read": {
         const m = runner.memory;
-        return { enabled: Boolean(m), files: m ? m.readAll().map((f) => memoryFileView(m, f)) : [] };
+        const learn = this.h.learner?.state();
+        return {
+          enabled: Boolean(m),
+          files: m ? m.readAll().map((f) => memoryFileView(m, f)) : [],
+          ...(learn ? { learn } : {}),
+        };
       }
       case "memory/write": {
         const p = this.params(method, raw);
@@ -669,8 +689,18 @@ export class RpcServer {
           path,
           // без строки-заголовка «Навык …»: имя и описание уже отдельно
           body: s.view({ name }, cwd).content.replace(/^.*\n\n/, ""),
+          ...(source === "user" ? { text: s.text(name) } : {}),
         }));
         return { enabled: true, dir: s.dir, skills };
+      }
+      case "skills/write": {
+        const p = this.params(method, raw);
+        const s = runner.skills;
+        if (!s) throw new RpcError(ErrorCode.InvalidRequest, "Навыки выключены");
+        return this.attempt(() => {
+          s.edit(p.name, p.text, p.base);
+          return {};
+        });
       }
       case "review/turn": {
         const p = this.params(method, raw);

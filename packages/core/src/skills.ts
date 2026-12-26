@@ -334,6 +334,53 @@ export class SkillStore {
     return `Навыка «${name}» нет. Есть: ${names.join(", ") || "пока ни одного"}.`;
   }
 
+  /** Свой навык дословно; нет такого — пустая строка. */
+  text(name: string): string {
+    return this.readFile(join(this.dir, name, FILE), join(this.dir, name), this.dir) ?? "";
+  }
+
+  /** Правка навыка из UI (P6-05); пустой текст — удалить. `base` — что видел пользователь. */
+  edit(name: string, text: string, base: string): void {
+    const run = () => {
+      const now = this.text(name);
+      if (!NAME.test(name) || !now) throw new Error(`Своего навыка ${name} нет`);
+      if (now !== base) throw new Error("Навык успел измениться. Обнови страницу и повтори правку.");
+      const next = text.trim() ? `${text.replace(/\s+$/, "")}\n` : null;
+      if (next === now) return;
+      const p = next === null ? null : parseSkill(next);
+      if (typeof p === "string") throw new Error(`Не сохранено: ${p}.`);
+      if (p && p.name !== name) throw new Error("Не сохранено: name в навыке менять нельзя.");
+      if (next && next.length > MAX_FILE) throw new Error(`Навык длиннее ${MAX_FILE} символов.`);
+      const path = join(this.dir, name, FILE);
+      const about = (t: string) => {
+        const s = parseSkill(t);
+        return typeof s === "string" ? name : `${name}: ${s.description}`;
+      };
+      writeLedgered(this.ledger, path, next, {
+        action: next ? "edit" : "remove",
+        source: "user",
+        entryBefore: about(now),
+        ...(next ? { entryAfter: about(next) } : {}),
+      });
+      if (next === null) dropEmpty(path);
+    };
+    if (this.ledger) this.ledger.transaction(run);
+    else run();
+  }
+
+  /** Записать навык целиком: разбор чатов собирает его сам (P6-05). */
+  put(name: string, description: string, body: string, origin: MemoryOrigin): SkillResult {
+    const before = this.text(name);
+    const run = () =>
+      this.save(
+        name,
+        `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`,
+        before ? "Исправлен" : "Создан",
+        { action: before ? "replace" : "add", entryAfter: `${name}: ${description}`, ...origin },
+      );
+    return this.ledger ? this.ledger.transaction(run) : run();
+  }
+
   /** Журнал правок своих навыков, новые сверху. */
   log(limit?: number): MemoryLedgerEntry[] {
     return this.ledger?.memoryLogIn([this.dir], limit) ?? [];
@@ -348,12 +395,16 @@ export class SkillStore {
       (p) => p.startsWith(this.dir + sep),
       () => null,
     );
-    // отменили создание — пустая папка не нужна; с другими файлами остаётся
-    try {
-      if (readRaw(path) === null) rmdirSync(dirname(path));
-    } catch {
-      // не пуста
-    }
+    dropEmpty(path);
+  }
+}
+
+/** Навыка больше нет — пустая папка не нужна; с другими файлами остаётся. */
+function dropEmpty(path: string): void {
+  try {
+    if (readRaw(path) === null) rmdirSync(dirname(path));
+  } catch {
+    // не пуста
   }
 }
 

@@ -77,6 +77,8 @@ export interface MemoryChange {
   threadId?: string;
   turnId?: string;
   itemId?: string;
+  /** Слова человека, на которых держится запись; есть только у разбора чатов (P6-05). */
+  quote?: string;
   /** revert — к состоянию после какой записи; undo — какую запись отменили. */
   revertTo?: number;
 }
@@ -362,6 +364,30 @@ export class SessionStore {
        WHERE u.status IN ('queued', 'running') AND t.parent IS NULL`,
     ).all() as Array<{ id: string }>;
     return rows.map((r) => r.id);
+  }
+
+  // ───────────────────────── разбор чатов (P6-05) ─────────────────────────
+
+  /** Затихшие чаты, у которых есть ходы новее разобранных; давно законченные первыми. */
+  unlearned(): Array<{ threadId: string; endedAt: string; archived: boolean }> {
+    const rows = this.stmt(
+      `SELECT t.id, t.archived, MAX(COALESCE(u.ended_at, u.created_at)) AS ended
+       FROM threads t JOIN turns u ON u.thread_id = t.id WHERE t.parent IS NULL
+       GROUP BY t.id HAVING SUM(u.status IN ('queued', 'running')) = 0 AND ended > COALESCE(t.learned, '')
+       ORDER BY ended, t.rowid`,
+    ).all() as Array<{ id: string; archived: number; ended: string }>;
+    return rows.map((r) => ({ threadId: r.id, endedAt: r.ended, archived: r.archived === 1 }));
+  }
+
+  learnedUntil(threadId: string): string | undefined {
+    const row = this.stmt("SELECT learned FROM threads WHERE id = ?").get(threadId) as
+      | { learned: string | null }
+      | undefined;
+    return row?.learned ?? undefined;
+  }
+
+  setLearned(threadId: string, until: string): void {
+    this.run("UPDATE threads SET learned = ? WHERE id = ?", until, threadId);
   }
 
   archiveThread(threadId: string): void {
@@ -728,7 +754,7 @@ export class SessionStore {
 
   addMemoryChange(c: MemoryChange): number {
     const r = this.stmt(
-      "INSERT INTO memory_ledger (at, path, action, source, before, after, entry_before, entry_after, thread_id, turn_id, item_id, revert_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO memory_ledger (at, path, action, source, before, after, entry_before, entry_after, thread_id, turn_id, item_id, revert_to, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       this.iso(),
       c.path,
@@ -742,6 +768,7 @@ export class SessionStore {
       c.turnId ?? null,
       c.itemId ?? null,
       c.revertTo ?? null,
+      c.quote ?? null,
     );
     return Number(r.lastInsertRowid);
   }
@@ -949,6 +976,12 @@ export class SessionStore {
         thread.mode ?? "build",
         thread.web ? 1 : 0,
         thread.effort ?? null,
+      );
+      // ходы ветки — копии: разобранное в исходном чате второй раз не нужно
+      this.run(
+        "UPDATE threads SET learned = (SELECT learned FROM threads WHERE id = ?) WHERE id = ?",
+        threadId,
+        thread.id,
       );
       this.append(thread.id, { type: "thread/started", thread });
       let openTurn: { old: string; status: Turn["status"] } | undefined;
@@ -1194,6 +1227,7 @@ interface MemoryRow {
   turn_id: string | null;
   item_id: string | null;
   revert_to: number | null;
+  quote: string | null;
 }
 
 function toMemoryEntry(r: MemoryRow): MemoryLedgerEntry {
@@ -1211,6 +1245,7 @@ function toMemoryEntry(r: MemoryRow): MemoryLedgerEntry {
     ...(r.turn_id !== null ? { turnId: r.turn_id } : {}),
     ...(r.item_id !== null ? { itemId: r.item_id } : {}),
     ...(r.revert_to !== null ? { revertTo: r.revert_to } : {}),
+    ...(r.quote !== null ? { quote: r.quote } : {}),
   };
 }
 

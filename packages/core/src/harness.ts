@@ -23,6 +23,7 @@ import { Attachments } from "./attachments.js";
 import type { CompactionPolicy } from "./compaction.js";
 import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
 import type { Journal } from "./journal.js";
+import { Learner, type LearnOptions } from "./learn.js";
 import type { MemoryOptions } from "./memory.js";
 import { ModelNotLoadedError, Models } from "./models.js";
 import type { QuestionHandler } from "./modes.js";
@@ -122,6 +123,8 @@ export interface HarnessOptions {
   skills?: SkillsOptions | false;
   /** Пинки «есть ли что запомнить?» (P3-06); по умолчанию выключены, демон и `harness run` включают. */
   nudges?: NudgeOptions | false;
+  /** Разбор законченных чатов (P6-05); нужна память. По умолчанию выключен, демон включает. */
+  learn?: LearnOptions | false;
   /**
    * Браузер для web_search и web_fetch (P5-03); инструменты получают только треды с «Интернетом».
    * Демон отдаёт окно приложения, evals — скрытое. Без него (CLI) интернета у агента нет.
@@ -186,6 +189,8 @@ export interface Harness {
   /** Документы Office для вкладок приложения (U-05). */
   previews: Previews;
   journal?: Journal;
+  /** Разбор чатов (P6-05); нет — выключен или нет памяти. Сам начинает работу после `start()`. */
+  learner?: Learner;
   close(): Promise<void>;
 }
 
@@ -299,9 +304,25 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       ? { instructions: (t: Thread) => readInstructionSource(t.cwd, opts.instructions || {}) }
       : {}),
   });
+  const learner =
+    opts.learn && runner.memory
+      ? new Learner({
+          ...opts.learn,
+          store,
+          client,
+          memory: runner.memory,
+          skills: runner.skills,
+          models,
+          model: modelNow,
+          effort: reasoningEffort,
+          journal,
+          ...(journal ? { onError: (e: unknown) => journal.failure(e) } : {}),
+        })
+      : undefined;
   return {
     store,
     runner,
+    ...(learner ? { learner } : {}),
     ...(models ? { models } : {}),
     get model() {
       return modelNow();
@@ -328,6 +349,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     }),
     async close() {
       previews.close();
+      await learner?.stop();
       await runner.stop();
       store.close();
       (tools as { dispose?: () => void }).dispose?.();

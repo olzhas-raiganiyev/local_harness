@@ -208,6 +208,11 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
     addColumn(db, "threads", "unseen", "INTEGER NOT NULL DEFAULT 0");
     db.exec("CREATE INDEX IF NOT EXISTS threads_schedule ON threads(schedule) WHERE schedule IS NOT NULL");
   },
+  // P6-05: до какого хода чат разобран и на каких словах человека держится запись
+  (db) => {
+    addColumn(db, "threads", "learned", "TEXT");
+    addColumn(db, "memory_ledger", "quote", "TEXT");
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

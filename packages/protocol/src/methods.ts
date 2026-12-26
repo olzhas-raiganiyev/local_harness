@@ -36,12 +36,23 @@ export const MemoryLogEntry = z.object({
   threadId: ThreadId.optional(),
   threadTitle: z.string().optional(),
   turnId: TurnId.optional(),
+  /** Слова человека, на которых держится запись: агент сделал её сам, разбирая чат (0.25.0). */
+  quote: z.string().optional(),
   /** revert — к состоянию после какой правки; undo — какую правку отменили. */
   target: z.number().int().optional(),
   /** Эту правку уже отменили. */
   undone: z.boolean(),
 });
 export type MemoryLogEntry = z.infer<typeof MemoryLogEntry>;
+
+/** Разбор законченных чатов (0.25.0, P6-05). */
+export const LearnState = z.object({
+  /** Чат, который агент разбирает сейчас. */
+  now: z.object({ threadId: ThreadId, title: z.string() }).optional(),
+  /** Сколько чатов ещё не разобрано. */
+  waiting: z.number().int().nonnegative(),
+});
+export type LearnState = z.infer<typeof LearnState>;
 
 export const MemoryFileView = z.object({
   target: z.enum(["user", "memory"]),
@@ -240,7 +251,12 @@ export const ClientRequests = {
   /** Память между сессиями (P3-07): общая для всех тредов. */
   "memory/read": {
     params: Empty,
-    result: z.object({ enabled: z.boolean(), files: z.array(MemoryFileView) }),
+    result: z.object({
+      enabled: z.boolean(),
+      files: z.array(MemoryFileView),
+      /** Нет — разбор чатов выключен; дальше обновляется уведомлением learn/changed. */
+      learn: LearnState.optional(),
+    }),
   },
   /** Ручная правка файла целиком; `base` — текст, который видел пользователь: чужую запись не затрёт. */
   "memory/write": {
@@ -278,9 +294,16 @@ export const ClientRequests = {
           source: z.enum(["user", "builtin", "project"]),
           path: z.string().startsWith("/"),
           body: z.string(),
+          /** Файл дословно — для ручной правки; только у своих навыков (0.25.0). */
+          text: z.string().optional(),
         }),
       ),
     }),
+  },
+  /** Правка своего навыка целиком (0.25.0); пустой `text` — удалить, `base` — что видел пользователь. */
+  "skills/write": {
+    params: z.object({ name: z.string(), text: z.string(), base: z.string() }),
+    result: Empty,
   },
   /**
    * Готовый вид документа Office для вкладки (0.21.0, U-05): PDF или книга (`Workbook` в JSON). Ответ — путь
@@ -343,6 +366,8 @@ export const ServerNotifications = {
   "schedule/changed": z.object({ schedules: z.array(Schedule) }),
   /** Запуск закончился, ждёт человека или не смог начаться (0.24.0). Приходит всем клиентам. */
   "schedule/notice": ScheduleNotice,
+  /** Разбор чата начался, закончился или записал новое (0.25.0). Приходит всем клиентам. */
+  "learn/changed": LearnState,
 } as const;
 
 /**

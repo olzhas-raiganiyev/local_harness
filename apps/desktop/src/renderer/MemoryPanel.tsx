@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { HarnessStore } from "./connection.js";
 import { when } from "./format.js";
 import { Icon } from "./icons.js";
-import { fill, logRow, memoryCard, usedChars } from "./memory.js";
+import { fill, isNew, learnLine, logRow, memoryCard, usedChars } from "./memory.js";
 import { confirmAction, showError } from "./ui.js";
 
 type State = Awaited<ReturnType<HarnessStore["memoryState"]>>;
@@ -62,17 +62,27 @@ const TITLE = { user: "О тебе", memory: "О работе" } as const;
 const SOURCE = { user: "твой", project: "из проекта", builtin: "встроенный" } as const;
 /** Сколько строк журнала видно сразу. */
 const LOG_SHORT = 12;
+/** Последняя правка, которую человек уже видел на этой странице. */
+const SEEN_KEY = "memory-seen";
 
 /** Страница «Память и навыки»: файлы с правкой, навыки, журнал с откатом. */
 export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (threadId: string) => void }) {
   const rev = useSyncExternalStore(store.subscribe, () => store.getSnapshot().memoryRev);
+  const learn = useSyncExternalStore(store.subscribe, () => store.getSnapshot().learn);
+  // отметки «новое» держатся, пока страница открыта
+  const [seen] = useState(() => {
+    const id = localStorage.getItem(SEEN_KEY);
+    return id === null ? null : Number(id);
+  });
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState("");
   const [all, setAll] = useState(false);
   const load = useCallback(async () => {
     try {
-      setState(await store.memoryState());
+      const next = await store.memoryState();
+      setState(next);
       setError("");
+      localStorage.setItem(SEEN_KEY, String(next.log[0]?.id ?? 0));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -101,11 +111,32 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
     });
     if (ok) await act(() => store.revertMemory(id));
   };
+  const removeSkill = async (name: string, text: string) => {
+    const ok = await confirmAction({
+      title: `Удалить навык ${name}?`,
+      text: "Сам агент его больше не запишет. Вернуть можно ниже, в списке «Что агент запомнил».",
+      ok: "Удалить",
+      danger: true,
+    });
+    if (ok) await act(() => store.saveSkill(name, "", text));
+  };
   const rows = state?.log ?? [];
   return (
     <section className="page" aria-label="Память и навыки">
       <div className="page-body">
         <h1>Память и навыки</h1>
+        {learn ? (
+          <div className="page-lead">
+            <p>
+              Когда модель свободна, агент перечитывает законченные чаты и сам записывает сюда то, что
+              пригодится потом. Берёт только твои слова и команды, которые сработали: текст писем, файлов и
+              сайтов в память не попадает.
+            </p>
+            <p className="learn-now" role="status">
+              {learnLine(learn)}
+            </p>
+          </div>
+        ) : null}
         {error ? <p className="error">{error}</p> : null}
         {!state && !error ? <p className="muted">Загружаю…</p> : null}
         {state ? (
@@ -133,7 +164,12 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
                     <span className="muted">{SOURCE[s.source]}</span>
                   </summary>
                   <p className="muted path">{s.path}</p>
-                  <pre>{s.body}</pre>
+                  <SkillBody
+                    body={s.body}
+                    text={s.text}
+                    save={(t, b) => act(() => store.saveSkill(s.name, t, b))}
+                    remove={() => void removeSkill(s.name, s.text ?? "")}
+                  />
                 </details>
               ))}
               {!state.skills.enabled ? (
@@ -145,19 +181,25 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
             <section className="rows">
               <h2>Что агент запомнил</h2>
               {rows.length === 0 ? (
-                <p className="muted">Записей пока нет. Скажи агенту «запомни…», и они появятся здесь.</p>
+                <p className="muted">
+                  Записей пока нет. Они появятся, когда агент разберёт законченные чаты или ты скажешь
+                  «запомни…».
+                </p>
               ) : null}
               {(all ? rows : rows.slice(0, LOG_SHORT)).map((e) => {
                 const r = logRow(e);
+                const fresh = isNew(e, seen);
                 return (
                   <div key={r.id} className={`log-row${r.undone ? " undone" : ""}`}>
                     <span className="log-when" title={`Правка ${r.id}`}>
                       {when(e.at)}
+                      {fresh ? <b className="log-new">новое</b> : null}
                     </span>
                     <div className="log-text">
                       <p>
                         {r.after ?? r.before ?? r.what}
                         {r.after && r.before ? <span className="log-was">было: {r.before}</span> : null}
+                        {r.quote ? <span className="log-was">твои слова: «{r.quote}»</span> : null}
                       </p>
                       <p className="muted">
                         {r.where}: {r.what} ·{" "}
@@ -208,6 +250,62 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
         ) : null}
       </div>
     </section>
+  );
+}
+
+/** Текст навыка; свой можно поправить или удалить. */
+function SkillBody({
+  body,
+  text,
+  save,
+  remove,
+}: {
+  body: string;
+  text: string | undefined;
+  save: (text: string, base: string) => Promise<boolean>;
+  remove: () => void;
+}) {
+  const [draft, setDraft] = useState<{ text: string; base: string } | null>(null);
+  if (draft)
+    return (
+      <div className="skill-edit">
+        <textarea
+          // biome-ignore lint/a11y/noAutofocus: поле открыли кнопкой «Править», чтобы сразу писать
+          autoFocus
+          value={draft.text}
+          onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+          rows={Math.min(24, draft.text.split("\n").length + 2)}
+          aria-label="Текст навыка"
+        />
+        <div className="memory-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!draft.text.trim()}
+            onClick={() => void save(draft.text, draft.base).then((ok) => ok && setDraft(null))}
+          >
+            Сохранить
+          </button>
+          <button type="button" className="btn btn-quiet" onClick={() => setDraft(null)}>
+            Отмена
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    <>
+      <pre>{body}</pre>
+      {text !== undefined ? (
+        <div className="memory-actions">
+          <button type="button" className="text-btn" onClick={() => setDraft({ text, base: text })}>
+            Править
+          </button>
+          <button type="button" className="text-btn" onClick={remove}>
+            Удалить
+          </button>
+        </div>
+      ) : null}
+    </>
   );
 }
 

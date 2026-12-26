@@ -101,12 +101,20 @@ function callNames(calls: string[]): string {
 /** Длинный путь в строке списка: важен конец, а не папки до него. */
 const shortPath = (text: string) => text.replace(/^\/(?:[^/\n]+\/){3,}(?=[^/\n]+\/[^/\n]+$)/, "…/");
 
+/** Разбор чата идёт без модели-исполнителя, но в журнале он такой же шаг, как инструмент (P6-05). */
+export const LEARN_TOOL = "learn";
+
 export function logTitle(e: LogEntry): string {
   switch (e.kind) {
     case "start":
       return "Агент запущен";
     case "request": {
-      const what = { step: "", summary: ": сжать переписку", memory: ": что сохранить в память" }[e.purpose];
+      const what = {
+        step: "",
+        summary: ": сжать переписку",
+        memory: ": что сохранить в память",
+        learn: ": разбор чата",
+      }[e.purpose];
       return `Запрос к ${modelName(e.model)}${what}`;
     }
     case "answer":
@@ -116,6 +124,7 @@ export function logTitle(e: LogEntry): string {
     case "problem":
       return PROBLEMS[e.code] ?? "Ошибка модели";
     case "tool":
+      if (e.tool === LEARN_TOOL) return "Чат разобран";
       return e.ok ? e.tool : `${e.tool}: не вышло`;
     case "action": {
       const value =

@@ -74,7 +74,7 @@ export interface MemoryResult {
 }
 
 /** Откуда правка — для журнала. */
-export type MemoryOrigin = Pick<MemoryChange, "threadId" | "turnId" | "itemId">;
+export type MemoryOrigin = Pick<MemoryChange, "threadId" | "turnId" | "itemId" | "quote">;
 
 const digest = (entries: string[]) => createHash("sha256").update(entries.join("\n")).digest("hex");
 const usedChars = (entries: string[]) => entries.join("\n").length;
@@ -82,6 +82,9 @@ const isEntry = (line: string) => line.trim() !== "" && !line.trim().startsWith(
 const entryText = (line: string) => line.trim().replace(/^[-*]\s+/, "");
 /** Запись — одна строка: переносы схлопываются, маркер списка ставим сами. */
 const normalize = (text: string) => entryText(text.replace(/\s+/g, " "));
+const entriesOf = (text: string | null) => (text ?? "").split(/\r?\n/).filter(isEntry).map(entryText);
+/** Правок памяти за годы наберутся сотни: журнал нужен весь. */
+const LOG_ALL = 10_000;
 const list = (entries: string[]) => entries.map((e) => `- ${e}`).join("\n") || "(пусто)";
 
 export class MemoryStore {
@@ -274,6 +277,28 @@ export class MemoryStore {
         lines.splice(at, 1, ...(entryBefore === undefined ? [] : [`- ${entryBefore}`]));
         return lines.join("\n");
       },
+    );
+  }
+
+  /**
+   * Записи, которые человек удалил, отменил или переписал: сам агент их не возвращает (P6-05).
+   * Правки в редакторе мимо приложения — тоже его.
+   */
+  rejected(): string[] {
+    const now = new Set(this.readAll().flatMap((f) => f.entries));
+    const gone = this.log(LOG_ALL)
+      .filter((e) => e.source !== "agent")
+      .flatMap((e) => {
+        const left = new Set(entriesOf(e.after));
+        return entriesOf(e.before).filter((x) => !left.has(x));
+      });
+    return [...new Set(gone)].filter((x) => !now.has(x));
+  }
+
+  /** Правка, которой появилась запись; undefined — файл завели не через приложение. */
+  bornIn(entry: string): MemoryLedgerEntry | undefined {
+    return this.log(LOG_ALL).find(
+      (e) => entriesOf(e.after).includes(entry) && !entriesOf(e.before).includes(entry),
     );
   }
 

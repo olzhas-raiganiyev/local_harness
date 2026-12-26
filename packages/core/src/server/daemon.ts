@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@harness/protocol";
 import { type ApprovalMode, type Harness, type HarnessOptions, openHarness } from "../harness.js";
 import { Journal } from "../journal.js";
+import { loadLearnOptions } from "../learn.js";
 import { loadMemoryOptions } from "../memory.js";
 import { loadNudgeOptions } from "../nudges.js";
 import { envSecrets } from "../redact.js";
@@ -118,6 +119,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     sessionSearch: memory !== false,
     skills: withBuiltinSkills(loadSkillsOptions(opts.home)),
     nudges: loadNudgeOptions(opts.home),
+    learn: loadLearnOptions(opts.home),
     web: { browser, ...loadWebOptions(opts.home) },
     journal,
     maxSteps: APP_MAX_STEPS,
@@ -153,6 +155,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     startedAt: new Date().toISOString(),
   };
   server.schedules.start();
+  server.startLearning();
   const file = daemonInfoPath(opts.home);
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(info, null, 2), { mode: 0o600 });
