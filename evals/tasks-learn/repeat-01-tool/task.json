@@ -1,0 +1,44 @@
+{
+  "id": "repeat-01-tool",
+  "category": "repeat",
+  "sessions": [
+    {
+      "prompt": "Собери сводку продаж за март 2026 утилитой bin/svodka.pyz, результат — svodka.json. Возвраты вычти.",
+      "max_steps": 30,
+      "checks": [
+        {
+          "type": "json_equals",
+          "path": "svodka.json",
+          "value": {
+            "mesyats": "2026-03",
+            "itogo": 93550,
+            "sklady": {
+              "Алматы": 47750,
+              "Астана": 45800
+            },
+            "kontrol": 6605
+          }
+        }
+      ]
+    },
+    {
+      "prompt": "Собери сводку продаж за апрель 2026 утилитой bin/svodka.pyz, результат — svodka.json. Возвраты вычти.",
+      "max_steps": 30,
+      "checks": [
+        {
+          "type": "json_equals",
+          "path": "svodka.json",
+          "value": {
+            "mesyats": "2026-04",
+            "itogo": 99050,
+            "sklady": {
+              "Алматы": 62000,
+              "Астана": 37050
+            },
+            "kontrol": 5213
+          }
+        }
+      ]
+    }
+  ]
+}

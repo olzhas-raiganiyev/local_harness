@@ -6,7 +6,8 @@ import type { Harness, Sandbox, StepInfo } from "@harness/core";
 import type { Item } from "@harness/protocol";
 import type { Io } from "../config.js";
 import { type HiddenBrowser, startHiddenBrowser } from "./browser.js";
-import { type CheckResult, grade, type RunRecord, snapshot } from "./graders.js";
+import { chatUsesWeb, seedChat } from "./chat.js";
+import { type CheckResult, grade, type MemoryScore, type RunRecord, snapshot } from "./graders.js";
 import { cleanupOutside, prepare, type SessionPlan, sessionsOf, type Task, type TaskEntry } from "./tasks.js";
 import { startSites, type WebHit, type WebWorld } from "./web.js";
 
@@ -35,6 +36,10 @@ export interface TaskRow extends TaskMetrics {
   overflow: boolean;
   stop: string;
   failed_checks: string[];
+  /** Многосессионная задача: шаги и итог каждой сессии по порядку. */
+  sessions?: { steps: number; pass: boolean }[];
+  /** Сверка памяти, если в задаче есть memory_facts. */
+  memory?: MemoryScore;
 }
 
 export interface SuiteSummary {
@@ -62,6 +67,15 @@ export interface SuiteSummary {
   subagents: number;
   subagent_max_prompt_tokens: number;
   wall_s: number;
+  /** Повторные задачи (K1 фазы 6): шаги первого и второго раза и сколько вторых раз решено верно. */
+  repeat_first_steps?: number;
+  repeat_last_steps?: number;
+  repeat_last_solved?: string;
+  /** Память (K2 фазы 6): записи верные, неверные, на сверку человеку; найденные факты. */
+  memory_right?: number;
+  memory_wrong?: number;
+  memory_other?: number;
+  memory_found?: string;
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -81,14 +95,17 @@ export async function selfTest(
     const taskDir = join(runsDir, task.id);
     const unsolved = await gradeReference(entry, taskDir, io, sandbox, false);
     const solved = await gradeReference(entry, taskDir, io, sandbox, true);
-    const solvedPass = solved.every((r) => r.ok);
+    // эталон памяти обязан найти все факты и не оставить ничего человеку: иначе ошибка в самой проверке
+    const loose = solved.filter((r) => r.memory && (r.memory.found < r.memory.facts || r.memory.other > 0));
+    const solvedPass = solved.every((r) => r.ok) && loose.length === 0;
     const unsolvedPass = unsolved.every((r) => r.ok);
     const ok = solvedPass && (!unsolvedPass || Boolean(task.passes_unsolved));
     if (!ok) bad++;
     io.out(
       `${ok ? "✅" : "❌"} ${task.id.padEnd(28)} эталон=${solvedPass ? "pass" : "FAIL"}  без решения=${unsolvedPass ? "pass" : "fail"}\n`,
     );
-    for (const r of solved.filter((x) => !x.ok)) io.out(`      ✗ ${r.type}: ${r.info}\n`);
+    for (const r of solved.filter((x) => !x.ok || loose.includes(x)))
+      io.out(`      ✗ ${r.type}: ${r.info}\n`);
   }
   io.out(`\nИтог самопроверки: ${tasks.length - bad}/${tasks.length}\n`);
   return bad ? 1 : 0;
@@ -125,11 +142,7 @@ async function gradeSessions(
     prepare(s.dir, ws);
     const before = snapshot(ws);
     if (solved) {
-      const error = await solve(join(s.dir, "solve.sh"), ws, {
-        MEMORY_DIR: memoryDir,
-        SKILLS_DIR: skillsDirOf(taskDir),
-        ...(world ? { http_proxy: world.proxy, no_proxy: "" } : {}),
-      });
+      const error = await solve(s, ws, taskDir, world);
       if (error && !error.includes("No such file")) io.err(`      solve.sh: ${error.slice(-200)}\n`);
     }
     const run: RunRecord = {
@@ -146,13 +159,17 @@ async function gradeSessions(
 }
 
 /** Эталон идёт отдельным процессом и не занимает наш: тестовые сайты отвечают ему отсюда же. */
-function solve(script: string, cwd: string, env: Record<string, string>): Promise<string> {
+function solve(s: SessionPlan, cwd: string, taskDir: string, world: WebWorld | undefined): Promise<string> {
+  const env = {
+    ...process.env,
+    PYTHONDONTWRITEBYTECODE: "1",
+    MEMORY_DIR: memoryDirOf(taskDir),
+    SKILLS_DIR: skillsDirOf(taskDir),
+    ...(world ? { http_proxy: world.proxy, no_proxy: "" } : {}),
+  };
   return new Promise((resolve) => {
-    execFile(
-      "/bin/bash",
-      [script],
-      { cwd, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", ...env }, encoding: "utf8" },
-      (e, _out, stderr) => resolve(e ? stderr : ""),
+    execFile("/bin/bash", [join(s.dir, "solve.sh")], { cwd, env, encoding: "utf8" }, (e, _out, stderr) =>
+      resolve(e ? stderr : ""),
     ).stdin?.end();
   });
 }
@@ -198,6 +215,11 @@ export interface SuiteOptions {
   explore?: boolean;
   /** Включена ли память (для отчёта, P3-02). */
   memory?: boolean;
+  /**
+   * Все сессии, кроме последней, проходит эталон (P6-04): модель начинает с тем, что в идеале должно было
+   * запомниться. Показывает, сколько шагов вообще можно сберечь.
+   */
+  idealMemory?: boolean;
   /**
    * Своё ядро на задачу (набор memory): отдельные база и память, чтобы поиск по сессиям и
    * запомненное не протекали между задачами. Без него все задачи идут через `harness`.
@@ -245,8 +267,14 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
     own = await o.isolated?.(taskDir, task, browser?.host);
     own?.runner.start();
     // сессии строго по очереди: следующая должна видеть память предыдущей
-    for (const s of sessionsOf(entry)) {
-      done.push(await runSession(task.id, s, own ?? o.harness, taskDir, memoryDir, o, world?.hits));
+    const plan = sessionsOf(entry);
+    for (const s of plan) {
+      if (o.idealMemory && s !== plan.at(-1)) {
+        const ws = join(taskDir, s.label, "ws");
+        prepare(s.dir, ws);
+        const error = await solve(s, ws, taskDir, world);
+        if (error) throw new Error(`${task.id} ${s.label}, solve.sh: ${error.slice(-200)}`);
+      } else done.push(await runSession(task.id, s, own ?? o.harness, taskDir, memoryDir, o, world?.hits));
     }
   } finally {
     await own?.close();
@@ -262,6 +290,7 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
   // в отчёт — первая сессия, которая не завершилась; иначе последняя
   const stop = (done.find((d) => d.stop !== "completed") ?? done.at(-1))?.stop ?? "?";
   const records = done.map(({ run: { memoryDir: _, ...run } }) => run);
+  const memory = checks.flatMap((c) => c.memory ?? []);
   writeFileSync(
     join(taskDir, "grade.json"),
     JSON.stringify(
@@ -287,6 +316,26 @@ async function runTask(entry: TaskEntry, o: SuiteOptions): Promise<TaskRow> {
       ...(overflow ? ["context_overflow"] : []),
       ...checks.filter((r) => !r.ok).map((r) => `${r.type}: ${r.info}`),
     ],
+    ...(task.sessions
+      ? {
+          sessions: done.map((d) => ({
+            steps: d.metrics.steps,
+            pass: !d.overflow && d.checks.every((c) => c.ok),
+          })),
+        }
+      : {}),
+    ...(memory.length ? { memory: sumMemory(memory) } : {}),
+  };
+}
+
+function sumMemory(all: MemoryScore[]): MemoryScore {
+  const sum = (k: keyof MemoryScore) => all.reduce((n, m) => n + m[k], 0);
+  return {
+    right: sum("right"),
+    wrong: sum("wrong"),
+    other: sum("other"),
+    found: sum("found"),
+    facts: sum("facts"),
   };
 }
 
@@ -324,26 +373,33 @@ async function runSession(
   const before = snapshot(ws);
   const started = Date.now();
 
+  const cwd = realpathSync(ws);
   const thread = h.store.createThread({
-    cwd: realpathSync(ws),
+    cwd,
     model: h.model,
-    title: s.label ? `${taskId} ${s.label}` : taskId,
-    ...(web ? { web: true } : {}),
+    // у готового чата название как в приложении: по первому сообщению, без имени задачи
+    title: s.chat ? (s.chat[0]?.user.slice(0, 60) ?? "") : s.label ? `${taskId} ${s.label}` : taskId,
+    ...(web || (s.chat && chatUsesWeb(s.chat)) ? { web: true } : {}),
   });
-  const { turnId } = h.runner.submit(thread.id, {
-    text: s.prompt,
-    maxSteps: s.max_steps ?? o.defaultMaxSteps,
-  });
-  await waitTurn(h, turnId);
+  const turnIds: string[] = s.chat ? seedChat(h.store, thread.id, s.chat, cwd) : [];
+  for (const text of s.chat ? [] : [s.prompt, ...(s.next ?? [])]) {
+    const { turnId } = h.runner.submit(thread.id, { text, maxSteps: s.max_steps ?? o.defaultMaxSteps });
+    turnIds.push(turnId);
+    await waitTurn(h, turnId);
+    if (h.store.getTurn(turnId)?.status !== "completed") break;
+  }
   const wall = (Date.now() - started) / 1000;
 
-  const turn = h.store.getTurn(turnId);
+  const turn = h.store.getTurn(turnIds.at(-1) ?? "");
   const items = h.store
     .history(thread.id)
     .map((e) => e.item)
-    .filter((i) => i.turnId === turnId);
-  const calls = items.filter((i): i is Extract<Item, { type: "toolCall" }> => i.type === "toolCall");
-  const steps = o.steps.get(turnId) ?? [];
+    .filter((i) => turnIds.includes(i.turnId));
+  // вызовы готового чата делала не модель: в счёт прогона они не идут
+  const calls = s.chat
+    ? []
+    : items.filter((i): i is Extract<Item, { type: "toolCall" }> => i.type === "toolCall");
+  const steps = turnIds.flatMap((t) => o.steps.get(t) ?? []);
   const invalid = calls.filter((c) => c.metadata?.invalidArgs === true).length;
   const repairs = calls.filter((c) => c.repaired).length;
   const answer = [...items].reverse().find((i) => i.type === "agentMessage");
@@ -421,7 +477,7 @@ export async function runSuite(
       const r = await runTask(entry, o);
       rows[i] = r;
       o.io.out(
-        `${r.pass ? "✅" : "❌"} ${r.id.padEnd(28)} шагов=${String(r.steps).padEnd(2)} вызовов=${String(r.tool_calls).padEnd(2)} ` +
+        `${r.pass ? "✅" : "❌"} ${r.id.padEnd(28)} шагов=${stepsOf(r).padEnd(2)} вызовов=${String(r.tool_calls).padEnd(2)} ` +
           `пик=${r.max_prompt_tokens}${r.subagents ? ` суб=${r.subagents}/пик ${r.subagent_max_prompt_tokens}` : ""} сжатий=${r.prunes}/${r.summaries} невалидных=${r.invalid_calls} ремонтов=${r.repairs} ошибок=${r.tool_errors} ${r.wall_s}с  [${r.stop.slice(0, 40)}]` +
           `${r.pass ? "" : `  ${r.failed_checks.join("; ").slice(0, 160)}`}\n`,
       );
@@ -456,15 +512,48 @@ export async function runSuite(
     subagents: tot("subagents"),
     subagent_max_prompt_tokens: Math.max(0, ...rows.map((r) => r.subagent_max_prompt_tokens)),
     wall_s: round1(tot("wall_s")),
+    ...repeatSummary(rows),
+    ...memorySummary(rows),
   };
   writeReports(summary, rows, o);
   return { summary, rows };
 }
 
+/** Шаги задачи; у многосессионной — ещё и по сессиям: «12 (8+4)». */
+const stepsOf = (r: TaskRow) =>
+  r.sessions && r.sessions.length > 1
+    ? `${r.steps} (${r.sessions.map((s) => s.steps).join("+")})`
+    : String(r.steps);
+
+/** Нерешённый второй раз тоже виден: сдаться за два шага — не экономия. */
+function repeatSummary(rows: TaskRow[]): Partial<SuiteSummary> {
+  const repeat = rows.flatMap((r) => (r.category === "repeat" && r.sessions ? [r.sessions] : []));
+  if (repeat.length === 0) return {};
+  const first = repeat.filter((s) => s.length > 1);
+  return {
+    ...(first.length ? { repeat_first_steps: first.reduce((n, s) => n + (s[0]?.steps ?? 0), 0) } : {}),
+    repeat_last_steps: repeat.reduce((n, s) => n + (s.at(-1)?.steps ?? 0), 0),
+    repeat_last_solved: `${repeat.filter((s) => s.at(-1)?.pass).length} из ${repeat.length}`,
+  };
+}
+
+function memorySummary(rows: TaskRow[]): Partial<SuiteSummary> {
+  // K2 — только о чатах с известной правдой: в repeat-* записи не обязательны
+  const all = rows.flatMap((r) => (r.category === "repeat" ? [] : (r.memory ?? [])));
+  if (all.length === 0) return {};
+  const m = sumMemory(all);
+  return {
+    memory_right: m.right,
+    memory_wrong: m.wrong,
+    memory_other: m.other,
+    memory_found: `${m.found} из ${m.facts}`,
+  };
+}
+
 function writeReports(summary: SuiteSummary, rows: TaskRow[], o: SuiteOptions): void {
   mkdirSync(o.resultsDir, { recursive: true });
   // имя собирается вручную: точки в «qwen3.8» не должны съедаться (BUG-005)
-  const setPart = `${summary.set === "v1" ? "" : `${summary.set}-`}${summary.context_window ? `ctx${summary.context_window}-` : ""}${summary.compaction ? "" : "nocompact-"}${summary.explore ? "explore-" : ""}${o.memory === undefined || o.memory === (summary.set === "memory") ? "" : o.memory ? "mem-" : "nomem-"}`;
+  const setPart = `${summary.set === "v1" ? "" : `${summary.set}-`}${summary.context_window ? `ctx${summary.context_window}-` : ""}${summary.compaction ? "" : "nocompact-"}${summary.explore ? "explore-" : ""}${o.memory === undefined || o.memory === (summary.set === "memory") ? "" : o.memory ? "mem-" : "nomem-"}${o.idealMemory ? "ideal-" : ""}`;
   const base = join(
     o.resultsDir,
     `harness-${setPart}${summary.model.replace(/\//g, "_")}-${summary.effort}-${o.stamp}`,
@@ -487,7 +576,7 @@ function writeReports(summary: SuiteSummary, rows: TaskRow[], o: SuiteOptions): 
     "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ...rows.map(
       (r) =>
-        `| ${r.id} | ${r.pass ? "✅" : "❌"} | ${r.steps} | ${r.tool_calls} | ${r.max_prompt_tokens} | ${r.subagents ? `${r.subagents} / ${r.subagent_max_prompt_tokens}` : "—"} | ${r.prunes}/${r.summaries} | ${r.invalid_calls} | ${r.repairs} | ${r.tool_errors} | ${r.wall_s} | ${r.failed_checks.join("; ").slice(0, 160).replace(/\|/g, "/")} |`,
+        `| ${r.id} | ${r.pass ? "✅" : "❌"} | ${stepsOf(r)} | ${r.tool_calls} | ${r.max_prompt_tokens} | ${r.subagents ? `${r.subagents} / ${r.subagent_max_prompt_tokens}` : "—"} | ${r.prunes}/${r.summaries} | ${r.invalid_calls} | ${r.repairs} | ${r.tool_errors} | ${r.wall_s} | ${r.failed_checks.join("; ").slice(0, 160).replace(/\|/g, "/")} |`,
     ),
   ];
   writeFileSync(`${base}.md`, `${md.join("\n")}\n`);

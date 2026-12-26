@@ -317,7 +317,7 @@
       "id": "P6-04",
       "phase": 6,
       "name": "Evals learn: повторные задачи и сверка памяти",
-      "passes": false
+      "passes": true
     },
     {
       "id": "P6-05",

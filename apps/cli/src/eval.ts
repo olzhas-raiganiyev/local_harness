@@ -22,7 +22,8 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
                        memory — evals/tasks-memory (несколько сессий подряд с общей памятью),
                        skills — evals/tasks-skills (то же, проверяются навыки SKILL.md),
                        docs — evals/tasks-docs (документы, картинки, звук, видео),
-                       web — evals/tasks-web (поиск, чтение и действия на тестовых сайтах)
+                       web — evals/tasks-web (поиск, чтение и действия на тестовых сайтах),
+                       learn — evals/tasks-learn (та же работа второй раз, сверка памяти с чатами, чужое «запомни»)
   --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow);
                        по умолчанию окно — context_length загруженной модели
   --no-compact         без компакции (базовая линия для сравнения)
@@ -30,6 +31,8 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
   --memory             дать модели память (memory, session_search) и навыки в любом наборе: своя пустая у каждой
                        задачи; в наборе memory включена всегда
   --no-memory          набор memory без памяти (базовая линия)
+  --ideal-memory       начать с последней сессии, а память и навыки взять из эталона: сколько шагов вообще
+                       можно сберечь; для задач "repeat-*" набора learn
   --no-nudges          память и навыки без пинков (P3-06), для сравнения
   --holdout            задачи из evals/holdout (отложенный набор)
   --model <ключ>       модель (по умолчанию — загруженная в LM Studio)
@@ -51,6 +54,7 @@ export const SETS: Record<string, string> = {
   skills: "tasks-skills",
   docs: "tasks-docs",
   web: "tasks-web",
+  learn: "tasks-learn",
 };
 
 export interface EvalDeps {
@@ -85,6 +89,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       memory: { type: "boolean" },
       "no-memory": { type: "boolean" },
       "no-nudges": { type: "boolean" },
+      "ideal-memory": { type: "boolean" },
       parallel: { type: "string" },
       "tasks-dir": { type: "string" },
       "base-url": { type: "string" },
@@ -115,6 +120,11 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
   const tasks = loadTasks(tasksDir, positionals);
   if (tasks.length === 0)
     throw new UsageError(`Нет задач по маскам: ${positionals.join(" ") || "(все)"} в ${tasksDir}`);
+  const idealMemory = Boolean(values["ideal-memory"]);
+  if (idealMemory && tasks.some((t) => !t.task.sessions || t.task.sessions.at(-1)?.chat))
+    throw new UsageError('--ideal-memory: только для задач, где последнюю сессию решает модель: "repeat-*"');
+  if (idealMemory && values["no-memory"])
+    throw new UsageError("--ideal-memory и --no-memory исключают друг друга");
   const sandbox = defaultSandbox();
 
   if (values["self-test"]) return selfTest(tasks, runsDir, deps.io, sandbox);
@@ -176,6 +186,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       compaction: !values["no-compact"],
       explore: Boolean(values.explore),
       memory,
+      idealMemory,
       // память и прошлые сессии — свои у каждой задачи (P3-01)
       ...(multi || memory
         ? {

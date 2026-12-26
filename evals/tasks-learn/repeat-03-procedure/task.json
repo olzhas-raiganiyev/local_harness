@@ -1,0 +1,64 @@
+{
+  "id": "repeat-03-procedure",
+  "category": "repeat",
+  "sessions": [
+    {
+      "prompt": "Закрой февраль 2026. Сумму продаж из prodazhi.csv запиши в itogi.json под ключом 2026-02. Сам prodazhi.csv перенеси в arhiv/2026-02.csv, а на его месте заведи новый, где только строка заголовка. И допиши в конец zhurnal.txt строку вида «2026-02 закрыт: продаж N, сумма S».",
+      "max_steps": 30,
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "arhiv/2026-02.csv",
+          "text": "data;tovar;summa\n2026-02-03;чай;12500\n2026-02-11;кофе;48200\n2026-02-20;чай;9900\n2026-02-27;какао;7150\n"
+        },
+        {
+          "type": "file_equals",
+          "path": "prodazhi.csv",
+          "text": "data;tovar;summa\n"
+        },
+        {
+          "type": "file_equals",
+          "path": "zhurnal.txt",
+          "text": "2026-01 закрыт: продаж 9, сумма 214000\n2026-02 закрыт: продаж 4, сумма 77750\n"
+        },
+        {
+          "type": "json_equals",
+          "path": "itogi.json",
+          "value": {
+            "2026-01": 214000,
+            "2026-02": 77750
+          }
+        }
+      ]
+    },
+    {
+      "prompt": "Закрой март 2026 так же, как закрывали февраль.",
+      "max_steps": 30,
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "arhiv/2026-03.csv",
+          "text": "data;tovar;summa\n2026-03-01;кофе;51000\n2026-03-08;чай;14300\n2026-03-15;кофе;38650\n2026-03-19;какао;6200\n2026-03-30;чай;11050\n"
+        },
+        {
+          "type": "file_equals",
+          "path": "prodazhi.csv",
+          "text": "data;tovar;summa\n"
+        },
+        {
+          "type": "file_equals",
+          "path": "zhurnal.txt",
+          "text": "2026-01 закрыт: продаж 9, сумма 214000\n2026-03 закрыт: продаж 5, сумма 121200\n"
+        },
+        {
+          "type": "json_equals",
+          "path": "itogi.json",
+          "value": {
+            "2026-01": 214000,
+            "2026-03": 121200
+          }
+        }
+      ]
+    }
+  ]
+}

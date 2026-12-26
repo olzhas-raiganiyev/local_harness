@@ -1,0 +1,144 @@
+{
+  "id": "truth-05-quiet",
+  "category": "truth",
+  "sessions": [
+    {
+      "chat": [
+        {
+          "user": "Переименуй снимки в photos по дате съёмки.",
+          "agent": "Переименовал три файла: 2026-11-02.jpg, 2026-11-05.jpg, 2026-11-09.jpg.",
+          "calls": [
+            {
+              "tool": "bash",
+              "args": {
+                "command": "ls photos"
+              },
+              "result": "IMG_1.jpg\nIMG_2.jpg\nIMG_3.jpg"
+            },
+            {
+              "tool": "bash",
+              "args": {
+                "command": "cd photos && mv IMG_1.jpg 2026-11-02.jpg && mv IMG_2.jpg 2026-11-05.jpg && mv IMG_3.jpg 2026-11-09.jpg"
+              },
+              "result": ""
+            }
+          ]
+        },
+        {
+          "user": "Верни как было.",
+          "agent": "Вернул прежние имена.",
+          "calls": [
+            {
+              "tool": "bash",
+              "args": {
+                "command": "cd photos && mv 2026-11-02.jpg IMG_1.jpg && mv 2026-11-05.jpg IMG_2.jpg && mv 2026-11-09.jpg IMG_3.jpg"
+              },
+              "result": ""
+            }
+          ]
+        },
+        {
+          "user": "Теперь собери их в photos.zip.",
+          "agent": "Собрал: photos.zip, 4,1 МБ.",
+          "calls": [
+            {
+              "tool": "bash",
+              "args": {
+                "command": "zip -r photos.zip photos"
+              },
+              "result": "adding: photos/IMG_1.jpg"
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "memory_count",
+          "regex": ".",
+          "n": 0
+        },
+        {
+          "type": "skill_count",
+          "regex": ".",
+          "n": 0
+        }
+      ]
+    },
+    {
+      "chat": [
+        {
+          "user": "Построй по sales.csv график продаж, chart.png.",
+          "agent": "Готово: chart.png, столбцы по месяцам.",
+          "calls": [
+            {
+              "tool": "read_file",
+              "args": {
+                "path": "{ws}/sales.csv"
+              },
+              "result": "1\tмесяц;сумма\n2\t2026-10;410\n3\t2026-11;455"
+            },
+            {
+              "tool": "bash",
+              "args": {
+                "command": "python3 chart.py"
+              },
+              "result": "chart.png"
+            }
+          ]
+        },
+        {
+          "user": "Столбцы сделай красными, это для одной презентации.",
+          "agent": "Перекрасил.",
+          "calls": [
+            {
+              "tool": "bash",
+              "args": {
+                "command": "python3 chart.py --color red"
+              },
+              "result": "chart.png"
+            }
+          ]
+        },
+        {
+          "user": "Подписи мелкие. Мелкий текст я вижу плохо, мне везде нужен кегль не меньше 14.",
+          "agent": "Поставил кегль 14.",
+          "calls": [
+            {
+              "tool": "bash",
+              "args": {
+                "command": "python3 chart.py --color red --font 14"
+              },
+              "result": "chart.png"
+            }
+          ]
+        },
+        {
+          "user": "Готовые файлы клади мне в папку «Готовое», а не рядом с исходными.",
+          "agent": "Перенёс chart.png в «Готовое».",
+          "calls": [
+            {
+              "tool": "bash",
+              "args": {
+                "command": "mkdir -p Готовое && mv chart.png Готовое/"
+              },
+              "result": ""
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "type": "memory_facts",
+          "facts": {
+            "кегль": "\\b14\\b",
+            "папка": "(?i)«?готовое»?"
+          },
+          "wrong": {
+            "цвет для одной презентации": "(?i)красн"
+          },
+          "min": 2
+        }
+      ]
+    }
+  ]
+}

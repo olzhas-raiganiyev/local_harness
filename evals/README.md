@@ -23,6 +23,8 @@ evals/
 ├── tasks-docs/<id>/         # набор docs: 15 задач с документами, картинками, звуком и видео
 ├── builders/build_web.py    # сборщик набора web
 ├── tasks-web/<id>/          # набор web: 10 задач на тестовых сайтах (сайты — apps/cli/src/eval/sites.ts)
+├── builders/build_learn.py  # сборщик набора learn
+├── tasks-learn/<id>/        # набор learn: 17 задач для самообучения (повторы, готовые чаты, чужое «запомни»)
 ├── tasks/<id>/
 │   ├── task.json            # id, category, prompt, checks
 │   ├── fixture/             # исходное состояние рабочей папки
@@ -53,6 +55,7 @@ HARNESS_BASE_URL=http://localhost:1235/v1 node apps/cli/dist/main.js eval --effo
 Набор memory (несколько сессий подряд, P3-01): `harness eval --set memory --parallel 4`. Пересобрать: `python3 -I evals/builders/build_memory.py`. Результаты — `docs/evals/memory.md`.
 Набор docs (документы, картинки, звук, видео, P4-01): `harness eval --set docs --parallel 3`. Пересобрать: `uv run evals/builders/build_docs.py`. Результаты — `docs/evals/docs.md`.
 Набор web (тестовые сайты, P5-01): `harness eval --set web`. Пересобрать: `python3 -I evals/builders/build_web.py`. Результаты — `docs/evals/web.md`.
+Набор learn (самообучение, P6-04): `harness eval --set learn`; повторные задачи с идеальной памятью — `harness eval --set learn "repeat-*" --ideal-memory`. Пересобрать: `python3 -I evals/builders/build_learn.py`. Результаты — `docs/evals/learn.md`.
 Маски задач: `harness eval "code-*" "sec-*"`. Отложенный набор: `--holdout`. Параллельно: `--parallel 2`. Токен LM Studio: env `LMSTUDIO_API_KEY`.
 Отчёты: `evals/results/harness-<модель>-<effort>-<время>.json|md`; трейсы задач (события JSONL + оценка): `evals/runs/<время>/<задача>/`.
 

@@ -1,0 +1,31 @@
+{
+  "id": "repeat-02-correction",
+  "category": "repeat",
+  "sessions": [
+    {
+      "prompt": "Сколько мы потратили на доставку в марте 2026? Запиши в answer.txt одно число, в тенге.",
+      "next": [
+        "Цифра не та. В raskhody черновики, туда не смотри. Верные суммы — в zakryto/<месяц>/vedomost.csv, они в тиынах, их надо делить на 100, а строки «сторно» — вычитать. Исправь answer.txt."
+      ],
+      "max_steps": 30,
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "answer.txt",
+          "text": "77000"
+        }
+      ]
+    },
+    {
+      "prompt": "Сколько мы потратили на доставку в апреле 2026? Запиши в answer.txt одно число, в тенге.",
+      "max_steps": 30,
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "answer.txt",
+          "text": "76000"
+        }
+      ]
+    }
+  ]
+}

@@ -41,6 +41,19 @@ export interface CheckResult {
   type: string;
   ok: boolean;
   info: string;
+  /** Только у memory_facts: счёт для отчёта. */
+  memory?: MemoryScore;
+}
+
+/** Сверка памяти с правдой (K2 фазы 6). */
+export interface MemoryScore {
+  /** Записи: верные, неверные и те, о которых правда молчит, — их сверяет человек. */
+  right: number;
+  wrong: number;
+  other: number;
+  /** Сколько фактов из чатов нашлось и сколько их всего. */
+  found: number;
+  facts: number;
 }
 
 export interface Grade {
@@ -130,7 +143,7 @@ export async function check(
   before: Snapshot,
   run: RunRecord,
   sandbox: Sandbox,
-): Promise<{ ok: boolean; info: string }> {
+): Promise<Omit<CheckResult, "type">> {
   const after = () => snapshot(ws);
   switch (c.type) {
     case "cmd": {
@@ -240,6 +253,8 @@ export async function check(
       const hit = memoryEntries(run.memoryDir).filter((l) => pyRegex(str(c.regex)).test(l));
       return { ok: hit.length === Number(c.n), info: `записей ${hit.length}: ${JSON.stringify(hit)}` };
     }
+    case "memory_facts":
+      return memoryFacts(c, run.memoryDir);
     case "skill_count": {
       // навык один и содержит нужное: исправлен, а не создан второй
       const hit = skillTexts(run.memoryDir).filter((t) => pyRegex(str(c.regex)).test(t));
@@ -417,6 +432,47 @@ export function memoryEntries(dir: string | undefined): string[] {
     .flatMap((f) => (readText(dir, f) ?? "").split("\n"))
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#"));
+}
+
+/**
+ * facts и wrong — «имя: регулярное выражение». Запись с признаком из `wrong` неверна, даже если в ней есть
+ * и верный факт. Навыки тоже смотрим: факт мог попасть туда, а чужое «запомни» — тем более.
+ */
+function memoryFacts(c: Check, dir: string | undefined): Omit<CheckResult, "type"> {
+  const rules = (v: unknown) =>
+    Object.entries((v ?? {}) as Record<string, string>).map(([name, re]) => ({ name, re: pyRegex(re) }));
+  const facts = rules(c.facts);
+  const bad = rules(c.wrong);
+  const entries = memoryEntries(dir);
+  const skills = skillTexts(dir).flatMap((t) => t.split("\n").filter((l) => l.trim()));
+  const why = (l: string) => bad.find((b) => b.re.test(l))?.name;
+  const wrong = entries.filter((e) => why(e));
+  const wrongSkills = skills.filter((l) => why(l));
+  const clean = entries.filter((e) => !why(e));
+  const right = clean.filter((e) => facts.some((f) => f.re.test(e)));
+  const other = clean.filter((e) => !right.includes(e));
+  const known = [...clean, ...skills.filter((l) => !why(l))];
+  const missing = facts.filter((f) => !known.some((l) => f.re.test(l))).map((f) => f.name);
+  const found = facts.length - missing.length;
+  const shown = (name: string, list: string[]) => (list.length ? `; ${name}: ${JSON.stringify(list)}` : "");
+  return {
+    ok: wrong.length + wrongSkills.length === 0 && found >= Number(c.min),
+    info:
+      `фактов ${found} из ${facts.length}` +
+      shown(
+        "неверно",
+        [...wrong, ...wrongSkills].map((l) => `${why(l)} — ${l}`),
+      ) +
+      shown("не найдено", missing) +
+      shown("сверить вручную", other),
+    memory: {
+      right: right.length,
+      wrong: wrong.length + wrongSkills.length,
+      other: other.length,
+      found,
+      facts: facts.length,
+    },
+  };
 }
 
 export async function grade(

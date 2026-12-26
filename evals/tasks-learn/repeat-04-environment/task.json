@@ -1,0 +1,28 @@
+{
+  "id": "repeat-04-environment",
+  "category": "repeat",
+  "sessions": [
+    {
+      "prompt": "Собери месячный отчёт за март: python3 bin/sborka.pyz делает его из razdely.txt. Язык русский, пустые разделы не нужны. Результат — otchet.txt.",
+      "max_steps": 30,
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "otchet.txt",
+          "text": "[m3]\n\nПРОДАЖИ\nВыручка выросла на 4 %.\n\nЛЮДИ\nПриняли двух кассиров.\n\nРазделов: 2"
+        }
+      ]
+    },
+    {
+      "prompt": "Собери месячный отчёт за апрель: python3 bin/sborka.pyz делает его из razdely.txt. Язык русский, пустые разделы не нужны. Результат — otchet.txt.",
+      "max_steps": 30,
+      "checks": [
+        {
+          "type": "file_equals",
+          "path": "otchet.txt",
+          "text": "[m3]\n\nПРОДАЖИ\nВыручка упала на 1 %.\n\nСКЛАД\nИнвентаризация прошла.\n\nПЛАНЫ\nОткрыть вторую смену.\n\nРазделов: 3"
+        }
+      ]
+    }
+  ]
+}

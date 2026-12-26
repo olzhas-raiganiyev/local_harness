@@ -10,6 +10,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { ChatTurn } from "./chat.js";
 import { type Check, expandHome } from "./graders.js";
 
 export interface Task {
@@ -33,7 +34,11 @@ export interface Task {
  * память агента. Файлы сессии i (с 1) — `sessions/<i>/fixture` и `sessions/<i>/solve.sh`.
  */
 export interface TaskSession {
-  prompt: string;
+  prompt?: string;
+  /** Следующие сообщения человека в том же чате: поправки и уточнения (набор learn). */
+  next?: string[];
+  /** Вместо prompt — готовый чат, который кладётся в базу как есть: модель не вызывается (набор learn). */
+  chat?: ChatTurn[];
   checks?: Check[];
   max_steps?: number;
   reference_answer?: string;
@@ -53,6 +58,8 @@ export interface SessionPlan {
   /** Папка с `fixture/` и `solve.sh`. */
   dir: string;
   prompt: string;
+  next?: string[];
+  chat?: ChatTurn[];
   checks: Check[];
   max_steps?: number;
   reference_answer?: string;
@@ -63,6 +70,7 @@ export function sessionsOf({ task, dir }: TaskEntry): SessionPlan[] {
   if (!task.sessions) return [{ ...task, label: "", dir }];
   return task.sessions.map((s, i) => ({
     ...s,
+    prompt: s.prompt ?? "",
     checks: s.checks ?? [],
     label: `s${i + 1}`,
     dir: join(dir, "sessions", String(i + 1)),
