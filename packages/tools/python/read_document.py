@@ -3,7 +3,8 @@
 Запуск: python -I -B read_document.py <файл>. Ответ — одна строка JSON:
 {"text", "kind", "count", "scans"} или {"error"} с объяснением для модели; scans — строки текста, на месте
 которых страница-скан. С ключом --images [страницы…] ответ — {"images": [{data, width, height, …}]}: сама
-картинка или страницы PDF, уменьшенные для модели. --view <с какой> <сколько> — страницы подряд и их общее число. Процесс запускает воркер файловых
+картинка или страницы PDF, уменьшенные для модели. --view <с какой> <сколько> — страницы подряд и их общее число.
+--sheets [файл со значениями] — таблица для вкладки в приложении (U-05): ячейки, формулы и вид. Процесс запускает воркер файловых
 инструментов и передаёт ему свою песочницу: сети нет, писать вне рабочей папки нельзя.
 """
 import base64
@@ -237,6 +238,173 @@ def read_xlsx(path):
     return out, "Excel", len(book.worksheets)
 
 
+# ───────────────────────── xlsx для человека (U-05) ─────────────────────────
+
+MAX_SHEETS_SIZE = 60 * 1024 * 1024
+SHEET_COLUMNS = 200
+MAX_CELLS = 400_000
+# порядок цветов темы в файле и в ссылках на них разный: белый и чёрный меняются местами
+THEME = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"]
+
+
+def theme_colors(book):
+    from defusedxml.ElementTree import fromstring
+
+    a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    try:
+        scheme = fromstring(book.loaded_theme).find(f".//{a}clrScheme")
+        found = {c.tag.removeprefix(a): c[0].get("lastClr") or c[0].get("val") for c in scheme}
+    except Exception:  # темы нет или она сломана — цвета просто не покажем
+        found = {}
+    return [found.get(n) for n in THEME]
+
+
+def color(c, theme):
+    """Цвет как RRGGBB; None — обычный."""
+    import colorsys
+
+    from openpyxl.styles.colors import COLOR_INDEX
+
+    if c is None:
+        return None
+    if c.type == "rgb":
+        code = c.rgb
+    elif c.type == "theme":
+        code = theme[c.theme] if 0 <= c.theme < len(theme) else None
+    else:  # 64 и дальше — «как в системе»
+        code = COLOR_INDEX[c.indexed] if 0 <= c.indexed < 64 else None
+    if not isinstance(code, str) or len(code) not in (6, 8):
+        return None
+    try:
+        rgb = [int(code[-6:][i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    except ValueError:
+        return None
+    if c.tint:
+        h, light, sat = colorsys.rgb_to_hls(*rgb)
+        light = light * (1 + c.tint) if c.tint < 0 else light + (1 - light) * c.tint
+        rgb = colorsys.hls_to_rgb(h, min(max(light, 0), 1), sat)
+    return "".join(f"{round(x * 255):02X}" for x in rgb)
+
+
+def style(c, theme):
+    out = {}
+    if c.number_format != "General":
+        out["format"] = c.number_format
+    if c.font.b:
+        out["bold"] = True
+    if c.font.i:
+        out["italic"] = True
+    if c.font.sz and c.font.sz != 11:
+        out["size"] = c.font.sz
+    ink = color(c.font.color, theme)
+    if ink and ink != "000000":
+        out["ink"] = ink
+    if c.fill.fill_type == "solid":
+        paper = color(c.fill.fgColor, theme)
+        if paper:
+            out["fill"] = paper
+    if c.alignment.horizontal in ("left", "center", "right"):
+        out["align"] = c.alignment.horizontal
+    if c.alignment.wrap_text:
+        out["wrap"] = True
+    return out
+
+
+def plain(v, epoch):
+    """Значение для JSON: даты — числом, как их хранит Excel."""
+    from openpyxl.utils.datetime import to_excel
+
+    if isinstance(v, (bool, int, str)):
+        return v
+    if isinstance(v, float):
+        return v if v == v and abs(v) != float("inf") else str(v)
+    try:
+        return to_excel(v, epoch)
+    except Exception:
+        return str(v)
+
+
+def sizes(dimensions, count, attr, hidden, scale):
+    """Ширины столбцов или высоты строк: {номер с 0: пиксели}; 0 — скрыто."""
+    out = {}
+    for d in dimensions.values():
+        first = getattr(d, "min", None) or d.index
+        last = getattr(d, "max", None) or d.index
+        px = 0 if d.hidden else scale(getattr(d, attr)) if getattr(d, hidden, True) and getattr(d, attr) else None
+        if px is not None:
+            out.update((n - 1, px) for n in range(first, min(last, count) + 1))
+    return out
+
+
+def read_sheets(path, values=None):
+    """Листы целиком. `values` — та же книга, где формулы уже посчитаны."""
+    import openpyxl
+
+    with open(path, "rb") as f:
+        if f.read(8) == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+            raise Refused("Файл защищён паролем.")
+    check_zip(path)
+    with zipfile.ZipFile(path) as z:
+        names = z.infolist()
+    if sum(p.file_size for p in names) > MAX_SHEETS_SIZE:
+        raise Refused("Таблица слишком большая для просмотра здесь.")
+    charts = sum(p.filename.startswith("xl/charts/chart") for p in names)
+    book = openpyxl.load_workbook(path)
+    saved = None
+    theme, styles, seen, left, stale = theme_colors(book), [], {}, MAX_CELLS, False
+    sheets = []
+    for ws in book.worksheets:
+        rows, columns = min(ws.max_row, MAX_ROWS), min(ws.max_column, SHEET_COLUMNS)
+        cut = ws.max_row > rows or ws.max_column > columns
+        lines = []
+        # только записанные ячейки: iter_rows создал бы и все пустые между ними
+        for (r, n), c in sorted(ws._cells.items(), key=lambda x: x[0]):
+            if r > rows or n > columns:
+                continue
+            # стиль без значения важен только заливкой: пустых ячеек с рамкой бывают тысячи
+            if c.value is None and not (c.has_style and c.fill.fill_type == "solid"):
+                continue
+            left -= 1
+            if left < 0:
+                cut = True
+                break
+            key = c._style.__hash__() if c.has_style else None
+            if key not in seen:
+                look = style(c, theme) if c.has_style else {}
+                if look not in styles:
+                    styles.append(look)
+                seen[key] = styles.index(look)
+            item = [n - 1, plain(c.value, book.epoch) if c.value is not None else None, seen[key]]
+            if c.data_type == "f":
+                if saved is None:
+                    saved = openpyxl.load_workbook(values or path, data_only=True)
+                got = saved[ws.title][c.coordinate].value if ws.title in saved else None
+                stale = stale or got is None
+                item[1] = plain(got, saved.epoch) if got is not None else None
+                item.append(str(getattr(c.value, "text", None) or c.value))
+            if not lines or lines[-1][0] != r - 1:
+                lines.append([r - 1, []])
+            lines[-1][1].append(item)
+        freeze = ws.freeze_panes
+        frozen = openpyxl.utils.cell.coordinate_to_tuple(freeze) if freeze else (1, 1)
+        merged = [[m.min_row - 1, m.min_col - 1, m.max_row - 1, m.max_col - 1] for m in ws.merged_cells.ranges]
+        sheets.append({
+            "name": ws.title,
+            "hidden": ws.sheet_state != "visible",
+            "rows": max([m[2] + 1 for m in merged if m[2] < rows] + [n + 1 for n, _ in lines[-1:]], default=0),
+            "columns": max([i[0] + 1 for _, line in lines for i in line] + [m[3] + 1 for m in merged if m[3] < columns], default=0),
+            "freeze": [n - 1 for n in frozen],
+            "widths": sizes(ws.column_dimensions, columns, "width", "customWidth", lambda w: round(w * 7 + 5)),
+            "heights": sizes(ws.row_dimensions, rows, "height", "customHeight", lambda h: round(h * 4 / 3)),
+            "merges": merged[:5000],
+            "lines": lines,
+            "cut": cut,
+        })
+    active = book.worksheets.index(book.active) if book.active in book.worksheets else 0
+    return {"sheets": sheets, "styles": styles, "active": active, "charts": charts, "stale": stale,
+            "epoch1904": book.epoch.year == 1904}
+
+
 # ───────────────────────── pptx ─────────────────────────
 
 
@@ -436,13 +604,16 @@ if __name__ == "__main__":
         if sys.argv[2:3] == ["--view"]:
             resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
             answer = view(sys.argv[1], int(sys.argv[3]), int(sys.argv[4]))
+        elif sys.argv[2:3] == ["--sheets"]:
+            resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
+            answer = read_sheets(sys.argv[1], *sys.argv[3:4])
         else:
             flag = sys.argv[2:3] == ["--images"]
             answer = main(sys.argv[1], sys.argv[3:] if flag else None)
     except Refused as e:
         answer = {"error": str(e)}
     except ImportError:  # окружение старее скрипта
-        answer = {"error": "Чтение документов устарело. Попроси пользователя выполнить в терминале: harness docs install"}
+        answer = {"error": "Чтение документов устарело. Попроси пользователя выполнить в терминале: harness docs install", "old": True}
     except Exception as e:  # чужой файл может быть испорчен как угодно
         answer = {"error": f"Файл повреждён или не читается ({type(e).__name__}: {squeeze(e)[:200]})."}
     sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace") + b"\n")

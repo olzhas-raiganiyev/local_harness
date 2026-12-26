@@ -163,6 +163,7 @@ const documents = new DocViews({
     own: ["attachments", "images"].map((d) => join(harnessHome(), d)),
     picked,
   }),
+  convert: (path, as) => browser.preview(path, as),
 });
 ipcMain.handle("harness:docs:open", (_e, chat: unknown, path: unknown) => documents.open(chat, path));
 ipcMain.on("harness:docs:close", (_e, id: unknown) => documents.close(id));
@@ -173,6 +174,8 @@ ipcMain.on("harness:docs:place", (e, id: unknown, box: Electron.Rectangle | null
 });
 ipcMain.handle("harness:docs:cover", (_e, id: unknown) => documents.cover(id));
 ipcMain.handle("harness:docs:text", (_e, id: unknown) => documents.text(id));
+ipcMain.handle("harness:docs:prepare", (_e, id: unknown) => documents.prepare(id));
+ipcMain.handle("harness:docs:table", (_e, id: unknown) => documents.table(id));
 ipcMain.on("harness:docs:reload", (_e, id: unknown) => documents.reload(id));
 ipcMain.handle("harness:docs:online", (_e, id: unknown, on: unknown) => documents.setOnline(id, on));
 ipcMain.on("harness:docs:find", (_e, id: unknown, text: unknown, how: unknown) =>

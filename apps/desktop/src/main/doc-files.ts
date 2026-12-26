@@ -28,12 +28,24 @@ const ext = (path: string) => extname(path).slice(1).toLowerCase();
 /** Чем показываем; не умеем — undefined, такой файл открывает системный просмотр. */
 export const docKind = (path: string): DocKind | undefined => KIND_OF.get(ext(path));
 
+/** Документы Office: сначала их переводит демон (U-05). Word и PowerPoint станут PDF, Excel — таблицей. */
+export type OfficeKind = "office" | "table";
+const OFFICE = /^(docx?|docm|dotx|rtf|odt|pptx?|pptm|ppsx?|potx|odp)$/;
+const TABLE = /^(xlsx?|xlsm|xltx|ods|csv|tsv)$/;
+export const officeKind = (path: string): OfficeKind | undefined =>
+  OFFICE.test(ext(path)) ? "office" : TABLE.test(ext(path)) ? "table" : undefined;
+
+/** Таблица обычным текстом: её разбирает само окно. */
+export const isTextTable = (path: string): boolean => /^(csv|tsv)$/.test(ext(path));
+
 /** Chromium эти картинки не рисует: отдаём их через macOS. */
 export const needsConversion = (path: string): boolean => /^(heic|heif|tiff?)$/.test(ext(path));
 
 /** Программы и сценарии «открыть в программе» запустило бы, поэтому для кода есть только Finder. */
 export const canOpenOutside = (path: string): boolean =>
-  !["text", undefined].includes(docKind(path)) || /^(txt|log|json|xml)$/.test(ext(path));
+  officeKind(path) !== undefined ||
+  !["text", undefined].includes(docKind(path)) ||
+  /^(txt|log|json|xml)$/.test(ext(path));
 
 /** Где лежит документ. `alone` — соседних файлов странице не даём: это «Загрузки» или папка вложений. */
 export interface DocPlace {
@@ -181,6 +193,8 @@ export async function serveFile(file: string, range: string | null, headers: Rec
 }
 
 export const TEXT_LIMIT = 1024 ** 2;
+/** Таблицу смотрят целиком: окно рисует только видимые строки. */
+export const TABLE_LIMIT = 16 * 1024 ** 2;
 
 export interface DocText {
   text: string;
@@ -195,8 +209,11 @@ export async function readText(file: string, limit = TEXT_LIMIT): Promise<DocTex
     const { size } = await f.stat();
     const { bytesRead, buffer } = await f.read(Buffer.alloc(Math.min(size, limit)), 0, null, 0);
     const bytes = buffer.subarray(0, bytesRead);
-    if (bytes.includes(0)) return null;
     const cut = size > bytesRead;
+    // так Excel сохраняет «Текст Юникод»
+    if (bytes[0] === 0xff && bytes[1] === 0xfe)
+      return { text: new TextDecoder("utf-16le").decode(bytes, { stream: cut }), cut };
+    if (bytes.includes(0)) return null;
     try {
       // stream: обрезанная посередине буква в конце — не повод считать кодировку другой
       return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: cut }), cut };

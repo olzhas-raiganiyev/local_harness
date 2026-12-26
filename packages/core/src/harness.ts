@@ -13,8 +13,10 @@ import { AGENT_NAME, APP_NAME, type ApprovalAction, modelName, type Thread } fro
 import {
   createToolHost,
   defaultHarnessHome,
+  defaultSandbox,
   loadRules,
   type PermissionRule,
+  Previews,
   type Sandbox,
 } from "@harness/tools";
 import { Attachments } from "./attachments.js";
@@ -178,6 +180,8 @@ export interface Harness {
   worktrees: Worktrees;
   /** Вложения сообщений (P4-07). */
   attachments: Attachments;
+  /** Документы Office для вкладок приложения (U-05). */
+  previews: Previews;
   close(): Promise<void>;
 }
 
@@ -213,6 +217,15 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       ? null
       : (opts.snapshots ??
         (opts.dbPath === ":memory:" ? null : { dir: join(opts.dbPath, "..", "snapshots") }));
+  const documentsEnv = opts.documentsEnv ?? join(defaultHarnessHome(), "python");
+  const previews = new Previews({
+    dir:
+      opts.dbPath === ":memory:"
+        ? join(tmpdir(), "harness", "previews")
+        : join(opts.dbPath, "..", "previews"),
+    sandbox: opts.sandbox ?? defaultSandbox(),
+    documentsEnv,
+  });
   const permissionHome = opts.permissionHome === undefined ? defaultHarnessHome() : opts.permissionHome;
   const rules = (cwd: string) =>
     loadRules(cwd, {
@@ -234,7 +247,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
             imageDir: join(opts.dbPath, "..", "images"),
             transcriptDir: join(opts.dbPath, "..", "transcripts"),
           }),
-      documentsEnv: opts.documentsEnv ?? join(defaultHarnessHome(), "python"),
+      documentsEnv,
       permissions: rules,
       permissionHome,
     });
@@ -298,6 +311,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       return opts.contextWindow ?? models?.current?.window ?? null;
     },
     attachments,
+    previews,
     worktrees: new Worktrees({
       dir:
         opts.worktreesDir ??
@@ -306,6 +320,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
           : join(opts.dbPath, "..", "worktrees")),
     }),
     async close() {
+      previews.close();
       await runner.stop();
       store.close();
       (tools as { dispose?: () => void }).dispose?.();

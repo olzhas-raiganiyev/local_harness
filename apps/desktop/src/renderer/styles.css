@@ -2346,6 +2346,205 @@ section.terminal {
   max-height: 100%;
   min-height: 0;
 }
+.doc-waiting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.doc-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 480px;
+  padding: 24px;
+}
+.doc-command {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--pick);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.doc-problem .text-btn {
+  margin: 6px 0 0 -8px;
+}
+
+/* ───── таблица (U-05) ───── */
+.sheet {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.sheet-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 5px 8px 5px 16px;
+  font-size: 13px;
+}
+.sheet-name {
+  flex: none;
+  min-width: 34px;
+  padding-top: 4px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.sheet-value {
+  flex: 1;
+  min-width: 0;
+  max-height: 88px;
+  padding-top: 4px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.sheet-value.mono {
+  font-family: var(--mono);
+}
+.sheet-grid {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  outline: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  user-select: none;
+  cursor: cell;
+}
+.sheet-top,
+.sheet-rest {
+  position: relative;
+  display: flex;
+}
+.sheet-top {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+}
+.sheet-corner,
+.sheet-side {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: none;
+  background: var(--card);
+}
+.sheet-corner,
+.sheet-top .sheet-pane {
+  border-bottom: 1px solid var(--edge);
+}
+.sheet-corner,
+.sheet-side {
+  border-right: 1px solid var(--edge);
+}
+.sheet-grid {
+  --edge: light-dark(#c9cede, #3a3f52);
+}
+.sheet-pane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: var(--card);
+}
+.sheet-head {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  background: var(--card);
+  color: var(--sub);
+  font-size: 12px;
+}
+.sheet-head.on {
+  background: var(--pick);
+  color: var(--ink);
+}
+.sheet-cell {
+  position: absolute;
+  padding: 3px 8px;
+  overflow: hidden;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet-cell.left,
+.sheet-cell.center,
+.sheet-cell.right {
+  align-content: center;
+  background: var(--card);
+}
+.sheet-cell.center {
+  text-align: center;
+}
+.sheet-cell.right {
+  text-align: right;
+}
+.sheet-cell.wrap {
+  align-content: start;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.sheet-cell.hit {
+  box-shadow: inset 0 0 0 100px light-dark(rgb(255 200 60 / 0.42), rgb(220 160 20 / 0.36));
+}
+.sheet-cell.picked,
+.sheet-cell.active {
+  z-index: 1;
+}
+.sheet-cell.picked::after,
+.sheet-cell.active::after {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--acc) 16%, transparent);
+  content: "";
+}
+.sheet-cell.active::after {
+  border: 2px solid var(--acc);
+  background: none;
+}
+.sheet-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  border-top: 1px solid var(--line);
+  scrollbar-width: none;
+}
+.sheet-tab {
+  flex: none;
+  max-width: 200px;
+  padding: 5px 12px;
+  overflow: hidden;
+  border-radius: 8px;
+  color: var(--sub);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet-tab:hover,
+.sheet-tab[aria-selected="true"] {
+  background: var(--pick);
+}
+.sheet-tab[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 500;
+}
+.sheet-tab.hidden-sheet {
+  font-style: italic;
+}
 ::highlight(doc-found) {
   background-color: light-dark(#ffe9a8, #5a4a12);
 }

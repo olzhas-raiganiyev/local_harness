@@ -8,3 +8,4 @@ export * from "./jsonrpc.js";
 export * from "./methods.js";
 export * from "./names.js";
 export * from "./version.js";
+export * from "./workbook.js";

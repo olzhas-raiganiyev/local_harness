@@ -1,8 +1,7 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { constants, existsSync, rmSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import {
   checkSource,
   documentsProject,
@@ -12,9 +11,8 @@ import {
   type PageImage,
   shellQuote,
 } from "./documents.js";
-import { runCommand } from "./exec.js";
+import { convertOffice, findSoffice, withCopy } from "./office.js";
 import type { Sandbox } from "./sandbox.js";
-import { agentTemp } from "./temp.js";
 import { ToolError, type ToolOutcome } from "./types.js";
 import type { Workspace } from "./workspace.js";
 
@@ -23,8 +21,6 @@ import type { Workspace } from "./workspace.js";
  * PDF рисуем сами; Office переводит в PDF LibreOffice, без него первую страницу даёт Quick Look.
  * Каждый просмотр — в своей временной папке: ни агент, ни другой документ в неё не попадут.
  */
-const SOFFICE = "/Applications/LibreOffice.app/Contents/MacOS/soffice";
-const CONVERT_MS = 120_000;
 const QUICKLOOK_MS = 30_000;
 const RENDER_MS = 90_000;
 const SIDE = 1536;
@@ -51,46 +47,20 @@ export async function viewDocument(raw: string, first: number, o: ViewOptions): 
     "Просмотр документов",
   );
 
-  const key = `view:${randomUUID()}`;
-  const temp = agentTemp(key);
-  const run = async (command: string, timeoutMs: number, readAllow: string[] = []) => {
-    const r = await runCommand({
-      command,
-      cwd: temp.temp,
-      sandbox: o.sandbox,
-      timeoutMs,
-      tempKey: key,
-      signal: o.signal,
-      readAllow,
-    });
-    o.signal.throwIfAborted();
-    return r;
-  };
-  try {
-    const ext = extname(path).toLowerCase();
-    // копию делает песочница: подменённая ссылка на чужой файл не откроется
-    const source = join(temp.temp, `source${ext}`);
-    const copied = await run(`/bin/cp ${shellQuote(path)} ${shellQuote(source)}`, 30_000, [o.ws.root, path]);
-    if (copied.code !== 0) throw new ToolError(`Не удалось открыть ${shown}.`);
-
+  const read = [o.ws.root, path];
+  return await withCopy(path, { shown, sandbox: o.sandbox, signal: o.signal, read }, async (copy) => {
+    const { source, dir, run } = copy;
     let page = source;
     let firstOnly = false;
     let why = "";
-    if (ext !== ".pdf") {
-      const pdf = join(temp.temp, "source.pdf");
-      const soffice = o.soffice === undefined ? (existsSync(SOFFICE) ? SOFFICE : null) : o.soffice;
-      // сокет LibreOffice — в текущей (своей) папке: /tmp закрыт, а полный путь длиннее предела в 104 байта (BUG-031)
-      if (soffice)
-        await run(
-          `HOME="$TMPDIR" OSL_SOCKET_PATH=. ${shellQuote(soffice)} -env:UserInstallation="file://$TMPDIR/profile" --headless --norestore --convert-to pdf --outdir "$TMPDIR" ${shellQuote(source)}`,
-          CONVERT_MS,
-          [soffice.includes(".app/") ? soffice.replace(/\.app\/.*$/, ".app") : dirname(soffice)],
-        );
-      if (existsSync(pdf)) page = pdf;
+    if (extname(source) !== ".pdf") {
+      const soffice = findSoffice(o.soffice);
+      const pdf = soffice && (await convertOffice(copy, soffice, "pdf"));
+      if (pdf) page = pdf;
       else {
         firstOnly = true;
         why = soffice ? "LibreOffice не смог открыть файл" : "Без LibreOffice";
-        page = await quickLook(source, temp.temp, o.signal);
+        page = await quickLook(source, dir, o.signal);
       }
     }
     if (firstOnly && first > 1)
@@ -98,7 +68,7 @@ export async function viewDocument(raw: string, first: number, o: ViewOptions): 
         `${why}: видна только первая страница. Остальное проверь по тексту: read_file без view.`,
       );
 
-    const answer = join(temp.temp, "answer.json");
+    const answer = join(dir, "answer.json");
     const script = join(documentsProject(), "read_document.py");
     const r = await run(
       `${[envPython(env), "-I", "-B", script, page, "--view", String(first), String(MAX_IMAGES)].map(shellQuote).join(" ")} > ${shellQuote(answer)}`,
@@ -122,10 +92,7 @@ export async function viewDocument(raw: string, first: number, o: ViewOptions): 
       metadata: { path: shown, view: { from: first, to: last, total: firstOnly ? null : total } },
       rawImages: images.map(({ data, width, height }) => ({ data, width, height })),
     };
-  } finally {
-    rmSync(temp.temp, { recursive: true, force: true });
-    rmSync(temp.cache, { recursive: true, force: true });
-  }
+  });
 }
 
 /** Quick Look включает собственную песочницу macOS и внутри нашей не стартует; получает только копию файла. */

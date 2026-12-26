@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { type FSWatcher, watch } from "node:fs";
-import { stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
+import type { Workbook } from "@harness/protocol";
 import {
   type BrowserWindow,
   nativeImage,
@@ -24,9 +25,13 @@ import {
   docPath,
   findDoc,
   findResource,
+  isTextTable,
   needsConversion,
+  type OfficeKind,
+  officeKind,
   readText,
   serveFile,
+  TABLE_LIMIT,
 } from "./doc-files.js";
 import { isClosed, redirectTarget } from "./local-guard.js";
 
@@ -47,7 +52,7 @@ export interface DocInfo {
   chat: string;
   name: string;
   path: string;
-  kind: DocKind;
+  kind: DocKind | OfficeKind;
   /** Адрес для картинки, звука и видео в самом окне. */
   url: string;
   /** Меняется вместе с файлом. */
@@ -55,6 +60,14 @@ export interface DocInfo {
   /** Есть программа, в которой его можно открыть без риска что-то запустить. */
   outside: boolean;
 }
+
+/** Почему документ Office не показать и чего для этого не хватает. */
+export interface DocProblem {
+  problem: string;
+  need?: "libreoffice" | "docs" | undefined;
+}
+/** Перевод документа Office демоном: путь к готовому PDF или книге. */
+export type Convert = (path: string, as: "pdf" | "table") => Promise<{ file: string } | DocProblem>;
 
 export type DocEvent =
   | { type: "changed"; id: string; version: string }
@@ -71,8 +84,10 @@ interface Doc {
   chat: string;
   /** Как файл назвало окно: до раскрытия ссылок. */
   path: string;
-  kind: DocKind;
+  kind: DocKind | OfficeKind;
   place: DocPlace;
+  /** Готовый PDF документа Office. */
+  pdf?: string;
   version: string;
   online: boolean;
   /** Файлы, которые страница уже брала: изменился один из них — обновляем. */
@@ -97,10 +112,12 @@ export function registerDocScheme(): void {
  * Документы вкладками рядом с чатом (U-04, D-092). PDF и HTML — отдельные страницы Chromium в песочнице,
  * без доступа к приложению и к сети; остальное рисует окно, а байты берёт отсюда по адресу
  * `tulpar-doc://<номер документа>/…`. Путь проверяет главный процесс, окну на слово не верим.
+ * Word, PowerPoint и Excel переводит демон в песочнице (U-05, D-093).
  */
 export class DocViews {
   private readonly emit: (e: DocEvent) => void;
   private readonly allowed: (chat: string) => Promise<Allowed>;
+  private readonly convert: Convert;
   private readonly proxy: string | undefined;
   private readonly docs = new Map<string, Doc>();
   private readonly sessions = new Map<boolean, Promise<Session>>();
@@ -112,10 +129,12 @@ export class DocViews {
   constructor(o: {
     emit: (e: DocEvent) => void;
     allowed: (chat: string) => Promise<Allowed>;
+    convert?: Convert;
     proxy?: string;
   }) {
     this.emit = o.emit;
     this.allowed = o.allowed;
+    this.convert = o.convert ?? (async () => ({ problem: "Переводить документы здесь некому" }));
     this.proxy = o.proxy;
   }
 
@@ -135,8 +154,9 @@ export class DocViews {
   /** Открыть файл из папки чата; null — здесь его не показать. */
   async open(chat: unknown, path: unknown): Promise<DocInfo | null> {
     if (typeof chat !== "string" || typeof path !== "string") return null;
-    const place = docKind(path) && (await findDoc(path, await this.allowed(chat)));
-    const kind = place && docKind(place.file); // у ссылки имя может быть каким угодно
+    const kindOf = (p: string) => docKind(p) ?? officeKind(p);
+    const place = kindOf(path) && (await findDoc(path, await this.allowed(chat)));
+    const kind = place && kindOf(place.file); // у ссылки имя может быть каким угодно
     if (!place || !kind) return null;
     const same = [...this.docs.values()].find((d) => d.chat === chat && d.place.file === place.file);
     if (same) return this.info(same);
@@ -177,7 +197,7 @@ export class DocViews {
     const doc = at && this.docs.get(at.id);
     if (this.shown !== doc) this.shown?.live?.view.setVisible(false);
     this.shown = undefined;
-    if (!at || !doc || (doc.kind !== "pdf" && doc.kind !== "html")) return;
+    if (!at || !doc || !(doc.kind === "pdf" || doc.kind === "html" || doc.pdf)) return;
     this.shown = doc;
     const view = doc.live?.view ?? (await this.create(doc, at.win));
     // пока страница создавалась, вкладку могли переключить или закрыть
@@ -199,8 +219,31 @@ export class DocViews {
 
   async text(id: unknown): Promise<DocText | null> {
     const doc = this.docs.get(String(id));
+    if (doc && isTextTable(doc.place.file)) return await readText(doc.place.file, TABLE_LIMIT);
     const readable = doc && (/^(html|markdown|text)$/.test(doc.kind) || /\.svg$/i.test(doc.place.file));
     return readable ? await readText(doc.place.file) : null;
+  }
+
+  /** Приготовить PDF документа Office; null — готов, страницу можно показывать. */
+  async prepare(id: unknown): Promise<DocProblem | null> {
+    const doc = this.docs.get(String(id));
+    if (!doc || !officeKind(doc.place.file) || isTextTable(doc.place.file)) return NOT_HERE;
+    const made = await this.converted(doc, "pdf");
+    if ("problem" in made) return made;
+    if (doc.pdf !== made.file) {
+      doc.pdf = made.file;
+      // страница прежняя: просмотрщик остаётся на том же листе
+      doc.live?.view.webContents.reload();
+    }
+    return null;
+  }
+
+  /** Книга Excel для таблицы в окне. */
+  async table(id: unknown): Promise<Workbook | DocProblem> {
+    const doc = this.docs.get(String(id));
+    if (doc?.kind !== "table" || isTextTable(doc.place.file)) return NOT_HERE;
+    const made = await this.converted(doc, "table");
+    return "problem" in made ? made : (JSON.parse(await readFile(made.file, "utf8")) as Workbook);
   }
 
   reload(id: unknown): void {
@@ -237,6 +280,10 @@ export class DocViews {
 
   // ───────────────────────── внутреннее ─────────────────────────
 
+  private async converted(doc: Doc, as: "pdf" | "table"): Promise<{ file: string } | DocProblem> {
+    return await this.convert(doc.place.file, as).catch((e: Error) => ({ problem: e.message }));
+  }
+
   private info(d: Doc): DocInfo {
     return {
       id: d.id,
@@ -270,7 +317,7 @@ export class DocViews {
         contextIsolation: true,
         nodeIntegration: false,
         // просмотрщик PDF внутри Chromium — это плагин
-        plugins: doc.kind === "pdf",
+        plugins: this.isPdf(doc),
         safeDialogs: true,
         spellcheck: false,
         autoplayPolicy: "document-user-activation-required",
@@ -283,9 +330,16 @@ export class DocViews {
     win.contentView.addChildView(view);
     const others = [...this.docs.values()].filter((d) => d.live && d !== doc);
     for (const old of others.slice(0, Math.max(0, others.length - MAX_LIVE + 1))) this.drop(old);
-    const hash = doc.kind === "pdf" ? "#navpanes=0&view=FitH" : "";
-    view.webContents.loadURL(this.info(doc).url + hash).catch(() => {});
+    // у документа Office адрес оканчивается на .pdf: под этим именем его и сохранят
+    const url = doc.pdf
+      ? `${DOC_SCHEME}://${doc.id}/${encodeURIComponent(pdfName(doc))}`
+      : this.info(doc).url;
+    view.webContents.loadURL(url + (this.isPdf(doc) ? "#navpanes=0&view=FitH" : "")).catch(() => {});
     return view;
+  }
+
+  private isPdf(doc: Doc): boolean {
+    return doc.kind === "pdf" || doc.pdf !== undefined;
   }
 
   private guard(doc: Doc, wc: WebContents, win: BrowserWindow): void {
@@ -351,7 +405,8 @@ export class DocViews {
       const url = new URL(req.url);
       const doc = this.docs.get(url.hostname);
       if (!doc || doc.online !== online) return refuse();
-      const file = await findResource(doc.place, url.pathname);
+      const own = doc.pdf && asksPdf(doc, url.pathname) ? doc.pdf : null;
+      const file = own ?? (officeKind(doc.place.file) ? null : await findResource(doc.place, url.pathname));
       if (!file) return refuse();
       if (doc.kind === "html") this.follow(doc, file);
       return await answer(
@@ -433,8 +488,22 @@ export class DocViews {
     if (!(await stat(doc.place.file).catch(() => null))) return this.emit({ type: "gone", id: doc.id });
     if (doc.version === before) return;
     doc.version = before;
-    doc.live?.view.webContents.reload();
+    // PDF документа Office обновит окно: сначала его надо перевести заново
+    if (!doc.pdf) doc.live?.view.webContents.reload();
     this.emit({ type: "changed", id: doc.id, version: before });
+  }
+}
+
+const NOT_HERE: DocProblem = { problem: "Этот файл здесь так не показать" };
+
+const pdfName = (doc: Doc) => `${basename(doc.place.file, extname(doc.place.file))}.pdf`;
+
+/** Это адрес готового PDF? Сравниваем раскрытым: Chromium записывает его по-своему. */
+function asksPdf(doc: Doc, pathname: string): boolean {
+  try {
+    return decodeURIComponent(pathname) === `/${pdfName(doc)}`;
+  } catch {
+    return false;
   }
 }
 

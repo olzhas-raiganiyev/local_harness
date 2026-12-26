@@ -2,6 +2,7 @@
  * Документы вкладками рядом с чатом (U-04), сторона окна: что открыто, что выбрано, что с файлом
  * случилось. Сами файлы читает главный процесс; окно знает только номер документа.
  */
+import type { Workbook } from "@harness/protocol";
 import { useSyncExternalStore } from "react";
 import type { Box } from "./browser.js";
 
@@ -10,7 +11,8 @@ export interface DocInfo {
   chat: string;
   name: string;
   path: string;
-  kind: "pdf" | "html" | "image" | "markdown" | "text" | "audio" | "video";
+  /** office — Word и PowerPoint, table — Excel и CSV: их сначала переводит демон (U-05). */
+  kind: "pdf" | "html" | "image" | "markdown" | "text" | "audio" | "video" | "office" | "table";
   url: string;
   version: string;
   outside: boolean;
@@ -22,7 +24,7 @@ export interface Doc extends DocInfo {
   /** Сайты, к которым страница обращалась при закрытом интернете. */
   asked: string[];
   online: boolean;
-  /** Показан текст файла, а не то, как он выглядит. */
+  /** Второй вид файла: текст вместо страницы, страницы вместо таблицы Excel. */
   code: boolean;
 }
 
@@ -39,6 +41,12 @@ export interface DocText {
   cut: boolean;
 }
 
+/** Почему документ Office не показать и чего для этого не хватает. */
+export interface DocProblem {
+  problem: string;
+  need?: "libreoffice" | "docs" | undefined;
+}
+
 export interface DocsBridge {
   /** null — этот файл вкладкой не показать: другой тип или чужая папка. */
   open(chat: string, path: string): Promise<DocInfo | null>;
@@ -46,6 +54,9 @@ export interface DocsBridge {
   place(id: string, box: Box | null): void;
   cover(id: string): Promise<string | null>;
   text(id: string): Promise<DocText | null>;
+  /** Приготовить страницы документа Office; null — готовы. */
+  prepare(id: string): Promise<DocProblem | null>;
+  table(id: string): Promise<Workbook | DocProblem>;
   reload(id: string): void;
   online(id: string, on: boolean): Promise<void>;
   /** Пустой текст — закончить поиск. `next` — следующее совпадение, `back` — в обратную сторону. */

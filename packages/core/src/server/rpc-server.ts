@@ -595,6 +595,10 @@ export class RpcServer {
         this.thread(p.threadId);
         return { thread: store.setThreadEffort(p.threadId, p.effort) };
       }
+      case "document/preview": {
+        const p = this.params(method, raw);
+        return await this.h.previews.get(p.path, p.as);
+      }
       case "model/info":
         return { key: this.h.model, efforts: this.h.efforts, effort: this.h.reasoningEffort };
       case "model/list": {

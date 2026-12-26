@@ -287,7 +287,7 @@
       "id": "U-05",
       "phase": 6,
       "name": "Excel, CSV, Word и PowerPoint в панели",
-      "passes": false
+      "passes": true
     },
     {
       "id": "U-06",

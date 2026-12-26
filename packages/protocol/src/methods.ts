@@ -261,6 +261,18 @@ export const ClientRequests = {
       ),
     }),
   },
+  /**
+   * Готовый вид документа Office для вкладки (0.21.0, U-05): PDF или книга (`Workbook` в JSON). Ответ — путь
+   * к файлу в папке демона: приложение и демон на одном Mac. Не вышло — `problem` словами для человека,
+   * `need` — чего не хватает.
+   */
+  "document/preview": {
+    params: z.object({ path: z.string().startsWith("/"), as: z.enum(["pdf", "table"]) }),
+    result: z.union([
+      z.object({ file: z.string().startsWith("/") }),
+      z.object({ problem: z.string(), need: z.enum(["libreoffice", "docs"]).optional() }),
+    ]),
+  },
   /** Клиент берётся открывать страницы агента (P5-02). Окно одно: новое заменяет прежнее. */
   "browser/attach": { params: Empty, result: Empty },
   /** Событие страницы. Принимается только от того, кто сделал browser/attach. */

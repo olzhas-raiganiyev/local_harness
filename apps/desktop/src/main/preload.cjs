@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld("harness", {
     place: (id, box) => ipcRenderer.send("harness:docs:place", id, box),
     cover: (id) => ipcRenderer.invoke("harness:docs:cover", id),
     text: (id) => ipcRenderer.invoke("harness:docs:text", id),
+    prepare: (id) => ipcRenderer.invoke("harness:docs:prepare", id),
+    table: (id) => ipcRenderer.invoke("harness:docs:table", id),
     reload: (id) => ipcRenderer.send("harness:docs:reload", id),
     online: (id, on) => ipcRenderer.invoke("harness:docs:online", id, on),
     find: (id, text, how) => ipcRenderer.send("harness:docs:find", id, text, how),

@@ -1,6 +1,7 @@
 import {
   type BrowserCommand,
   type BrowserEvent,
+  type ClientResult,
   connectWebSocket,
   RpcClient,
   type Transport,
@@ -54,7 +55,8 @@ export class BrowserLink {
     if (this.attached && this.url === url) return;
     this.detach();
     this.url = url;
-    const client = new RpcClient(await this.connect(url));
+    // документ Office LibreOffice переводит до двух минут
+    const client = new RpcClient(await this.connect(url), { timeoutMs: 150_000 });
     if (this.url !== url || this.attached) {
       client.close();
       return;
@@ -93,6 +95,12 @@ export class BrowserLink {
   async folder(chat: string): Promise<string | undefined> {
     const r = await this.client?.request("thread/list", { includeArchived: true }).catch(() => undefined);
     return r?.threads.find((t) => t.id === chat)?.cwd;
+  }
+
+  /** Готовый вид документа Office (U-05): переводит демон, в песочнице. */
+  async preview(path: string, as: "pdf" | "table"): Promise<ClientResult<"document/preview">> {
+    if (!this.client) return { problem: "Агент сейчас не на связи: перевести документ некому." };
+    return await this.client.request("document/preview", { path, as });
   }
 
   detach(): void {
