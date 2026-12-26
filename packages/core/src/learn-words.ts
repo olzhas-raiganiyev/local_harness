@@ -121,6 +121,33 @@ function sameWord(a: string, b: string): boolean {
   return n >= Math.max(3, Math.min(a.length, b.length) - 3);
 }
 
+const ADJ = "(?:ий|ый|ой|ого|его|ому|ему|им|ым|ом|ем|ая|яя|ую|юю|ое|ее|ие|ые|их|ых|ими|ыми)";
+const CASE_END = new RegExp(
+  `^(?:|[аеиоуыюяйь]|[еоую]й|[еоя]м|[ая]ми|[ая]х|ии|ию|ия|ие|ией|ью|${ADJ}|[аеио]?н?ск${ADJ})$`,
+);
+
+/**
+ * Одно имя в разных падежах: «Ринат» и «Ринату», но не «Жанар» и «Жанна» (BUG-058). У имени меняется
+ * только окончание, поэтому похожего начала мало.
+ */
+export function sameName(a: string, b: string): boolean {
+  let n = 0;
+  while (n < a.length && n < b.length && a[n] === b[n]) n++;
+  if (n < 2) return false;
+  const [x, y] = [a.slice(n), b.slice(n)];
+  if (CASE_END.test(x) && CASE_END.test(y)) return true;
+  // «Павел» и «Павлу», «Полдень» и «Полдне»: гласная выпадает
+  const drops = (full: string, short: string) =>
+    /^[ео][б-джзк-нп-тф-щ]/.test(full) &&
+    short[0] === full[1] &&
+    CASE_END.test(full.slice(2)) &&
+    CASE_END.test(short.slice(1));
+  return drops(x, y) || drops(y, x);
+}
+
+/** Имена из текста: слова с большой буквы не в начале предложения. */
+const NAME = /(?<=[\p{L}\p{N},–—-]\s+[«"]?)\p{Lu}\p{Script=Cyrillic}{2,}/gu;
+
 /** Слова-связки: сами по себе ничего не сообщают, модель вставляет их ради гладкой фразы. */
 const FILLER =
   /^(человек|пользовател|зов[уё]т|наход[ия]т|работа[ею]т|использу[ею]т|называ[ею]т|хран[ия]т|запуска[ею]т|команд(а|ы|ой|е)$|леж[иа]т)/;
@@ -176,11 +203,16 @@ export function notSaid(text: string, source: string, context = ""): string | nu
   for (const n of numbersIn(norm(text).replace(LATIN, " ")))
     if (!numbers.has(n) && !SPELLED[n]?.test(said) && !said.includes(n)) return n;
   const all = wordsOf(near);
-  const names = [
-    ...text.matchAll(/(?<=[\p{L}\p{N},–—-]\s+[«"]?)\p{Lu}\p{Script=Cyrillic}{2,}/gu),
-    ...text.matchAll(/(?<=[«"])\p{Script=Cyrillic}{3,}/gu),
-  ];
-  for (const [name] of names) if (!all.some((s) => sameWord(norm(name), s))) return name;
+  const proper = [...text.matchAll(NAME)];
+  const names = [...proper, ...text.matchAll(/(?<=[«"])\p{Script=Cyrillic}{3,}/gu)];
+  for (const [name] of names)
+    if (!all.some((s) => sameWord(norm(name), s) || sameName(norm(name), s))) return name;
+  for (const [name] of proper) if (!all.some((s) => sameName(norm(name), s))) return name;
+  // первое слово записи всегда с большой буквы: имя это или нет, видно по словам человека
+  const first = /^[«"]?(\p{Lu}\p{Script=Cyrillic}{2,})/u.exec(text)?.[1];
+  if (first && !all.some((s) => sameName(norm(first), s)))
+    for (const [name] of `${source}\n${context}`.matchAll(NAME))
+      if (sameWord(norm(first), norm(name))) return first;
   if (share(text, source, context) >= OWN_SHARE) return null;
   // «Нас четверо» → «Семья из четырёх человек»: одно новое слово при его же числе или имени
   const added = wordsOf(norm(text)).filter(
@@ -198,12 +230,16 @@ const LASTING =
   /(?<!\p{L})(всегда|всюду|везде|никогда|обычно|кажд\p{L}+|постоянно|впредь|у (нас|меня))(?!\p{L})/iu;
 const ONCE =
   /(?<!\p{L})(сейчас|сегодня|завтра|послезавтра|на (этой|следующей|той) неделе|в этот раз|на этот раз|один раз|разово|пока что|временно|только (здесь|тут|для)|(для|в|к) (одно|эт)\p{L}+ \p{L}+)(?!\p{L})/iu;
+/** Срок в самой записи: «на этой неделе гости» через неделю уже неверно (BUG-060). */
+const PERIOD =
+  /(?<!\p{L})(сегодня|завтра|послезавтра|(на|до конца) (этой|следующей|той) недел\p{L}+|в этом месяце|(в|на) этот раз|один раз|разово|временно)(?!\p{L})/iu;
 /** Имя файла без папки: чаще всего это файл самой задачи. */
 const BARE_FILE =
   /(?:^|[\s«"(])([\p{L}\p{N}_-]+\.(?:csv|tsv|md|txt|json|xlsx?|docx?|pptx?|pdf|png|jpe?g))(?=$|[\s,.;:)»"])/iu;
 
 /** Верно только для этой задачи: так сказал сам человек или запись говорит лишь о её файле. */
 export function onlyNow(text: string, source: string): boolean {
+  if (PERIOD.test(text) && !repeating(text)) return true;
   const sentences = source.split(/(?<=[.!?;])\s+|\n+/);
   const best = sentences.reduce((a, b) => (share(text, b) > share(text, a) ? b : a), sentences[0] ?? "");
   const file = BARE_FILE.exec(text)?.[1];

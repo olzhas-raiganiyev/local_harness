@@ -253,7 +253,7 @@ export class SessionStore {
         p.schedule ?? null,
         p.schedule ? 1 : 0,
       );
-      this.append(thread.id, { type: "thread/started", thread });
+      this.append(thread.id, { type: "thread/started", thread }, at);
     });
     return thread;
   }
@@ -1199,10 +1199,9 @@ export class SessionStore {
   }
 
   /** Добавляет событие в журнал. Только внутри tx(). */
-  private append(threadId: string, body: EventBody): DurableEvent {
+  private append(threadId: string, body: EventBody, at = this.iso()): DurableEvent {
     if (this.depth === 0) throw new Error("append вне транзакции");
     const seq = this.lastSeq(threadId) + 1;
-    const at = this.iso();
     const event = DurableEvent.parse({ ...body, seq, threadId, at });
     this.run("UPDATE threads SET last_seq = ?, updated_at = ? WHERE id = ?", seq, at, threadId);
     this.run(

@@ -130,6 +130,18 @@ const CLOSED = subpaths([...SHARED_TEMP, EXTERNAL_VOLUMES]);
 const CLOSED_RULES = `(deny file-read* ${CLOSED})\n(allow file-read-metadata ${CLOSED})`;
 
 /**
+ * Просьбы к системе сделать что-то за агента (BUG-057). Процессы самого агента остаются в песочнице,
+ * но `open`, Apple Events и «Быстрые команды» запускают программу снаружи: с сетью и доступом к файлам.
+ * Например, `open https://…` отправил бы данные через браузер человека.
+ */
+const ESCAPE_RULES = [
+  "(deny lsopen)",
+  "(deny appleevent-send)",
+  "(deny job-creation)",
+  '(deny mach-lookup (global-name "com.apple.siriactionsd.xpc") (global-name "com.apple.siri.VoiceShortcuts.xpc"))',
+].join("\n");
+
+/**
  * Профиль (порядок важен: в SBPL побеждает последнее совпавшее правило):
  * 1. сеть закрыта (кроме unix-сокетов);
  * 2. чтение содержимого в /Users и $HOME запрещено, метаданные (stat) — можно: иначе ломается разбор путей;
@@ -137,7 +149,8 @@ const CLOSED_RULES = `(deny file-read* ${CLOSED})\n(allow file-read-metadata ${C
  *    и подключённые диски (BUG-024);
  * 3. чтение тулчейнов, рабочей папки и временных папок треда разрешено;
  * 4. запись — только рабочая папка и временные папки треда; `.git` и `.harness` в ней — нет;
- * 5. секреты запрещены последними — их не откроет ни одно разрешение выше.
+ * 5. запуск программ вне песочницы закрыт (BUG-057);
+ * 6. секреты запрещены последними — их не откроет ни одно разрешение выше.
  */
 export function seatbeltProfile(workspace: string, opts: SeatbeltOptions | string = {}): string {
   const o = typeof opts === "string" ? { home: opts } : opts;
@@ -164,6 +177,7 @@ export function seatbeltProfile(workspace: string, opts: SeatbeltOptions | strin
     "(deny file-write*)",
     `(allow file-write* (subpath ${sbString(workspace)}) ${temp} (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/"))`,
     protectedWrites(workspace),
+    ESCAPE_RULES,
     `(deny file-read* file-write* ${secrets})`,
     "",
   ].join("\n");
@@ -201,6 +215,7 @@ export function seatbeltWorkerProfile(workspace: string, opts: WorkerProfileOpti
     "(deny file-write*)",
     `(allow file-write* (subpath ${sbString(workspace)}) (literal "/dev/null"))`,
     protectedWrites(workspace),
+    ESCAPE_RULES,
     `(deny file-read* file-write* ${secrets})`,
     "",
   ].join("\n");
