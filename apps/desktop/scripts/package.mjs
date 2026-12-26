@@ -155,6 +155,7 @@ for (const f of [
   "fetch_whisper.py",
   "pyproject.toml",
   "uv.lock",
+  "bin/docpy", // команда, которую находит which (BUG-050)
 ])
   cpSync(join(repo, "packages/tools/python", f), join(res, "cli/python", f));
 // встроенные навыки docx, xlsx, pptx, pdf (P4-04)

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { docpyEnv, documentsProject } from "./documents.js";
+import { docpyBin, docpyEnv, documentsProject } from "./documents.js";
 import type { Sandbox } from "./sandbox.js";
 import { agentTemp, agentTempEnv } from "./temp.js";
 
@@ -47,7 +47,7 @@ export async function runCommand(opts: CommandOptions): Promise<CommandResult> {
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
     env: {
-      PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+      PATH: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin${opts.documentsEnv ? `:${docpyBin()}` : ""}`,
       HOME: homedir(),
       LANG: "en_US.UTF-8",
       LC_ALL: "en_US.UTF-8",

@@ -7,7 +7,7 @@ description: Создать PDF, объединить, разделить или
 Нужен новый файл .pdf или работа со страницами существующего. Прочитать PDF умеет сам read_file, навык для этого не нужен.
 
 ## Procedure
-Команда `docpy` в bash — это Python с библиотеками reportlab и pypdfium2. Обычный python3 их может не иметь.
+Команда `docpy` в bash — это Python с библиотеками reportlab, pypdfium2 и нашим модулем docs_kit. Всё уже установлено, искать на диске не нужно: сразу запускай `docpy`. В обычном python3 модуля docs_kit нет.
 
 **Новый PDF.** Сохрани скрипт через write_file в `make_pdf.py`, выполни `docpy make_pdf.py`, потом удали скрипт.
 

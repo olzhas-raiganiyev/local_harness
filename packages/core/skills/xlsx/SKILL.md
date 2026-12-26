@@ -7,7 +7,7 @@ description: Создать или исправить таблицу Excel (xlsx
 Нужен новый файл .xlsx или правка существующего. Прочитать xlsx умеет сам read_file, навык для этого не нужен.
 
 ## Procedure
-Команда `docpy` в bash — это Python с библиотекой openpyxl. Обычный python3 её может не иметь.
+Команда `docpy` в bash — это Python с библиотекой openpyxl и нашим модулем docs_kit. Всё уже установлено, искать на диске не нужно: сразу запускай `docpy`. В обычном python3 модуля docs_kit нет.
 
 **Новая книга.** Сохрани скрипт через write_file в `make_book.py`, выполни `docpy make_book.py`, потом удали скрипт.
 

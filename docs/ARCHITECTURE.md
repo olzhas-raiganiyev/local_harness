@@ -154,7 +154,7 @@ LM Studio        Seatbelt /         py-sidecar (uv)     Electron main ⇄ CDP �
 
 | Что | Как |
 |---|---|
-| `docpy` в `bash` | Python из `$HARNESS_HOME/python` с `python-docx`, `openpyxl`, `python-pptx`, `reportlab`, `pypdfium2`. Это функция bash, а не папка в `PATH`: `python3` пользователя не меняется. Окружения нет — подсказка `harness docs install`. Песочница прежняя, окружение открыто только для чтения |
+| `docpy` в `bash` | Python из `$HARNESS_HOME/python` с `python-docx`, `openpyxl`, `python-pptx`, `reportlab`, `pypdfium2`. Это функция bash; в `PATH` добавлена только папка с одним файлом `docpy`, который её вызывает, чтобы команду находил `which` (BUG-050). `python3` пользователя не меняется. Окружения нет — подсказка `harness docs install`. Песочница прежняя, окружение открыто только для чтения |
 | `docs_kit` (`packages/tools/python/docs_kit.py`) | чего не умеют библиотеки: `replace_text` (docx, pptx) — замена с сохранением оформления, даже если текст разбит на куски; `insert_row` (xlsx) — вставка строки со сдвигом формул всей книги; `new_presentation` — 16:9; `pdf_font` — кириллица в PDF; `docpy -m docs_kit diff было стало` — разница текста и потерянные картинки, диаграммы, макросы |
 | `read_file` с `view: true` | до 4 страниц за вызов, `offset` — номер страницы (`view.ts`). PDF рисует `pypdfium2`; Office переводит в PDF LibreOffice (`/Applications`), без него — первая страница через Quick Look с пометкой «вид приблизительный» |
 | Песочница просмотра | копию файла, LibreOffice и отрисовку запускаем в Seatbelt без сети, в отдельной временной папке, которая потом удаляется. Исключение — `qlmanage`: он включает собственную песочницу macOS и внутри нашей не стартует, поэтому получает только копию файла |

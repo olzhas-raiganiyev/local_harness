@@ -1,0 +1,8 @@
+#!/bin/bash
+# Сама команда — функция из окружения (`docpyEnv` в documents.ts). Файл в PATH нужен, чтобы её находили
+# `which`, `xargs` и программы, которые запускают команды без bash (BUG-050).
+if ! declare -F docpy >/dev/null; then
+  echo 'docpy работает только внутри Tulpar AI' >&2
+  exit 127
+fi
+docpy "$@"

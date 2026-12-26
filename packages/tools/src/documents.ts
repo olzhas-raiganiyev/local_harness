@@ -41,7 +41,7 @@ export const shellQuote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 
 /**
  * Команда `docpy` в bash (P4-04): Python с библиотеками документов и модулем `docs_kit`. Функция, а не папка
- * в PATH: `python3` пользователя с его пакетами остаётся прежним.
+ * окружения в PATH: `python3` пользователя с его пакетами остаётся прежним.
  */
 export function docpyEnv(envDir: string): Record<string, string> {
   const python = shellQuote(envPython(envDir));
@@ -51,6 +51,9 @@ export function docpyEnv(envDir: string): Record<string, string> {
       `else echo 'Работа с документами не установлена. Попроси пользователя выполнить в терминале: harness docs install' >&2; return 127; fi; }`,
   };
 }
+
+/** Папка для PATH: в ней один файл `docpy`, чтобы команду находил и `which` (BUG-050). */
+export const docpyBin = () => join(documentsProject(), "bin");
 
 export const lockHash = (project = documentsProject()) =>
   createHash("sha256")
