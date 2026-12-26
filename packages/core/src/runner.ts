@@ -12,16 +12,17 @@ import {
   type ToolSchema,
   validateToolArgs,
 } from "@harness/model";
-import type {
-  AgentMode,
-  ApprovalAction,
-  ApprovalDecision,
-  Item,
-  ItemDelta,
-  Thread,
-  TokenUsage,
-  Turn,
-  TurnMode,
+import {
+  type AgentMode,
+  type ApprovalAction,
+  type ApprovalDecision,
+  fitEffort,
+  type Item,
+  type ItemDelta,
+  type Thread,
+  type TokenUsage,
+  type Turn,
+  type TurnMode,
 } from "@harness/protocol";
 import { alwaysPattern, DEFAULT_OUTPUT_LIMIT, truncateToFit } from "@harness/tools";
 import {
@@ -48,6 +49,7 @@ import {
   memorySchema,
   renderMemoryUpdate,
 } from "./memory.js";
+import type { ActiveModel, Models } from "./models.js";
 import {
   ASK_USER,
   answerText,
@@ -224,6 +226,8 @@ export const THINKING_CUT_NUDGE =
 export interface RunnerOptions {
   store: SessionStore;
   model: ModelClient;
+  /** Какая модель загружена сейчас (D-090). Без него модель, окно и лимит ответа не меняются. */
+  models?: Pick<Models, "resolve">;
   tools: ToolHost;
   /** Замороженный префикс: одинаковый на всех шагах, чтобы работал кэш prefill. */
   systemPrompt: string | ((thread: Thread) => string);
@@ -319,6 +323,9 @@ interface TurnRun {
   usageShownAt: number;
   /** Режим рассуждений на этот ход; нет — сервер решает сам. */
   effort: ReasoningEffort | undefined;
+  /** Окно контекста и лимит ответа модели, на которой идёт ход. */
+  window: number | undefined;
+  maxTokens: number | undefined;
   /** Рассуждение съело весь ответ: следующий шаг — без него. */
   hurry?: boolean;
 }
@@ -444,7 +451,7 @@ export class Runner {
   /** Лимит ответа вместе с запасом на рассуждения. */
   private answerTokens(run: TurnRun, max: number): number {
     const spare = run.effort && !run.hurry ? THINKING_TOKENS[run.effort] : 0;
-    const window = this.opts.contextWindow;
+    const { window } = run;
     return max + (window ? Math.min(spare, Math.floor(window / 4)) : spare);
   }
 
@@ -488,11 +495,15 @@ export class Runner {
     });
   }
 
-  private setContext(threadId: string, used: number): void {
-    const window = this.opts.contextWindow;
+  private setContext({ thread, window }: TurnRun, used: number): void {
     if (!window) return;
-    this.context.set(threadId, { used, window });
-    for (const l of this.contextListeners) l(threadId);
+    this.context.set(thread.id, { used, window });
+    for (const l of this.contextListeners) l(thread.id);
+  }
+
+  /** Работает ли хоть один тред. */
+  get busy(): boolean {
+    return this.workers.size > 0;
   }
 
   isBusy(threadId: string): boolean {
@@ -558,6 +569,8 @@ export class Runner {
       lost: [],
       usageShownAt: 0,
       effort: thread.effort ?? this.opts.reasoningEffort,
+      window: this.opts.contextWindow,
+      maxTokens: this.opts.maxTokens,
     };
     this.active.set(thread.id, run);
     try {
@@ -569,6 +582,8 @@ export class Runner {
         this.nudge(run, "memory", 0);
       for (let step = 1; ; step++) {
         const consumed = this.store.consumeInbox(turn.id, step);
+        // после inbox: если работать не с чем, сообщение человека всё равно останется в чате
+        if (step === 1) await this.syncModel(run);
         const first = consumed.find((i) => i.type === "userMessage");
         // субагент только читает — снимки ему не нужны
         if (step === 1 && first && !thread.parent)
@@ -598,6 +613,32 @@ export class Runner {
       if (run.web && now?.web && !now.archived) this.web?.end(thread.id).catch((e) => this.opts.onError?.(e));
       else if (run.web) this.closePages(thread.id);
     }
+  }
+
+  /**
+   * С какой моделью идёт ход: та, что загружена сейчас, а не та, с которой чат начинали (BUG-048).
+   * Сервер не ответил — решит сам запрос: он повторяется и перед каждой попыткой проверяет модель.
+   */
+  private async syncModel(run: TurnRun): Promise<void> {
+    if (!this.opts.models) return;
+    const { id, model } = run.thread;
+    let now: ActiveModel;
+    try {
+      now = await raceAbort(this.opts.models.resolve(model), run.ac.signal);
+    } catch (e) {
+      if (e instanceof ModelError && e.retryable) return;
+      throw e;
+    }
+    if (now.key !== model) {
+      run.thread = this.store.setThreadModel(id, now.key);
+      // у другой модели свои токены и свой кэш
+      run.calib = undefined;
+      this.calib.delete(id);
+      this.seen.delete(id);
+    }
+    run.window = now.window ?? undefined;
+    run.maxTokens = now.maxTokens;
+    if (run.effort) run.effort = fitEffort(run.effort, now.efforts);
   }
 
   /** Интернет в чате выключили или чат ушёл в архив: страницы закрыть. Идущий ход закроет их сам. */
@@ -744,7 +785,7 @@ export class Runner {
     schemas: ToolSchema[],
     messages: ChatMessage[],
   ): Promise<ChatMessage[]> {
-    const window = this.opts.contextWindow;
+    const { window } = run;
     const cfg = this.opts.compaction;
     if (!window || !cfg) return messages;
     const policy: CompactionPolicy = { ...DEFAULT_COMPACTION, ...(cfg === true ? {} : cfg) };
@@ -858,14 +899,12 @@ export class Runner {
       // а вызывать их запрещает toolChoice.
       ...(schemas.length ? { tools: schemas, toolChoice: last ? "none" : "auto" } : {}),
       ...(run.effort ? { reasoningEffort: run.hurry ? "none" : run.effort } : {}),
-      ...(this.opts.maxTokens !== undefined
-        ? { maxTokens: this.answerTokens(run, this.opts.maxTokens) }
-        : {}),
+      ...(run.maxTokens !== undefined ? { maxTokens: this.answerTokens(run, run.maxTokens) } : {}),
       ...(this.opts.temperature !== undefined ? { temperature: this.opts.temperature } : {}),
     };
 
     const result = await this.streamStep(run, step, req);
-    const window = this.opts.contextWindow;
+    const { window } = run;
     const images = promptImageTokens(req.messages);
     const reported = result.usage?.promptTokens ?? null;
     const promptTokens =
@@ -878,10 +917,7 @@ export class Runner {
       this.calib.set(thread.id, run.calib);
     }
     this.count(run, result, promptTokens ?? undefined);
-    this.setContext(
-      thread.id,
-      (promptTokens ?? estimatePromptTokens(req)) + (result.usage?.completionTokens ?? 0),
-    );
+    this.setContext(run, (promptTokens ?? estimatePromptTokens(req)) + (result.usage?.completionTokens ?? 0));
     const overflow =
       window !== undefined && (promptTokens ?? estimatePromptTokens(req)) > window
         ? new ContextOverflowError(promptTokens ?? estimatePromptTokens(req), window)

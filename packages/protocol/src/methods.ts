@@ -51,6 +51,28 @@ export const MemoryFileView = z.object({
 });
 export type MemoryFileView = z.infer<typeof MemoryFileView>;
 
+/** Модели сервера (0.20.0). */
+export const ModelState = z.object({
+  /** Модель, с которой работает ядро; null — ни одной не загружено или сервер не отвечает. */
+  current: z
+    .object({ key: z.string(), efforts: z.array(ReasoningEffort), effort: ReasoningEffort })
+    .nullable(),
+  models: z.array(
+    z.object({
+      key: z.string(),
+      loaded: z.boolean(),
+      /** Окно контекста загруженной модели, в токенах. */
+      window: z.number().nullable(),
+      sizeBytes: z.number().nullable(),
+    }),
+  ),
+  /** Идёт переключение на эту модель. */
+  loading: z.string().optional(),
+  /** Почему работать не с чем или чем кончилось неудачное переключение. */
+  problem: z.string().optional(),
+});
+export type ModelState = z.infer<typeof ModelState>;
+
 /** Запросы клиент → сервер. */
 export const ClientRequests = {
   "thread/start": {
@@ -155,6 +177,14 @@ export const ClientRequests = {
     params: Empty,
     result: z.object({ key: z.string(), efforts: z.array(ReasoningEffort), effort: ReasoningEffort }),
   },
+  /** Скачанные модели и та, с которой ядро работает сейчас (0.20.0). Спрашивает сервер заново. */
+  "model/list": { params: Empty, result: ModelState },
+  /**
+   * Работать с этой моделью (0.20.0). Если она не загружена, ядро выгрузит нынешнюю и загрузит её —
+   * только по этому запросу человека, сам агент моделей не загружает (BUG-048). Ответ приходит сразу,
+   * конец загрузки — уведомлением model/changed.
+   */
+  "model/use": { params: z.object({ key: z.string().min(1) }), result: ModelState },
   "thread/archive": {
     params: z.object({ threadId: ThreadId }),
     result: Empty,
@@ -243,6 +273,8 @@ export const ServerNotifications = {
   "item/delta": ItemDelta,
   /** Сведения о треде изменились. Приходит всем клиентам, а не только подписанным на тред. */
   "thread/info": z.object({ threadId: ThreadId, info: ThreadInfo }),
+  /** Модель сменили, загрузили или выгрузили (0.20.0). Приходит всем клиентам. */
+  "model/changed": ModelState,
 } as const;
 
 /**

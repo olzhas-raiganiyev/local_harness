@@ -57,6 +57,12 @@ export function App({ store }: { store: HarnessStore }) {
   }, [full]);
   const panel = usePanel();
   useEffect(() => onPanelEvent((e) => e.type === "note" && showInfo(e.text)), []);
+  useEffect(() => {
+    // модель могли сменить в LM Studio, пока окно было не на виду
+    const look = () => void store.refreshModels();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [store]);
   const view = snap.currentId ? snap.views[snap.currentId] : undefined;
   const blocks = useMemo(() => (view ? buildTimeline(view) : []), [view]);
   const changed = changedTurn(blocks);
@@ -128,6 +134,7 @@ export function App({ store }: { store: HarnessStore }) {
       {hidden ? null : (
         <Sidebar
           snap={snap}
+          store={store}
           page={page}
           onPage={setPage}
           onSearch={() => setSearch(true)}
@@ -196,6 +203,10 @@ export function App({ store }: { store: HarnessStore }) {
         {snap.status !== "online" && snap.error ? (
           <div className="offline" role="status">
             {snap.error}
+          </div>
+        ) : snap.models?.problem ? (
+          <div className="offline" role="status">
+            {snap.models.problem}
           </div>
         ) : null}
         {page === "memory" ? <MemoryPage store={store} onOpen={openThread} /> : null}

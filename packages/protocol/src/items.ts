@@ -15,6 +15,17 @@ export type AgentMode = z.infer<typeof AgentMode>;
 export const ReasoningEffort = z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]);
 export type ReasoningEffort = z.infer<typeof ReasoningEffort>;
 
+/**
+ * Режим, который модель умеет: у Qwen4 нет «средних» рассуждений, а чат мог быть начат на Qwen3.8.
+ * Берём ближайший более сильный. Список пуст (сервер не сообщил) или рассуждения выключены — как есть.
+ */
+export function fitEffort(wanted: ReasoningEffort, efforts: readonly ReasoningEffort[]): ReasoningEffort {
+  if (wanted === "none" || efforts.length === 0 || efforts.includes(wanted)) return wanted;
+  const order = ReasoningEffort.options;
+  const known = order.filter((e) => efforts.includes(e));
+  return known.find((e) => order.indexOf(e) > order.indexOf(wanted)) ?? known.at(-1) ?? wanted;
+}
+
 /** git worktree треда (P2-09): своя ветка и папка; основная папка не трогается до «слить». */
 export const Worktree = z.object({
   repo: z.string().startsWith("/"),

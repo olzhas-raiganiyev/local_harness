@@ -1,18 +1,12 @@
-import { APP_NAME, type Thread, type ThreadInfo } from "@harness/protocol";
+import type { Thread, ThreadInfo } from "@harness/protocol";
 import { useMemo, useState } from "react";
 import type { Page } from "./App.js";
-import type { Snapshot } from "./connection.js";
-import { duration, folderOf, groupThreads, modelName, shortFolder, threadTitle, when } from "./format.js";
+import type { HarnessStore, Snapshot } from "./connection.js";
+import { duration, folderOf, groupThreads, shortFolder, threadTitle, when } from "./format.js";
 import { Icon, Spinner } from "./icons.js";
+import { ModelMenu } from "./ModelMenu.js";
 import { applyTheme, savedTheme, type Theme } from "./theme.js";
 import { Dialog, Menu, useNow } from "./ui.js";
-
-const STATUS: Record<Snapshot["status"], string> = {
-  connecting: "подключаюсь…",
-  online: "агент на связи",
-  reconnecting: "связь потеряна, подключаюсь…",
-  error: "ошибка связи",
-};
 
 /** Состояние треда справа от названия: ждёт тебя, работает или когда был. */
 export function ThreadStatus({
@@ -42,6 +36,7 @@ export function ThreadStatus({
 
 export function Sidebar({
   snap,
+  store,
   page,
   onPage,
   onSearch,
@@ -49,6 +44,7 @@ export function Sidebar({
   onHide,
 }: {
   snap: Snapshot;
+  store: HarnessStore;
   page: Page;
   onPage: (p: Page) => void;
   onSearch: () => void;
@@ -58,7 +54,6 @@ export function Sidebar({
   const groups = useMemo(() => groupThreads(snap.threads), [snap.threads]);
   const busy = Object.values(snap.info).some((i) => i.status === "running" || i.status === "queued");
   const now = useNow(true, busy ? 1000 : 60_000);
-  const current = snap.threads.find((t) => t.id === snap.currentId) ?? snap.threads[0];
   const [theme, setTheme] = useState(savedTheme);
   const pick = (t: Theme) => {
     applyTheme(t);
@@ -132,11 +127,7 @@ export function Sidebar({
         ) : null}
       </nav>
       <div className="sidebar-foot">
-        <span className={`dot status-${snap.status}`} />
-        <span className="foot-text" title={snap.error ?? current?.model ?? ""}>
-          <span>{current ? modelName(current.model) : APP_NAME}</span>
-          <span className="muted">{STATUS[snap.status]}</span>
-        </span>
+        <ModelMenu snap={snap} store={store} busy={busy} />
         <Menu
           className="icon-btn"
           label="Тема окна"

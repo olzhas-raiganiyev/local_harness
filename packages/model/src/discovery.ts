@@ -132,3 +132,50 @@ function fromLmStudio(m: LmStudioModel): DiscoveredModel {
 export function pickLoadedLlm(d: Discovery): DiscoveredModel | undefined {
   return d.models.find((m) => m.type === "llm" && m.loaded.length > 0);
 }
+
+async function post(
+  baseUrl: string,
+  path: string,
+  body: unknown,
+  opts: { apiKey?: string; fetch?: typeof fetch },
+): Promise<void> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
+  const url = `${serverOrigin(baseUrl)}${path}`;
+  let res: Response;
+  try {
+    res = await (opts.fetch ?? fetch)(url, { method: "POST", headers, body: JSON.stringify(body) });
+  } catch (e) {
+    throw new ModelError("network", `Сервер недоступен (${url}): ${(e as Error).message}`);
+  }
+  const text = await res.text().catch(() => "");
+  if (!res.ok) throw new ModelError("http", `HTTP ${res.status}: ${errorText(text)}`, { status: res.status });
+}
+
+function errorText(text: string): string {
+  try {
+    const { error } = JSON.parse(text) as { error?: { message?: string } | string };
+    const message = typeof error === "string" ? error : error?.message;
+    if (message) return message;
+  } catch {}
+  return text.slice(0, 300) || "(пустой ответ)";
+}
+
+/** Загрузить модель: POST /api/v1/models/load у LM Studio. Ответ приходит, когда она уже в памяти. */
+export function loadModel(
+  baseUrl: string,
+  model: string,
+  opts: { contextLength?: number; apiKey?: string; fetch?: typeof fetch } = {},
+): Promise<void> {
+  const size = opts.contextLength ? { context_length: opts.contextLength } : {};
+  return post(baseUrl, "/api/v1/models/load", { model, ...size }, opts);
+}
+
+/** Выгрузить экземпляр модели по его id. */
+export function unloadModel(
+  baseUrl: string,
+  instanceId: string,
+  opts: { apiKey?: string; fetch?: typeof fetch } = {},
+): Promise<void> {
+  return post(baseUrl, "/api/v1/models/unload", { instance_id: instanceId }, opts);
+}

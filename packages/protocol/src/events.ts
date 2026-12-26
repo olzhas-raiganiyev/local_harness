@@ -55,6 +55,8 @@ export const DurableEvent = z.discriminatedUnion("type", [
   z.object({ ...durableBase, type: z.literal("thread/webChanged"), on: z.boolean() }),
   /** Режим рассуждений сменили (0.19.0): действует со следующего хода. */
   z.object({ ...durableBase, type: z.literal("thread/effortChanged"), effort: ReasoningEffort }),
+  /** Тред продолжает другая модель (0.20.0): прежняя уже не загружена или человек выбрал другую. */
+  z.object({ ...durableBase, type: z.literal("thread/modelChanged"), model: z.string() }),
   /** История обрезана: элемент `itemId` и всё после него убраны (P2-05, Rewind). */
   z.object({
     ...durableBase,

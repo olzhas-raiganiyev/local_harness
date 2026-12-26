@@ -97,6 +97,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<Daemon> {
     baseUrl: opts.baseUrl,
     ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
     ...(opts.model ? { model: opts.model } : {}),
+    waitForModel: true,
     dbPath: join(opts.home, "state.db"),
     approval: opts.approval ?? "ask-bash",
     requestApproval: approvals.request,

@@ -2,13 +2,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ChatCompletionsClient,
-  discoverModels,
-  effortsOf,
   type ModelClient,
   ModelError,
   type ModelProfile,
   normalizeReasoningEffort,
-  pickLoadedLlm,
   profileFor,
   type ReasoningEffort,
 } from "@harness/model";
@@ -24,6 +21,7 @@ import { Attachments } from "./attachments.js";
 import type { CompactionPolicy } from "./compaction.js";
 import { type DiscoverOptions, readInstructionSource } from "./instructions.js";
 import type { MemoryOptions } from "./memory.js";
+import { ModelNotLoadedError, Models } from "./models.js";
 import type { QuestionHandler } from "./modes.js";
 import type { NudgeOptions } from "./nudges.js";
 import { Runner, type StepInfo } from "./runner.js";
@@ -93,8 +91,10 @@ export interface HarnessOptions {
   apiKey?: string;
   /** Путь к state.db или ":memory:". */
   dbPath: string;
-  /** Ключ модели; без него берётся первая загруженная LLM в LM Studio. */
+  /** Только эта модель (`--model`); без него — та, что загружена в LM Studio, и её можно сменить. */
   model?: string;
+  /** Открыться, даже если модель ещё не загружена или сервер молчит: демон дождётся её сам. */
+  waitForModel?: boolean;
   /** По умолчанию — reasoning.mechanical из профиля модели. */
   reasoningEffort?: ReasoningEffort | "off" | "on";
   maxSteps?: number;
@@ -164,14 +164,16 @@ export interface HarnessOptions {
 export interface Harness {
   store: SessionStore;
   runner: Runner;
-  /** Ключ модели, с которой работаем. */
-  model: string;
-  profile: ModelProfile;
+  /** Ключ модели, с которой работаем сейчас; пусто — ни одной не загружено. */
+  readonly model: string;
+  readonly profile: ModelProfile;
   reasoningEffort: ReasoningEffort;
   /** Режимы рассуждений модели, от слабого к сильному; пусто — не умеет или сервер не сообщил. */
-  efforts: ReasoningEffort[];
+  readonly efforts: ReasoningEffort[];
   /** Окно контекста, с которым работает runner (null — неизвестно, компакция не включится). */
-  contextWindow: number | null;
+  readonly contextWindow: number | null;
+  /** Модели сервера (D-090); нет — клиента модели подменили (тесты). */
+  models?: Models;
   /** git worktree тредов (P2-09). */
   worktrees: Worktrees;
   /** Вложения сообщений (P4-07). */
@@ -181,16 +183,24 @@ export interface Harness {
 
 /** Сборка ядра: клиент модели + инструменты + хранилище + runner. Для CLI, демона и evals. */
 export async function openHarness(opts: HarnessOptions): Promise<Harness> {
-  const model = opts.model ?? (await resolveLoadedModel(opts.baseUrl, opts.apiKey));
-  const server = opts.client ? null : await loadedModel(opts.baseUrl, model, opts.apiKey);
-  const contextWindow = opts.contextWindow ?? server?.contextLength ?? null;
-  const profile = profileFor(model);
+  const auth = opts.apiKey ? { apiKey: opts.apiKey } : {};
+  const models = opts.client
+    ? undefined
+    : new Models({
+        baseUrl: opts.baseUrl,
+        ...auth,
+        ...(opts.model ? { pinned: opts.model } : {}),
+        ...(opts.contextWindow ? { window: opts.contextWindow } : {}),
+        ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+      });
+  if (models) await findModel(models, opts);
+  const modelNow = () => models?.current?.key ?? opts.model ?? "";
   const reasoningEffort = opts.reasoningEffort
     ? normalizeReasoningEffort(opts.reasoningEffort)
-    : profile.reasoning.mechanical;
+    : profileFor(modelNow()).reasoning.mechanical;
   const client =
     opts.client ??
-    new ChatCompletionsClient({ baseUrl: opts.baseUrl, ...(opts.apiKey ? { apiKey: opts.apiKey } : {}) });
+    new ChatCompletionsClient({ baseUrl: opts.baseUrl, ...auth, ...(models ? { guard: models.guard } : {}) });
   const spillDir =
     opts.spillDir ?? (opts.dbPath === ":memory:" ? undefined : join(opts.dbPath, "..", "tool-output"));
   const attachments = new Attachments(
@@ -217,7 +227,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
       ...(spillDir ? { spillDir } : {}),
       attachmentDir: attachments.dir,
       ...(opts.sandbox ? { sandbox: opts.sandbox } : {}),
-      ...(server?.vision !== undefined ? { vision: server.vision } : {}),
+      vision: () => models?.current?.vision,
       ...(opts.dbPath === ":memory:"
         ? {}
         : {
@@ -235,7 +245,8 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
     tools,
     systemPrompt: opts.systemPrompt ?? defaultSystemPrompt,
     reasoningEffort,
-    maxTokens: opts.maxTokens ?? profile.maxOutputTokens,
+    ...(models ? { models } : {}),
+    maxTokens: opts.maxTokens ?? profileFor(modelNow()).maxOutputTokens,
     ...(opts.maxSteps !== undefined ? { maxSteps: opts.maxSteps } : {}),
     ...(opts.requestApproval ? { requestApproval: opts.requestApproval } : {}),
     ...(opts.askUser ? { askUser: opts.askUser } : {}),
@@ -253,14 +264,16 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
                 opts.dbPath === ":memory:"
                   ? join(tmpdir(), "harness-images")
                   : join(opts.dbPath, "..", "images"),
-              vision: server?.vision,
+              get vision() {
+                return models?.current?.vision;
+              },
             },
             ...opts.web,
           },
         }
       : {}),
     ...(opts.onStep ? { onStep: opts.onStep } : {}),
-    ...(contextWindow ? { contextWindow } : {}),
+    ...(opts.contextWindow ? { contextWindow: opts.contextWindow } : {}),
     ...(opts.compaction !== false ? { compaction: opts.compaction ?? true } : {}),
     ...(snapshotOpts ? { snapshots: new Snapshots(snapshotOpts) } : {}),
     ...(opts.instructions !== false
@@ -270,11 +283,20 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
   return {
     store,
     runner,
-    model,
-    profile,
+    ...(models ? { models } : {}),
+    get model() {
+      return modelNow();
+    },
+    get profile() {
+      return profileFor(modelNow());
+    },
     reasoningEffort,
-    efforts: server?.efforts ?? [],
-    contextWindow,
+    get efforts() {
+      return models?.current?.efforts ?? [];
+    },
+    get contextWindow() {
+      return opts.contextWindow ?? models?.current?.window ?? null;
+    },
     attachments,
     worktrees: new Worktrees({
       dir:
@@ -291,42 +313,18 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
   };
 }
 
-/**
- * Окно загруженной модели и видит ли она картинки; null — сервер не ответил. Зрение известно только
- * от LM Studio: другой сервер о нём молчит, и тогда пробуем (vision не задан).
- */
-async function loadedModel(
-  baseUrl: string,
-  model: string,
-  apiKey?: string,
-): Promise<{ contextLength: number | null; vision?: boolean; efforts: ReasoningEffort[] } | null> {
+/** Первая встреча с сервером: демон может подождать модель, команде она нужна сразу. */
+async function findModel(models: Models, opts: HarnessOptions): Promise<void> {
   try {
-    const d = await discoverModels(baseUrl, apiKey ? { apiKey } : {});
-    const m = d.models.find((x) => x.key === model || x.loaded.some((i) => i.id === model));
-    return {
-      contextLength: m?.loaded.find((i) => i.contextLength)?.contextLength ?? null,
-      ...(m && d.source === "lmstudio" ? { vision: m.capabilities.vision } : {}),
-      efforts: effortsOf(m?.capabilities.reasoning?.options ?? []),
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function resolveLoadedModel(baseUrl: string, apiKey?: string): Promise<string> {
-  try {
-    const d = await discoverModels(baseUrl, apiKey ? { apiKey } : {});
-    const loaded = pickLoadedLlm(d);
-    if (loaded) return loaded.key;
-    if (d.source === "openai" && d.models[0]) return d.models[0].key;
-    throw new HarnessConfigError(
-      "В LM Studio нет загруженной LLM. Загрузи модель (lms load <ключ>) или укажи --model.",
-    );
+    await models.resolve();
   } catch (e) {
-    if (e instanceof HarnessConfigError) throw e;
+    if (opts.waitForModel) return;
+    if (e instanceof ModelNotLoadedError) throw new HarnessConfigError(e.message);
+    // модель названа, а сервер молчит: пусть об этом скажет сам запрос, с повторами
+    if (opts.model) return;
     const why = e instanceof ModelError ? `${e.kind}: ${e.message}` : (e as Error).message;
     throw new HarnessConfigError(
-      `Не удалось связаться с моделью по ${baseUrl} (${why}). Проверь, что сервер LM Studio запущен, и задай адрес: HARNESS_BASE_URL или "baseUrl" в ~/.harness/config.json.`,
+      `Не удалось связаться с моделью по ${opts.baseUrl} (${why}). Проверь, что сервер LM Studio запущен, и задай адрес: HARNESS_BASE_URL или "baseUrl" в ~/.harness/config.json.`,
     );
   }
 }

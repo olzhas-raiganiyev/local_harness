@@ -40,7 +40,8 @@ export const PROFILES: readonly ModelProfile[] = [
     contextTarget: 65_536,
     compactAt: 0.6,
     maxOutputTokens: 4096,
-    notes: "MoE ~3B активных, MLX 4-bit, 32 ГБ. Не замерена (не помещается в память). Значения — гипотеза.",
+    notes:
+      "MoE ~3B активных, MLX 4-bit, 32 ГБ. docs/evals/qwen4.md: v1 71/72, v2 35/36, 130–230 ток/с, prefill ~5000 ток/с. Режимы рассуждений на наборах не сравнивали.",
   },
   {
     id: "default",

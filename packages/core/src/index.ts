@@ -33,6 +33,7 @@ export * from "./instructions.js";
 export type { MemoryLedger } from "./ledger-file.js";
 export * from "./memory.js";
 export * from "./memory-scan.js";
+export * from "./models.js";
 export * from "./modes.js";
 export * from "./nudges.js";
 export * from "./runner.js";

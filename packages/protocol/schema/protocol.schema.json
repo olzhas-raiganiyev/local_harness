@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Tulpar AI protocol",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -100,6 +100,24 @@
       },
       "result": {
         "$ref": "#/$defs/ModelInfoResult"
+      },
+      "kind": "request"
+    },
+    "model/list": {
+      "params": {
+        "$ref": "#/$defs/ModelListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelListResult"
+      },
+      "kind": "request"
+    },
+    "model/use": {
+      "params": {
+        "$ref": "#/$defs/ModelUseParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelUseResult"
       },
       "kind": "request"
     },
@@ -237,6 +255,12 @@
     "thread/info": {
       "params": {
         "$ref": "#/$defs/ThreadInfoNotification"
+      },
+      "kind": "notification"
+    },
+    "model/changed": {
+      "params": {
+        "$ref": "#/$defs/ModelUseResult"
       },
       "kind": "notification"
     }
@@ -1787,6 +1811,39 @@
             },
             "type": {
               "type": "string",
+              "const": "thread/modelChanged"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "seq",
+            "threadId",
+            "at",
+            "type",
+            "model"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "threadId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "type": {
+              "type": "string",
               "const": "thread/rewound"
             },
             "itemId": {
@@ -2473,6 +2530,207 @@
         "key",
         "efforts",
         "effort"
+      ]
+    },
+    "ModelListParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "ModelListResult": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "efforts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "minimal",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh"
+                    ]
+                  }
+                },
+                "effort": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "efforts",
+                "effort"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "loaded": {
+                "type": "boolean"
+              },
+              "window": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sizeBytes": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "key",
+              "loaded",
+              "window",
+              "sizeBytes"
+            ]
+          }
+        },
+        "loading": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "current",
+        "models"
+      ]
+    },
+    "ModelUseParams": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "ModelUseResult": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "efforts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "minimal",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh"
+                    ]
+                  }
+                },
+                "effort": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "efforts",
+                "effort"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "loaded": {
+                "type": "boolean"
+              },
+              "window": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "sizeBytes": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "key",
+              "loaded",
+              "window",
+              "sizeBytes"
+            ]
+          }
+        },
+        "loading": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "current",
+        "models"
       ]
     },
     "ThreadArchiveParams": {

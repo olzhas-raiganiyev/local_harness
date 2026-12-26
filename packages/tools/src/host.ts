@@ -79,7 +79,7 @@ export interface ToolHostOptions {
   /** Папка Python-окружения для чтения документов (P4-02); его может ещё не быть. */
   documentsEnv?: string;
   /** Видит ли модель картинки; false — read_file объяснит отказ. По умолчанию — да. */
-  vision?: boolean;
+  vision?: boolean | (() => boolean | undefined);
   /** Программа LibreOffice для просмотра Office-файлов (P4-04); null — не использовать. По умолчанию — ищем сами. */
   soffice?: string | null;
   /** Куда складывать уменьшенные копии картинок (P4-03). По умолчанию — во временной папке. */
@@ -107,9 +107,13 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
   const limit = opts.outputLimit ?? DEFAULT_OUTPUT_LIMIT;
   const bashTimeoutMs = opts.bashTimeoutMs ?? 120_000;
   const useWorker = opts.fileWorker ?? sandbox.kind === "seatbelt";
-  const documents = {
-    ...(opts.documentsEnv ? { documentsEnv: opts.documentsEnv } : {}),
-    ...(opts.vision !== undefined ? { vision: opts.vision } : {}),
+  // модель могут сменить на ходу, поэтому про картинки спрашиваем на каждом вызове
+  const documentsNow = () => {
+    const vision = typeof opts.vision === "function" ? opts.vision() : opts.vision;
+    return {
+      ...(opts.documentsEnv ? { documentsEnv: opts.documentsEnv } : {}),
+      ...(vision !== undefined ? { vision } : {}),
+    };
   };
   const imageDir = opts.imageDir ?? join(tmpdir(), "harness-images");
   const readRoots = [opts.spillDir, opts.attachmentDir].filter((p) => p !== undefined);
@@ -138,6 +142,7 @@ export function createToolHost(opts: ToolHostOptions = {}): ToolHostHandle {
         return { content: describeIssues(def, parsed.error), isError: true, metadata: { invalidArgs: true } };
       }
       let outcome: ToolOutcome;
+      const documents = documentsNow();
       try {
         const view =
           def.name === "read_file" && parsed.data.view === true && isDocument(String(parsed.data.path));

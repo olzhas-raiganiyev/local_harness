@@ -3,6 +3,7 @@ import {
   type ApprovalDecision,
   connectWebSocket,
   type DurableEvent,
+  type ModelState,
   type ReasoningEffort,
   RpcClient,
   type Thread,
@@ -53,12 +54,7 @@ declare global {
 }
 
 /** Модель ядра и её режимы рассуждений (D-087). */
-export interface ModelInfo {
-  key: string;
-  efforts: ReasoningEffort[];
-  /** Режим, если в чате не выбран. */
-  effort: ReasoningEffort;
-}
+export type ModelInfo = NonNullable<ModelState["current"]>;
 
 export type Status = "connecting" | "online" | "reconnecting" | "error";
 
@@ -66,6 +62,8 @@ export interface Snapshot {
   status: Status;
   error: string | null;
   model: ModelInfo | null;
+  /** Скачанные модели, идёт ли переключение и почему модели нет (D-090); null — ещё не знаем. */
+  models: ModelState | null;
   threads: Thread[];
   /** Что сейчас с каждым тредом: статус, подпись, заполнение контекста. */
   info: Record<string, ThreadInfo>;
@@ -95,6 +93,7 @@ export class HarnessStore {
     status: "connecting",
     error: null,
     model: null,
+    models: null,
     threads: [],
     info: {},
     currentId: null,
@@ -164,6 +163,7 @@ export class HarnessStore {
       // чужой тред ожил или закончил — меняется порядок списка
       if (was !== info.status) void this.refreshThreads();
     });
+    client.onNotification("model/changed", (m) => this.setModels(m));
     client.onServerRequest("approval/request", (req) => this.onApproval(req));
     client.onServerRequest("question/ask", (req) => this.onQuestion(req));
     client.onClose(() => {
@@ -176,14 +176,27 @@ export class HarnessStore {
       void this.start();
     });
     this.client = client;
-    const [list, model] = await Promise.all([
-      client.request("thread/list", {}),
-      // без режимов рассуждений окно работает как прежде
-      client.request("model/info", {}).catch(() => null),
-    ]);
-    this.set({ status: "online", error: null, model, threads: list.threads, info: list.info ?? {} });
+    const list = await client.request("thread/list", {});
+    this.set({ status: "online", error: null, threads: list.threads, info: list.info ?? {} });
+    // не ждём: сервер модели может долго молчать, а чаты читать уже можно
+    void this.refreshModels();
     // догоняем открытые треды по replay
     for (const id of Object.keys(this.snap.views)) await this.sync(id);
+  }
+
+  private setModels(models: ModelState): void {
+    this.set({ models, model: models.current });
+  }
+
+  /** Что загружено сейчас: модель могли сменить в самом LM Studio. */
+  refreshModels = async (): Promise<void> => {
+    const models = await this.client?.request("model/list", {}).catch(() => null);
+    if (models) this.setModels(models);
+  };
+
+  /** Работать с этой моделью (D-090); не загружена — ядро выгрузит нынешнюю и загрузит её. */
+  async switchModel(key: string): Promise<void> {
+    this.setModels(await this.need().request("model/use", { key }));
   }
 
   private onEvent(e: DurableEvent): void {

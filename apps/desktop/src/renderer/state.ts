@@ -101,6 +101,9 @@ export function applyEvent(v: ThreadView, e: DurableEvent): ThreadView {
     case "thread/effortChanged":
       next.thread = { ...v.thread, effort: e.effort };
       break;
+    case "thread/modelChanged":
+      next.thread = { ...v.thread, model: e.model };
+      break;
     case "thread/webChanged":
       next.thread = { ...v.thread, web: e.on };
       break;

@@ -1,4 +1,4 @@
-import type { Item, ThreadInfo, TokenUsage } from "@harness/protocol";
+import { fitEffort, type Item, type ThreadInfo, type TokenUsage } from "@harness/protocol";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnsweredQuestion, ApprovalPanel, QuestionPanel } from "./Ask.js";
 import { browserBridge, type PageInfo } from "./browser.js";
@@ -177,7 +177,7 @@ export function Chat({
             thinking={
               model && {
                 efforts: model.efforts,
-                effort: view.thread.effort ?? model.effort,
+                effort: fitEffort(view.thread.effort ?? model.effort, model.efforts),
                 onChange: (e) => {
                   store
                     .setEffort(e)

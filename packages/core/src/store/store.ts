@@ -270,6 +270,16 @@ export class SessionStore {
     return this.requireThread(threadId);
   }
 
+  /** Тред продолжает другая модель (D-090). */
+  setThreadModel(threadId: string, model: string): Thread {
+    this.requireThread(threadId);
+    this.tx(() => {
+      this.run("UPDATE threads SET model = ?, updated_at = ? WHERE id = ?", model, this.iso(), threadId);
+      this.append(threadId, { type: "thread/modelChanged", model });
+    });
+    return this.requireThread(threadId);
+  }
+
   getThread(threadId: string): Thread | undefined {
     const row = this.stmt("SELECT * FROM threads WHERE id = ?").get(threadId) as ThreadRow | undefined;
     return row && toThread(row);

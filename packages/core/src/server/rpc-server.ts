@@ -9,6 +9,7 @@ import {
   isClientMethod,
   type MemoryFileView,
   type MemoryLogEntry,
+  type ModelState,
   parseClientParams,
   type ServerParams,
   ServerRequests,
@@ -247,6 +248,10 @@ export class RpcServer {
     approvals.onChange(changed);
     questions.onChange(changed);
     this.offs.push(harness.runner.onContext(changed));
+    const models = harness.models?.onChange(() => {
+      for (const c of this.connections) c.notify("model/changed", this.modelState());
+    });
+    if (models) this.offs.push(models);
     this.offs.push(
       harness.store.subscribe((e) => {
         if (e.type.startsWith("turn/")) changed(e.threadId);
@@ -366,6 +371,11 @@ export class RpcServer {
     const r = parseClientParams(method, raw);
     if (!r.ok) throw new RpcError(ErrorCode.InvalidParams, r.error);
     return r.value;
+  }
+
+  private modelState(): ModelState {
+    const { models, model: key, efforts, reasoningEffort: effort } = this.h;
+    return models?.state(effort) ?? { current: { key, efforts, effort }, models: [] };
   }
 
   private thread(threadId: string) {
@@ -587,6 +597,21 @@ export class RpcServer {
       }
       case "model/info":
         return { key: this.h.model, efforts: this.h.efforts, effort: this.h.reasoningEffort };
+      case "model/list": {
+        // не отвечает или пусто — это не ошибка запроса: причина в `problem`
+        if (!this.h.models?.switching) await this.h.models?.resolve().catch(() => {});
+        return this.modelState();
+      }
+      case "model/use": {
+        const p = this.params(method, raw);
+        if (runner.busy)
+          throw new RpcError(
+            ErrorCode.InvalidRequest,
+            "Агент сейчас работает. Дождись конца хода или останови его, потом меняй модель",
+          );
+        this.attempt(() => this.h.models?.use(p.key));
+        return this.modelState();
+      }
       case "thread/archive": {
         const p = this.params(method, raw);
         this.thread(p.threadId);

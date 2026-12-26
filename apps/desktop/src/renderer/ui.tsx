@@ -160,6 +160,7 @@ export function Menu({
   align = "left",
   up = false,
   disabled = false,
+  onOpen,
   children,
 }: {
   className: string;
@@ -170,6 +171,8 @@ export function Menu({
   align?: "left" | "right";
   up?: boolean;
   disabled?: boolean;
+  /** Список открывают: можно обновить то, что в нём. */
+  onOpen?: () => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -213,7 +216,10 @@ export function Menu({
         {...(label ? { "aria-label": label } : {})}
         {...(title ? { title } : {})}
         disabled={disabled}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (!open) onOpen?.();
+          setOpen(!open);
+        }}
       >
         {children}
       </button>

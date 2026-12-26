@@ -29,6 +29,11 @@ export interface ChatCompletionsOptions {
   /** База экспоненциальной задержки между повторами, мс. По умолчанию 500. */
   retryBaseMs?: number;
   fetch?: typeof fetch;
+  /**
+   * Проверка перед каждой попыткой: возвращает id модели для запроса или бросает ошибку, и тогда
+   * запроса не будет. Нужна там, где сервер сам загружает модель по запросу (BUG-048).
+   */
+  guard?: (model: string, signal?: AbortSignal) => Promise<string>;
 }
 
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
@@ -139,6 +144,7 @@ export class ChatCompletionsClient implements ModelClient {
   private readonly maxRetries: number;
   private readonly retryBaseMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly guard: ChatCompletionsOptions["guard"];
 
   constructor(opts: ChatCompletionsOptions) {
     this.url = `${opts.baseUrl.replace(/\/+$/, "")}/chat/completions`;
@@ -147,6 +153,7 @@ export class ChatCompletionsClient implements ModelClient {
     this.maxRetries = opts.maxRetries ?? 4;
     this.retryBaseMs = opts.retryBaseMs ?? 500;
     this.fetchImpl = opts.fetch ?? patientFetch(this.timeoutMs);
+    this.guard = opts.guard;
   }
 
   async chat(req: ChatRequest, opts: CallOptions = {}): Promise<ChatResult> {
@@ -253,7 +260,6 @@ export class ChatCompletionsClient implements ModelClient {
 
   /** Соединение с повторами: только до получения успешных заголовков ответа. */
   private async connect(req: ChatRequest, signal?: AbortSignal): Promise<Response> {
-    const body = JSON.stringify(toWireRequest(req));
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
 
@@ -263,6 +269,17 @@ export class ChatCompletionsClient implements ModelClient {
         const delay = Math.min(this.retryBaseMs * 2 ** (attempt - 1), 8000) * (0.5 + Math.random() / 2);
         await sleep(delay, signal);
       }
+      let model = req.model;
+      try {
+        // перед каждой попыткой: пока ждали повтора, модель могли выгрузить
+        if (this.guard) model = await this.guard(req.model, signal);
+      } catch (e) {
+        if (signal?.aborted) throw new ModelError("aborted", "Запрос отменён");
+        if (!(e instanceof ModelError && e.retryable)) throw e;
+        lastError = e;
+        continue;
+      }
+      const body = JSON.stringify(toWireRequest({ ...req, model }));
       const timeout = AbortSignal.timeout(this.timeoutMs);
       const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
       try {
