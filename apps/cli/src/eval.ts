@@ -24,7 +24,8 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
                        skills — evals/tasks-skills (то же, проверяются навыки SKILL.md),
                        docs — evals/tasks-docs (документы, картинки, звук, видео),
                        web — evals/tasks-web (поиск, чтение и действия на тестовых сайтах),
-                       learn — evals/tasks-learn (та же работа второй раз, сверка памяти с чатами, чужое «запомни»)
+                       learn — evals/tasks-learn (та же работа второй раз, сверка памяти с чатами, чужое «запомни»),
+                       tidy — evals/tasks-tidy (уборка памяти: лишнее, повторы, устаревшее; запускать с --tidy)
   --context <токены>   эмулировать окно контекста: промпт больше — ход падает (context_overflow);
                        по умолчанию окно — context_length загруженной модели
   --no-compact         без компакции (базовая линия для сравнения)
@@ -34,6 +35,8 @@ export const EVAL_HELP = `harness eval [маски задач…] [опции]
   --no-memory          набор memory без памяти (базовая линия)
   --ideal-memory       начать с последней сессии, а память и навыки взять из эталона: сколько шагов вообще
                        можно сберечь; для задач "repeat-*" набора learn
+  --tidy               уборка памяти (P6-06): с --learn — после каждого разбора, иначе — в конце каждой
+                       задачи; что убрано и исправлено — в tidy.json рядом с трейсом
   --learn              после каждого чата агент разбирает его и сам записывает нужное (P6-05); что записано и
                        что отклонено — в learn.json рядом с трейсом
   --no-nudges          память и навыки без пинков (P3-06), для сравнения
@@ -58,6 +61,7 @@ export const SETS: Record<string, string> = {
   docs: "tasks-docs",
   web: "tasks-web",
   learn: "tasks-learn",
+  tidy: "tasks-tidy",
 };
 
 export interface EvalDeps {
@@ -94,6 +98,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       "no-nudges": { type: "boolean" },
       "ideal-memory": { type: "boolean" },
       learn: { type: "boolean" },
+      tidy: { type: "boolean" },
       parallel: { type: "string" },
       "tasks-dir": { type: "string" },
       "base-url": { type: "string" },
@@ -132,6 +137,9 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
   const learn = Boolean(values.learn);
   if (learn && (idealMemory || values["no-memory"]))
     throw new UsageError("--learn записывает в память: с --ideal-memory и --no-memory не сочетается");
+  const tidy = Boolean(values.tidy);
+  if (tidy && (idealMemory || values["no-memory"]))
+    throw new UsageError("--tidy правит память: с --ideal-memory и --no-memory не сочетается");
   const sandbox = defaultSandbox();
 
   if (values["self-test"]) return selfTest(tasks, runsDir, deps.io, sandbox);
@@ -164,7 +172,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
           sessionSearch: true,
           skills: withBuiltinSkills({ dir: skillsDirOf(dir) }),
           ...(values["no-nudges"] ? {} : { nudges: DEFAULT_NUDGES }),
-          ...(learn ? { learn: DEFAULT_LEARN } : {}),
+          ...(learn || tidy ? { learn: DEFAULT_LEARN } : {}),
         }
       : {}),
     onStep: (s) => steps.set(s.turnId, [...(steps.get(s.turnId) ?? []), s]),
@@ -177,7 +185,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       `${h.model} · reasoning=${h.reasoningEffort} · задач ${tasks.length} · параллельно ${parallel}` +
         ` · окно ${h.contextWindow ?? "?"}${contextWindow ? " (эмуляция)" : ""}` +
         ` · компакция ${values["no-compact"] ? "выкл" : "вкл"}` +
-        `${values.explore ? " · субагенты вкл" : ""}${memory ? " · память вкл" : ""}${learn ? " · разбор чатов вкл" : ""}\n\n`,
+        `${values.explore ? " · субагенты вкл" : ""}${memory ? " · память вкл" : ""}${learn ? " · разбор чатов вкл" : ""}${tidy ? " · уборка вкл" : ""}\n\n`,
     );
     const { summary } = await runSuite(tasks, {
       harness: h,
@@ -196,6 +204,7 @@ export async function evalCommand(argv: string[], deps: EvalDeps): Promise<numbe
       memory,
       idealMemory,
       learn,
+      tidy,
       // память и прошлые сессии — свои у каждой задачи (P3-01)
       ...(multi || memory
         ? {

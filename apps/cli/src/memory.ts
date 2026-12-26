@@ -19,6 +19,7 @@ const ACTIONS: Record<MemoryLedgerEntry["action"], string> = {
   external: "правка вручную",
   revert: "откат",
   undo: "отмена",
+  archive: "в архив",
 };
 
 function describe(e: MemoryLedgerEntry): string {
@@ -69,7 +70,7 @@ export async function memoryCommand(argv: string[], deps: { io: Io; env: Env }):
       if (!log.length) io.out("Журнал памяти пуст.\n");
       for (const e of log)
         io.out(
-          `${String(e.id).padStart(4)}  ${new Date(e.at).toLocaleString("ru-RU")}  ${basename(e.path)}  ${ACTIONS[e.action]} ${describe(e)}${e.threadId ? `  [${e.threadId}]` : ""}${e.quote ? `\n      из слов: «${e.quote.replace(/\s+/g, " ").slice(0, 200)}»` : ""}\n`,
+          `${String(e.id).padStart(4)}  ${new Date(e.at).toLocaleString("ru-RU")}  ${basename(e.path)}  ${ACTIONS[e.action]} ${describe(e)}${e.threadId ? `  [${e.threadId}]` : ""}${e.quote ? `\n      из слов: «${e.quote.replace(/\s+/g, " ").slice(0, 200)}»` : ""}${e.why ? `\n      уборка: ${e.why}` : ""}\n`,
         );
       return 0;
     }

@@ -1,6 +1,6 @@
 import type { Item, MemoryLogEntry } from "@harness/protocol";
 import { describe, expect, it } from "vitest";
-import { fill, isNew, learnLine, logRow, memoryCard, usedChars } from "./memory.js";
+import { fill, isNew, learnLine, logRow, memoryCard, tidyLine, usedChars } from "./memory.js";
 
 type ToolCall = Extract<Item, { type: "toolCall" }>;
 const tool = (name: string, args: unknown, extra: Partial<ToolCall> = {}): ToolCall => ({
@@ -108,6 +108,39 @@ describe("журнал", () => {
     const now = { threadId: "t", title: "Отчёт" };
     expect(learnLine({ now, waiting: 0 })).toBe("Сейчас разбирает чат «Отчёт».");
     expect(learnLine({ now, waiting: 1 })).toBe("Сейчас разбирает чат «Отчёт», потом ещё 1 чат.");
+  });
+
+  it("уборка: причина в журнале, архив можно вернуть, правки уборки — новые", () => {
+    const e = entry({ action: "remove", before: "Сборка падает", why: "касалось только одной задачи" });
+    expect(logRow(e)).toMatchObject({ what: "удалено", why: "касалось только одной задачи", canUndo: true });
+    expect(isNew(e, null)).toBe(true);
+    expect(isNew(entry({ action: "remove" }), null)).toBe(false);
+    // одни и те же слова человека дважды не показываем
+    const quote = "Мы переехали на Гоголя 5. Напиши объявление.";
+    expect(logRow(entry({ quote, why: "изменилось: «Мы переехали на Гоголя 5.»" })).quote).toBeUndefined();
+    expect(logRow(entry({ quote, why: "изменилось: «Офис на Гоголя 5»" })).quote).toBe(quote);
+    expect(logRow(entry({ kind: "skill", name: "rel", action: "archive" }))).toMatchObject({
+      what: "в архив",
+      canUndo: true,
+    });
+  });
+
+  it("строка об уборке: до первой её нет, потом — чем кончилась и когда следующая", () => {
+    const tidied = {
+      at: "2026-12-26T12:00:00.000Z",
+      removed: 0,
+      changed: 0,
+      archived: 0,
+      files: 0,
+      bytes: 0,
+    };
+    expect(tidyLine({ waiting: 0 })).toBeNull();
+    expect(tidyLine({ waiting: 0, tidied, tidying: true })).toBe("Сейчас прибирает память.");
+    expect(tidyLine({ waiting: 0, tidied })).toBe("Уборка 26 декабря: всё на месте. Следующая — 2 января.");
+    const much = { ...tidied, removed: 3, changed: 1, archived: 2, files: 12, bytes: 3_440_000 };
+    expect(tidyLine({ waiting: 0, tidied: much })).toBe(
+      "Уборка 26 декабря: убрано записей — 3, исправлено записей — 1, навыков в архив — 2, старых файлов удалено — 12 (3,4 МБ). Следующая — 2 января.",
+    );
   });
 
   it("счётчик символов как в ядре: без заголовков, пустых строк и маркеров", () => {

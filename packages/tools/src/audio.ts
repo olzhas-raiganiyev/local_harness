@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { documentsProject, envPython, PAGE_CHARS, shellQuote, wrapLine } from "./documents.js";
@@ -195,7 +195,11 @@ export async function transcript(
 /** Ответ из файла, а если его нет — от make; сохраняется целиком или никак. */
 export async function stored<T>(file: string, make: () => Promise<T>): Promise<T> {
   try {
-    return JSON.parse(await readFile(file, "utf8")) as T;
+    const ready = JSON.parse(await readFile(file, "utf8")) as T;
+    // по этой дате уборка узнаёт, что расшифровка ещё нужна
+    const now = new Date();
+    await utimes(file, now, now).catch(() => {});
+    return ready;
   } catch {
     // ещё не готово
   }

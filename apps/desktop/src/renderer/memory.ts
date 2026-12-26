@@ -44,6 +44,7 @@ const ACTION: Record<MemoryLogEntry["action"], string> = {
   external: "файл изменён вне приложения",
   revert: "откат",
   undo: "отмена",
+  archive: "в архив",
 };
 
 export interface LogRow {
@@ -57,6 +58,8 @@ export interface LogRow {
   threadId?: string;
   /** Слова человека, из которых агент сделал запись, разбирая чат (P6-05). */
   quote?: string;
+  /** Почему запись изменила еженедельная уборка (P6-06). */
+  why?: string;
   undone: boolean;
   /** Можно отменить одну эту правку. */
   canUndo: boolean;
@@ -81,12 +84,19 @@ export function logRow(e: MemoryLogEntry): LogRow {
     ...(e.after ? { after: e.after } : {}),
     origin: e.source === "agent" ? (e.threadTitle ?? "агент") : e.source === "user" ? "вы" : "вне приложения",
     ...(e.threadId ? { threadId: e.threadId } : {}),
-    ...(e.quote ? { quote: short(e.quote) } : {}),
+    // уборка уже привела эти же слова как причину
+    ...(e.quote && !cites(e.why, e.quote) ? { quote: short(e.quote) } : {}),
+    ...(e.why ? { why: short(e.why) } : {}),
     undone: e.undone,
-    canUndo: !e.undone && ["add", "replace", "remove"].includes(e.action),
+    canUndo: !e.undone && ["add", "replace", "remove", "archive"].includes(e.action),
     canRevert: e.kind !== "skill",
   };
 }
+
+const cites = (why: string | undefined, quote: string): boolean => {
+  const cited = /^изменилось: «(.+?)…?»$/.exec(why ?? "")?.[1];
+  return cited !== undefined && quote.includes(cited);
+};
 
 const MAX_QUOTE = 220;
 function short(text: string): string {
@@ -96,10 +106,10 @@ function short(text: string): string {
 
 /**
  * Записи, которых человек ещё не видел: `seen` — последняя правка прошлого захода. Первый заход: журнал
- * вёлся и раньше, поэтому новыми считаем только записи из разбора чатов.
+ * вёлся и раньше, поэтому новыми считаем только записи из разбора чатов и уборки.
  */
 export const isNew = (e: MemoryLogEntry, seen: number | null): boolean =>
-  e.source === "agent" && !e.undone && (seen === null ? e.quote !== undefined : e.id > seen);
+  e.source === "agent" && !e.undone && (seen === null ? (e.quote ?? e.why) !== undefined : e.id > seen);
 
 /** Строка о разборе чатов под заголовком страницы. */
 export function learnLine(s: LearnState): string {
@@ -108,6 +118,26 @@ export function learnLine(s: LearnState): string {
   return s.waiting
     ? `Ждут разбора: ${waiting}. Разбор начнётся, когда модель освободится.`
     : "Все чаты разобраны.";
+}
+
+const WEEK = 7 * 24 * 60 * 60_000;
+const day = (ms: number) => new Date(ms).toLocaleDateString("ru", { day: "numeric", month: "long" });
+const size = (bytes: number) =>
+  bytes < 1_000_000 ? "меньше 1 МБ" : `${(Math.round(bytes / 100_000) / 10).toLocaleString("ru")} МБ`;
+
+/** Строка об уборке: идёт сейчас или чем кончилась и когда следующая. До первой сказать нечего. */
+export function tidyLine(s: LearnState): string | null {
+  if (s.tidying) return "Сейчас прибирает память.";
+  const t = s.tidied;
+  if (!t) return null;
+  const done = [
+    t.removed ? `убрано записей — ${t.removed}` : "",
+    t.changed ? `исправлено записей — ${t.changed}` : "",
+    t.archived ? `навыков в архив — ${t.archived}` : "",
+    t.files ? `старых файлов удалено — ${t.files} (${size(t.bytes)})` : "",
+  ].filter(Boolean);
+  const at = Date.parse(t.at);
+  return `Уборка ${day(at)}: ${done.join(", ") || "всё на месте"}. Следующая — ${day(at + WEEK)}.`;
 }
 
 /** Сколько символов займут записи (как считает ядро): без пустых строк, заголовков и маркеров. */

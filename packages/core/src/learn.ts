@@ -1,7 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type ChatMessage, type ModelClient, ModelError, type ReasoningEffort } from "@harness/model";
-import { fitEffort, type Item, LEARN_TOOL, type LearnState, type Thread } from "@harness/protocol";
+import {
+  fitEffort,
+  type Item,
+  LEARN_TOOL,
+  type LearnState,
+  type Thread,
+  TIDY_TOOL,
+  type TidySummary,
+} from "@harness/protocol";
 import type { Journal } from "./journal.js";
 import { asksAgent, type Recipe, recipeOf } from "./learn-commands.js";
 import {
@@ -20,6 +28,8 @@ import type { MemoryOrigin, MemoryStore, MemoryTarget } from "./memory.js";
 import { type ActiveModel, ModelNotLoadedError, type Models } from "./models.js";
 import type { SkillStore } from "./skills.js";
 import type { SessionStore } from "./store/store.js";
+import { emptyTidy, TIDY_EVERY, type TidyOptions, type TidyReport, tidyMemory, tidySkills } from "./tidy.js";
+import { KEEP_FILES, tidyFiles } from "./tidy-files.js";
 import { hasWebText } from "./web-guard.js";
 
 /**
@@ -54,6 +64,8 @@ const CHECK_MS = 30_000;
 /** Сервер не ответил: в следующий раз не раньше. */
 const RETRY_MS = 10 * 60_000;
 const MAX_FAILS = 3;
+/** С какого дня считать неделю до первой уборки. */
+const TIDY_SINCE = "tidySince";
 const MAX_TOKENS = 1_500;
 const THINKING: Partial<Record<ReasoningEffort, number>> = { minimal: 2_048, low: 4_096, medium: 8_192 };
 /** Слов человека в одном запросе: чат длиннее разбирается частями. */
@@ -130,6 +142,8 @@ export interface LearnerOptions extends LearnOptions {
   model: () => string;
   effort?: ReasoningEffort | undefined;
   journal?: Journal | undefined;
+  /** Папка базы: рядом с ней уборка чистит старые копии. Нет — база в памяти, чистить нечего. */
+  home?: string | undefined;
   onError?: (e: unknown) => void;
   now?: () => Date;
 }
@@ -141,11 +155,14 @@ export class Learner {
   private readonly offs: Array<() => void> = [];
   private waiting: (threadId: string) => boolean = () => false;
   private timer: NodeJS.Timeout | undefined;
-  private work: { threadId: string; ac: AbortController; done: Promise<void> } | undefined;
+  /** Без `threadId` — уборка. */
+  private work: { threadId?: string; ac: AbortController; done: Promise<void> } | undefined;
   private lastUse = 0;
   private notBefore = 0;
   /** На каких чатах разбор падает: после третьего раза ждут перезапуска, очередь идёт дальше. */
   private readonly fails = new Map<string, number>();
+  /** Что уборка уже успела: её могут прервать, тогда она продолжится потом. */
+  private tidying = emptyTidy();
 
   constructor(o: LearnerOptions) {
     this.o = o;
@@ -157,6 +174,9 @@ export class Learner {
     if (this.timer) return;
     this.waiting = waiting;
     this.lastUse = this.now().getTime();
+    // первая уборка — через неделю: свежие записи перепроверять рано
+    if (this.o.store.note(TIDY_SINCE) === undefined)
+      this.o.store.setNote(TIDY_SINCE, this.now().toISOString());
     this.timer = setInterval(() => void this.check(), CHECK_MS);
     this.timer.unref();
     this.offs.push(
@@ -200,10 +220,12 @@ export class Learner {
     return {
       waiting: this.o.store.unlearned().filter((c) => c.threadId !== id).length,
       ...(thread ? { now: { threadId: thread.id, title: thread.title } } : {}),
+      ...(this.work && id === undefined ? { tidying: true } : {}),
+      ...lastTidy(this.o.store),
     };
   }
 
-  /** Разобрать всё, чему пора, если модель свободна. */
+  /** Разобрать всё, чему пора, если модель свободна; раз в неделю после этого — уборка. */
   async check(): Promise<void> {
     while (this.timer && !this.work) {
       const now = this.now().getTime();
@@ -213,10 +235,12 @@ export class Learner {
         .unlearned()
         .filter((c) => (this.fails.get(c.threadId) ?? 0) < MAX_FAILS)
         .find((c) => c.archived || now - Date.parse(c.endedAt) >= this.o.afterMs);
-      if (!next) return;
+      if (!next && ((this.fails.get(TIDY_TOOL) ?? 0) >= MAX_FAILS || !this.tidyDue(now))) return;
       const ac = new AbortController();
-      const done = this.attempt(next.threadId, ac.signal);
-      this.work = { threadId: next.threadId, ac, done };
+      const done = next
+        ? this.attempt(next.threadId, () => this.review(next.threadId, ac.signal), ac.signal)
+        : this.attempt(TIDY_TOOL, () => this.tidy(ac.signal), ac.signal);
+      this.work = { ...(next ? { threadId: next.threadId } : {}), ac, done };
       this.changed();
       await done;
       this.work = undefined;
@@ -224,9 +248,9 @@ export class Learner {
     }
   }
 
-  private async attempt(threadId: string, signal: AbortSignal): Promise<void> {
+  private async attempt(key: string, run: () => Promise<unknown>, signal: AbortSignal): Promise<void> {
     try {
-      await this.review(threadId, signal);
+      await run();
     } catch (e) {
       if (signal.aborted) return;
       // модель не загружена или сервер молчит — обычное дело: ждём, чат не виноват
@@ -234,9 +258,69 @@ export class Learner {
         this.notBefore = this.now().getTime() + RETRY_MS;
         return;
       }
-      this.fails.set(threadId, (this.fails.get(threadId) ?? 0) + 1);
+      this.fails.set(key, (this.fails.get(key) ?? 0) + 1);
       if (!(e instanceof ModelError)) this.o.onError?.(e);
     }
+  }
+
+  private tidyDue(now: number): boolean {
+    const last = lastTidy(this.o.store).tidied?.at ?? this.o.store.note(TIDY_SINCE);
+    return last !== undefined && now - Date.parse(last) >= TIDY_EVERY;
+  }
+
+  /** Уборка (P6-06): старые копии файлов, навыки без дела, повторы и устаревшее в памяти. */
+  async tidy(signal?: AbortSignal): Promise<TidyReport> {
+    const { store, memory, skills, home, journal } = this.o;
+    const started = performance.now();
+    const report = this.tidying;
+    const now = this.now();
+    if (home) {
+      const inUse = store.filesInUse(new Date(now.getTime() - KEEP_FILES).toISOString());
+      const gone = await tidyFiles(home, now, inUse);
+      report.files += gone.files;
+      report.bytes += gone.bytes;
+    }
+    let model: Awaited<ReturnType<Learner["ready"]>> | undefined;
+    const ask: TidyOptions["ask"] = async (system, user, maxTokens) => {
+      signal?.throwIfAborted();
+      model ??= await this.ready(this.o.models);
+      const messages: ChatMessage[] = [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ];
+      return this.chat(undefined, model, messages, signal, maxTokens);
+    };
+    const o: TidyOptions = { store, memory, skills, now, ask };
+    tidySkills(o, report);
+    await tidyMemory(o, report);
+    signal?.throwIfAborted();
+    this.tidying = emptyTidy();
+    const summary: TidySummary = {
+      at: now.toISOString(),
+      removed: report.removed.length,
+      changed: report.changed.length,
+      archived: report.archived.length,
+      files: report.files,
+      bytes: report.bytes,
+    };
+    store.setNote(TIDY_TOOL, JSON.stringify(summary));
+    journal?.write(
+      {
+        kind: "tool",
+        tool: TIDY_TOOL,
+        ok: true,
+        ms: Math.round(performance.now() - started),
+        text: `убрано ${summary.removed}, исправлено ${summary.changed}, в архив ${summary.archived}, старых файлов ${summary.files}`,
+      },
+      {
+        output: [
+          ...report.removed.map((r) => `убрано (${r.why}): ${r.text}`),
+          ...report.changed.map((r) => `исправлено (${r.why}): ${r.was} → ${r.text}`),
+          ...report.archived.map((name) => `навык в архив: ${name}`),
+        ].join("\n"),
+      },
+    );
+    return report;
   }
 
   /** Разобрать новые сообщения чата. Прервали или модель не ответила — чат останется неразобранным. */
@@ -581,7 +665,7 @@ export class Learner {
     signal: AbortSignal | undefined,
   ): Promise<Plan> {
     for (let attempt = 1; ; attempt++) {
-      const content = await this.chat(thread, model, messages, signal);
+      const content = await this.chat(thread.id, model, messages, signal);
       const plan = parsePlan(content);
       if (plan) {
         messages.push({ role: "assistant", content });
@@ -605,7 +689,7 @@ export class Learner {
     signal: AbortSignal | undefined,
   ): Promise<string> {
     const content = await this.chat(
-      thread,
+      thread.id,
       model,
       [
         { role: "system", content: SAME },
@@ -627,7 +711,7 @@ export class Learner {
   ): Promise<string> {
     const said = [...new Set(facts.flatMap((f) => f.from.map((s) => s.text)))].join("\n");
     const content = await this.chat(
-      thread,
+      thread.id,
       model,
       [
         { role: "system", content: MERGE },
@@ -638,20 +722,27 @@ export class Learner {
     return withoutPast(content.trim().split("\n")[0] ?? "");
   }
 
+  /** `threadId` нет — это уборка: она не об одном чате. */
   private async chat(
-    thread: Thread,
+    threadId: string | undefined,
     model: { key: string; effort?: ReasoningEffort },
     messages: ChatMessage[],
     signal: AbortSignal | undefined,
+    maxTokens = MAX_TOKENS,
   ): Promise<string> {
     const req = {
       model: model.key,
       messages,
       temperature: 0,
-      maxTokens: MAX_TOKENS + ((model.effort && THINKING[model.effort]) ?? 0),
+      maxTokens: maxTokens + ((model.effort && THINKING[model.effort]) ?? 0),
       ...(model.effort ? { reasoningEffort: model.effort } : {}),
     };
-    const log = this.o.journal?.ask({ threadId: thread.id }, thread.id, req, "learn");
+    const log = this.o.journal?.ask(
+      threadId ? { threadId } : {},
+      threadId ?? TIDY_TOOL,
+      req,
+      threadId ? "learn" : "tidy",
+    );
     try {
       const res = await this.o.client.chat(req, {
         ...(signal ? { signal } : {}),
@@ -669,6 +760,12 @@ export class Learner {
   private changed(): void {
     for (const l of this.listeners) l();
   }
+}
+
+/** Чем кончилась последняя уборка; не было ни одной — пусто. */
+function lastTidy(store: SessionStore): { tidied?: TidySummary } {
+  const note = store.note(TIDY_TOOL);
+  return note ? { tidied: JSON.parse(note) as TidySummary } : {};
 }
 
 interface Plan {

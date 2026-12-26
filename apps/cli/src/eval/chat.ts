@@ -1,4 +1,4 @@
-import { newId, type SessionStore } from "@harness/core";
+import { type MemoryStore, newId, type SessionStore } from "@harness/core";
 
 /**
  * Готовый чат для набора learn (P6-04): записан заранее, поэтому правда о нём известна точно, а разбор
@@ -8,6 +8,32 @@ export interface ChatTurn {
   user: string;
   calls?: { tool: string; args: Record<string, unknown>; result: string }[];
   agent: string;
+}
+
+/** Запись, которую агент будто бы сделал сам по сообщению `turn` этого чата (набор tidy, P6-06). */
+export interface OldRecord {
+  turn: number;
+  target: "user" | "memory";
+  text: string;
+}
+
+/** Положить записи в память так же, как это делает разбор: со словами человека и чатом в журнале. */
+export function seedRecords(
+  store: SessionStore,
+  memory: MemoryStore,
+  threadId: string,
+  records: OldRecord[],
+): void {
+  const said = store.history(threadId).flatMap(({ item }) => (item.type === "userMessage" ? [item] : []));
+  for (const r of records) {
+    const from = said[r.turn - 1];
+    if (!from) throw new Error(`Запись «${r.text}»: в чате нет сообщения ${r.turn}`);
+    const done = memory.apply(
+      { action: "add", target: r.target, text: r.text },
+      { threadId, turnId: from.turnId, itemId: from.id, quote: from.text },
+    );
+    if (done.isError) throw new Error(`Запись «${r.text}»: ${done.content}`);
+  }
 }
 
 export const chatUsesWeb = (chat: ChatTurn[]): boolean =>

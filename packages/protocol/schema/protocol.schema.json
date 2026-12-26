@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Tulpar AI protocol",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "transport": "JSON-RPC 2.0 over WebSocket (127.0.0.1, one-time ticket) or stdio",
   "clientRequests": {
     "thread/start": {
@@ -2322,7 +2322,8 @@
                 "step",
                 "summary",
                 "memory",
-                "learn"
+                "learn",
+                "tidy"
               ]
             },
             "effort": {
@@ -4164,7 +4165,8 @@
                   "edit",
                   "external",
                   "revert",
-                  "undo"
+                  "undo",
+                  "archive"
                 ]
               },
               "source": {
@@ -4193,6 +4195,9 @@
                 "minLength": 1
               },
               "quote": {
+                "type": "string"
+              },
+              "why": {
                 "type": "string"
               },
               "target": {
@@ -4313,6 +4318,11 @@
               },
               "text": {
                 "type": "string"
+              },
+              "idleDays": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
               }
             },
             "required": [
@@ -4321,6 +4331,36 @@
               "source",
               "path",
               "body"
+            ]
+          }
+        },
+        "archived": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "change": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              }
+            },
+            "required": [
+              "change",
+              "name",
+              "description",
+              "at"
             ]
           }
         }
@@ -5143,6 +5183,52 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "tidying": {
+          "type": "boolean"
+        },
+        "tidied": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            },
+            "removed": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "changed": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "archived": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "files": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "at",
+            "removed",
+            "changed",
+            "archived",
+            "files",
+            "bytes"
+          ]
         }
       },
       "required": [

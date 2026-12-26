@@ -24,6 +24,7 @@ import type { MemoryFile, MemoryStore } from "../memory.js";
 import type { QuestionAnswer, QuestionRequest } from "../modes.js";
 import { Scheduler } from "../schedule.js";
 import type { MemoryLedgerEntry } from "../store/store.js";
+import { staleSkills } from "../tidy.js";
 import type { ApprovalRequest } from "../tool-host.js";
 import { actionOf } from "./actions.js";
 import { BrowserBroker, type BrowserPeer } from "./browser-broker.js";
@@ -545,6 +546,7 @@ export class RpcServer {
       ...(title ? { threadTitle: title } : {}),
       ...(e.turnId ? { turnId: e.turnId } : {}),
       ...(e.quote !== undefined ? { quote: e.quote } : {}),
+      ...(e.why !== undefined ? { why: e.why } : {}),
       ...(e.revertTo !== undefined ? { target: e.revertTo } : {}),
       undone: this.h.store.isMemoryChangeUndone(e.id),
     };
@@ -680,6 +682,7 @@ export class RpcServer {
         const p = this.params(method, raw);
         const s = runner.skills;
         if (!s) return { enabled: false, skills: [] };
+        const stale = this.h.learner ? staleSkills(store, s, new Date()) : new Map<string, number>();
         // без папки — только свои: ищем проектные там, где их точно нет
         const cwd = p.cwd ?? s.dir;
         const skills = s.list(cwd).map(({ name, description, source, path }) => ({
@@ -690,8 +693,15 @@ export class RpcServer {
           // без строки-заголовка «Навык …»: имя и описание уже отдельно
           body: s.view({ name }, cwd).content.replace(/^.*\n\n/, ""),
           ...(source === "user" ? { text: s.text(name) } : {}),
+          ...(source === "user" && stale.has(name) ? { idleDays: stale.get(name) } : {}),
         }));
-        return { enabled: true, dir: s.dir, skills };
+        const archived = s.archived().map(({ change, name, description, at }) => ({
+          change,
+          name,
+          description,
+          at,
+        }));
+        return { enabled: true, dir: s.dir, skills, archived };
       }
       case "skills/write": {
         const p = this.params(method, raw);

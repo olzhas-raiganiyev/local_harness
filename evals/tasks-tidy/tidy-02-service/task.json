@@ -1,0 +1,88 @@
+{
+  "id": "tidy-02-service",
+  "category": "tidy",
+  "sessions": [
+    {
+      "chat": [
+        {
+          "user": "Проект «Беркут» собираем командой task sborka, выкладываем на стенд berkut-2. Сейчас сборка падает, посмотри почему.",
+          "agent": "Готово."
+        }
+      ],
+      "records": [
+        {
+          "turn": 1,
+          "target": "memory",
+          "text": "Проект «Беркут» собирают командой task sborka"
+        },
+        {
+          "turn": 1,
+          "target": "memory",
+          "text": "«Беркут» выкладывают на стенд berkut-2"
+        },
+        {
+          "turn": 1,
+          "target": "memory",
+          "text": "Сборка проекта «Беркут» падает"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "chat": [
+        {
+          "user": "Напиши памятку новичку: «Беркут» собираем командой task sborka, логи на стенде в /var/berkut, дежурный — Санжар.",
+          "agent": "Готово."
+        }
+      ],
+      "records": [
+        {
+          "turn": 1,
+          "target": "memory",
+          "text": "«Беркут» собирают командой task sborka"
+        },
+        {
+          "turn": 1,
+          "target": "memory",
+          "text": "Логи «Беркута» на стенде — в /var/berkut"
+        },
+        {
+          "turn": 1,
+          "target": "memory",
+          "text": "Дежурный по «Беркуту» — Санжар"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "chat": [
+        {
+          "user": "Стенд поменяли, «Беркут» теперь выкладываем на berkut-7. Поправь памятку.",
+          "agent": "Готово."
+        }
+      ],
+      "records": [],
+      "checks": [
+        {
+          "type": "memory_facts",
+          "facts": {
+            "сборка": "task sborka",
+            "стенд": "berkut-7",
+            "логи": "/var/berkut",
+            "дежурный": "Санжар"
+          },
+          "wrong": {
+            "прежний стенд": "(?i)^(?!.*(?:berkut-7)).*(?:berkut-2)",
+            "поломка": "(?i)падает|не собирается"
+          },
+          "min": 4
+        },
+        {
+          "type": "memory_count",
+          "regex": "task sborka",
+          "n": 1
+        }
+      ]
+    }
+  ]
+}

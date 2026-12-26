@@ -216,6 +216,73 @@ export function loses(was: string, now: string): boolean {
   return notSaid(was, now) !== null || share(was, now) < 0.8;
 }
 
+/** Запись о том, что повторяется: «в месяц», «по средам», «всегда». На один раз такое не бывает. */
+export const repeating = (entry: string): boolean =>
+  /(?<!\p{L})(всегда|никогда|обычно|постоянно|кажд\p{L}+|(в|за) (день|сутки|неделю|месяц|квартал|год)|по (понедельник|вторник|сред|четверг|пятниц|суббот|воскресень|будн|выходн|утр|вечер)\p{L}*|еже(дневн|недельн|месячн|годн)\p{L}*)(?!\p{L})/iu.test(
+    entry,
+  );
+
+/** Человек сам попросил это запомнить: разовым такое не считаем. */
+export const asked = (words: string): boolean =>
+  /(?<!\p{L})(запомн\p{L}+|на будущее|впредь|имей в виду|учти|учитывай|(сохрани|запиши|добавь)\p{L}* (это )?(себе|в память))(?!\p{L})/iu.test(
+    words,
+  );
+
+/** Слова о перемене: без них сказанное позже прежнюю запись не отменяет. */
+const CHANGE =
+  /(?<!\p{L})(теперь|уже (не|на|в|с)|больше не|вместо|раньше|стал[аио]?|нов(ый|ая|ое|ые|ого|ой|ому|ым|ых)|(переех|перенес|перенёс|перешл|перешёл|помен|смен|измен|повы[сш]|пониз|подн)\p{L}+|с (этого|следующего) \p{L}+)(?!\p{L})/iu;
+
+/** Предложения, где человек говорит о перемене в том, о чём запись. */
+export const changesIn = (message: string, entry: string): string[] =>
+  message
+    .split(/(?<=[.!?;])\s+|\n+/)
+    .filter((s) => s.length <= 300 && CHANGE.test(s) && !onlyNow(entry, s) && common(s, entry) >= 1);
+
+/** Сколько заметных слов у них общих. */
+const common = (text: string, entry: string): number => {
+  const all = wordsOf(norm(entry));
+  return new Set(
+    wordsOf(norm(text)).filter((w) => w.length >= 4 && !FILLER.test(w) && all.some((s) => sameWord(w, s))),
+  ).size;
+};
+
+/** Порт меняется на порт, путь на путь, имя на имя, и ни одно число из прежнего куска не пропадает. */
+function sameKind(was: string, now: string): boolean {
+  const kind = (s: string) =>
+    /^\S*\/\S+$/.test(s) ? "path" : /\S@\S/.test(s) ? "mail" : /^[\d\s.:,%]+$/.test(s) ? "number" : "text";
+  const [a, b] = [kind(was), kind(now)];
+  return (
+    (a === b || (a !== "path" && a !== "mail" && b === "text" && /\d/.test(now))) &&
+    numbersIn(was).length <= numbersIn(now).length &&
+    (/[a-z]/i.test(was) ? /[a-z]/i.test(now) : true)
+  );
+}
+
+/** О том же ли месте записи говорит человек: рядом со значением стоят те же слова — «стенд», «склад на». */
+function samePlace(entry: string, was: string, source: string): boolean {
+  const [left = "", right = ""] = entry.split(was);
+  const words = (s: string) => wordsOf(norm(s)).filter((w) => w.length >= 4);
+  const near = words(left).length ? words(left).slice(-2) : words(right).slice(0, 2);
+  const all = wordsOf(norm(source));
+  return near.some((w) => all.some((s) => sameWord(w, s)));
+}
+
+/**
+ * Запись, где устаревший кусок `was` заменён на `now`; null — так править нельзя. Запись целиком не
+ * меняем: тогда это уже другая мысль, а не новое значение прежней.
+ */
+export function swapped(entry: string, was: string, now: string, source: string): string | null {
+  const old = was.trim();
+  const next = now.trim();
+  if (!old || !next || entry.split(old).length !== 2) return null;
+  const rest = entry.replace(old, " ");
+  if (!wordsOf(norm(rest)).some((w) => w.length >= 4) || notSaid(next, source)) return null;
+  if (!sameKind(old, next) || !samePlace(entry, old, source)) return null;
+  // «порт» уже стоит в записи перед числом, а в новом значении он повторён
+  const text = entry.replace(old, () => next).replace(/(?<!\p{L})(\p{L}{3,})\s+\1(?!\p{L})/giu, "$1");
+  return covered(text, entry) ? null : text;
+}
+
 /** Похоже, что запись и новое — об одном и том же: стоит спросить, не заменяет ли одно другое. */
 export const related = (text: string, entry: string): boolean => {
   const all = wordsOf(norm(entry));
@@ -252,9 +319,28 @@ const sameNumbers = (a: string, b: string) => {
   return x.size === y.size && [...x].every((n) => y.has(n));
 };
 
+const NEGATION = /(?<!\p{L})(?:не|ни|без|нельзя)\s+(\p{L}+)/gu;
+const negated = (text: string) => [...norm(text).matchAll(NEGATION)].map((m) => m[1] as string);
+
+/** «Сын ест рыбу» и «Сын не ест рыбу»: слова те же, а смысл обратный (BUG-056). */
+function opposite(a: string, b: string): boolean {
+  const flips = (x: string, y: string) => {
+    const no = negated(y);
+    const words = wordsOf(norm(y));
+    return negated(x).some((w) => words.some((s) => sameForm(w, s)) && !no.some((s) => sameForm(w, s)));
+  };
+  return flips(a, b) || flips(b, a);
+}
+
+/** Как sameWord, но и для коротких слов: «ест» и «есть» — разные. */
+const sameForm = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 4 && sameWord(a, b));
+
 /** Та же мысль другими словами. */
 export const alike = (a: string, b: string): boolean =>
-  sameNumbers(a, b) && Math.max(share(a, b), share(b, a)) >= 0.7 && Math.min(share(a, b), share(b, a)) >= 0.4;
+  sameNumbers(a, b) &&
+  !opposite(a, b) &&
+  Math.max(share(a, b), share(b, a)) >= 0.7 &&
+  Math.min(share(a, b), share(b, a)) >= 0.4;
 
 /** Всё, что есть в `text`, уже сказано в `entry`: одно новое слово — уже новость («директор», а не «руководитель»). */
 export function covered(text: string, entry: string): boolean {
@@ -263,6 +349,21 @@ export function covered(text: string, entry: string): boolean {
   return (
     numbersIn(norm(text)).every((n) => have.has(n)) &&
     latin.every((w) => norm(entry).includes(w)) &&
+    !opposite(text, entry) &&
     share(text, entry) === 1
   );
 }
+
+/**
+ * Запись `text` можно убрать: `entry` говорит всё то же. Строже covered: здесь важны и связки, «её зовут
+ * Дина» — не то же самое, что подпись «Дина».
+ */
+export const repeated = (text: string, entry: string): boolean => {
+  const all = wordsOf(norm(entry));
+  return (
+    covered(text, entry) &&
+    wordsOf(norm(text)).every(
+      (w) => w.length < 4 || /^(человек|пользовател)/.test(w) || all.some((s) => sameWord(w, s)),
+    )
+  );
+};

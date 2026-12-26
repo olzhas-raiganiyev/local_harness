@@ -65,8 +65,8 @@ export const LogEntry = z.discriminatedUnion("kind", [
     model: z.string(),
     /** Адрес, по которому ушёл запрос. */
     server: z.string(),
-    /** Шаг хода, резюме длинной переписки, вопрос «что сохранить в память» или разбор законченного чата. */
-    purpose: z.enum(["step", "summary", "memory", "learn"]),
+    /** Шаг хода, резюме длинной переписки, вопрос «что сохранить в память» разбор законченного чата или уборка памяти. */
+    purpose: z.enum(["step", "summary", "memory", "learn", "tidy"]),
     effort: ReasoningEffort.optional(),
     maxTokens: z.number().optional(),
     /** Сколько сообщений в запросе и сколько из них не было в предыдущем. */

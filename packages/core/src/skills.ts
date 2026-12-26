@@ -28,6 +28,8 @@ const MAX_DESCRIPTION = 1024;
 /** Описание в навыке, который пишет агент: список лежит в префиксе каждого треда. */
 const MAX_OWN_DESCRIPTION = 300;
 const MAX_FILE = 20_000;
+/** Правок навыков за годы наберутся сотни: журнал нужен весь. */
+const LOG_ALL = 10_000;
 /** Список в префиксе: дальше — только имена. */
 const MAX_LIST = 3_000;
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -381,6 +383,81 @@ export class SkillStore {
     return this.ledger ? this.ledger.transaction(run) : run();
   }
 
+  /**
+   * Навыки, которые ведёт только агент: файл завёл он, и человек его не трогал. Для них — последняя правка:
+   * уборка (P6-06) чужое и поправленное человеком не убирает.
+   */
+  agentOwned(): Map<string, MemoryLedgerEntry> {
+    const last = new Map<string, MemoryLedgerEntry>();
+    const human = new Set<string>();
+    for (const e of this.log(LOG_ALL)) {
+      if (!last.has(e.path)) last.set(e.path, e);
+      if (e.source !== "agent") human.add(e.path);
+    }
+    const out = new Map<string, MemoryLedgerEntry>();
+    for (const [path, e] of last) {
+      const name = path.split(sep).at(-2) ?? "";
+      if (!human.has(path) && e.after !== null && e.after === this.text(name)) out.set(name, e);
+    }
+    return out;
+  }
+
+  /** Убрать давно не нужный навык из списка. Текст остаётся в журнале; false — в папке есть что-то ещё. */
+  archive(name: string, why: string): boolean {
+    const path = join(this.dir, name, FILE);
+    const p = parseSkill(this.text(name));
+    if (typeof p === "string" || otherFiles(dirname(path)).length) return false;
+    const run = () => {
+      writeLedgered(this.ledger, path, null, {
+        action: "archive",
+        source: "agent",
+        entryBefore: `${name}: ${p.description}`,
+        why,
+      });
+      dropEmpty(path);
+    };
+    if (this.ledger) this.ledger.transaction(run);
+    else run();
+    return true;
+  }
+
+  archived(): ArchivedSkill[] {
+    const seen = new Set<string>();
+    return this.log(LOG_ALL).flatMap((e) => {
+      const name = e.path.split(sep).at(-2) ?? "";
+      if (seen.has(name)) return [];
+      seen.add(name);
+      if (e.action !== "archive" || e.before === null || readRaw(e.path) !== null) return [];
+      const p = parseSkill(e.before);
+      if (typeof p === "string") return [];
+      return [{ change: e.id, name, description: p.description, text: e.before, at: e.at }];
+    });
+  }
+
+  /** Навык из архива снова нужен: возвращает сам агент, поэтому навык остаётся его (P6-06). */
+  restore(name: string, why: string): boolean {
+    const old = this.archived().find((a) => a.name === name);
+    if (!old) return false;
+    const path = join(this.dir, name, FILE);
+    const born = this.log(LOG_ALL).find((e) => e.path === path && e.quote !== undefined);
+    const run = () =>
+      writeLedgered(this.ledger, path, old.text, {
+        action: "undo",
+        source: "agent",
+        revertTo: old.change,
+        entryAfter: `${name}: ${old.description}`,
+        why,
+        // слова человека остаются при навыке: по ним разбор чатов узнаёт, что навык записал он
+        ...(born?.quote !== undefined ? { quote: born.quote } : {}),
+        ...(born?.threadId ? { threadId: born.threadId } : {}),
+        ...(born?.turnId ? { turnId: born.turnId } : {}),
+        ...(born?.itemId ? { itemId: born.itemId } : {}),
+      });
+    if (this.ledger) this.ledger.transaction(run);
+    else run();
+    return true;
+  }
+
   /** Журнал правок своих навыков, новые сверху. */
   log(limit?: number): MemoryLedgerEntry[] {
     return this.ledger?.memoryLogIn([this.dir], limit) ?? [];
@@ -397,6 +474,16 @@ export class SkillStore {
     );
     dropEmpty(path);
   }
+}
+
+/** Навык в архиве: файла нет, текст лежит в журнале (P6-06). */
+export interface ArchivedSkill {
+  /** Правка журнала: её отмена возвращает навык. */
+  change: number;
+  name: string;
+  description: string;
+  text: string;
+  at: string;
 }
 
 /** Навыка больше нет — пустая папка не нужна; с другими файлами остаётся. */

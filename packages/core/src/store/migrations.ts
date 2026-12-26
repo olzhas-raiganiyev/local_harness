@@ -213,6 +213,11 @@ const MIGRATIONS: Array<string | ((db: DatabaseSync) => void)> = [
     addColumn(db, "threads", "learned", "TEXT");
     addColumn(db, "memory_ledger", "quote", "TEXT");
   },
+  // P6-06: почему уборка изменила запись и когда она была
+  (db) => {
+    addColumn(db, "memory_ledger", "why", "TEXT");
+    db.exec("CREATE TABLE IF NOT EXISTS notes (name TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

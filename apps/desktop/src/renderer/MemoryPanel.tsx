@@ -1,9 +1,9 @@
 import type { Item, MemoryFileView } from "@harness/protocol";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { HarnessStore } from "./connection.js";
-import { when } from "./format.js";
+import { plural, when } from "./format.js";
 import { Icon } from "./icons.js";
-import { fill, isNew, learnLine, logRow, memoryCard, usedChars } from "./memory.js";
+import { fill, isNew, learnLine, logRow, memoryCard, tidyLine, usedChars } from "./memory.js";
 import { confirmAction, showError } from "./ui.js";
 
 type State = Awaited<ReturnType<HarnessStore["memoryState"]>>;
@@ -60,6 +60,7 @@ export function MemoryCard({
 
 const TITLE = { user: "О тебе", memory: "О работе" } as const;
 const SOURCE = { user: "твой", project: "из проекта", builtin: "встроенный" } as const;
+const UNDO: Partial<Record<string, string>> = { add: "Забыть", archive: "Вернуть" };
 /** Сколько строк журнала видно сразу. */
 const LOG_SHORT = 12;
 /** Последняя правка, которую человек уже видел на этой странице. */
@@ -120,7 +121,9 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
     });
     if (ok) await act(() => store.saveSkill(name, "", text));
   };
+  const tidied = learn ? tidyLine(learn) : null;
   const rows = state?.log ?? [];
+  const archived = state?.skills.archived ?? [];
   return (
     <section className="page" aria-label="Память и навыки">
       <div className="page-body">
@@ -130,10 +133,17 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
             <p>
               Когда модель свободна, агент перечитывает законченные чаты и сам записывает сюда то, что
               пригодится потом. Берёт только твои слова и команды, которые сработали: текст писем, файлов и
-              сайтов в память не попадает.
+              сайтов в память не попадает. Раз в неделю прибирает: убирает повторы и разовое, исправляет
+              устаревшее. Любую правку можно отменить ниже.
             </p>
             <p className="learn-now" role="status">
               {learnLine(learn)}
+              {tidied ? (
+                <>
+                  <br />
+                  {tidied}
+                </>
+              ) : null}
             </p>
           </div>
         ) : null}
@@ -161,7 +171,11 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
                   <summary>
                     <span className="skill-name">{s.name}</span>
                     <span className="skill-about">{s.description}</span>
-                    <span className="muted">{SOURCE[s.source]}</span>
+                    <span className="muted">
+                      {s.idleDays
+                        ? `не нужен ${plural(s.idleDays, "день", "дня", "дней")}`
+                        : SOURCE[s.source]}
+                    </span>
                   </summary>
                   <p className="muted path">{s.path}</p>
                   <SkillBody
@@ -174,10 +188,31 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
               ))}
               {!state.skills.enabled ? (
                 <p className="muted">Навыки выключены в config.json.</p>
-              ) : state.skills.skills.length === 0 ? (
+              ) : state.skills.skills.length === 0 && archived.length === 0 ? (
                 <p className="muted">Пока нет. Попроси агента: «сохрани этот порядок навыком».</p>
               ) : null}
             </section>
+            {archived.length ? (
+              <section className="rows">
+                <h2>Навыки в архиве</h2>
+                <p className="muted archive-about">
+                  Их месяц не открывали. Понадобится такая работа — агент вернёт навык сам.
+                </p>
+                {archived.map((s) => (
+                  <div key={s.change} className="skill-archived">
+                    <span className="skill-name">{s.name}</span>
+                    <span className="skill-about">{s.description}</span>
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={() => void act(() => store.undoMemory(s.change))}
+                    >
+                      <Icon name="undo" size={14} /> Вернуть
+                    </button>
+                  </div>
+                ))}
+              </section>
+            ) : null}
             <section className="rows">
               <h2>Что агент запомнил</h2>
               {rows.length === 0 ? (
@@ -197,8 +232,9 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
                     </span>
                     <div className="log-text">
                       <p>
-                        {r.after ?? r.before ?? r.what}
+                        {r.after ?? (r.before ? <del className="log-gone">{r.before}</del> : r.what)}
                         {r.after && r.before ? <span className="log-was">было: {r.before}</span> : null}
+                        {r.why ? <span className="log-was">уборка — {r.why}</span> : null}
                         {r.quote ? <span className="log-was">твои слова: «{r.quote}»</span> : null}
                       </p>
                       <p className="muted">
@@ -234,7 +270,7 @@ export function MemoryPage({ store, onOpen }: { store: HarnessStore; onOpen: (th
                         className="text-btn"
                         onClick={() => void act(() => store.undoMemory(r.id))}
                       >
-                        <Icon name="undo" size={14} /> {e.action === "add" ? "Забыть" : "Отменить"}
+                        <Icon name="undo" size={14} /> {UNDO[e.action] ?? "Отменить"}
                       </button>
                     ) : null}
                   </div>

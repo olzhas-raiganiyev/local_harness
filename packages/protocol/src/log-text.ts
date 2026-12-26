@@ -103,6 +103,8 @@ const shortPath = (text: string) => text.replace(/^\/(?:[^/\n]+\/){3,}(?=[^/\n]+
 
 /** Разбор чата идёт без модели-исполнителя, но в журнале он такой же шаг, как инструмент (P6-05). */
 export const LEARN_TOOL = "learn";
+/** Еженедельная уборка памяти и навыков (P6-06). */
+export const TIDY_TOOL = "tidy";
 
 export function logTitle(e: LogEntry): string {
   switch (e.kind) {
@@ -114,6 +116,7 @@ export function logTitle(e: LogEntry): string {
         summary: ": сжать переписку",
         memory: ": что сохранить в память",
         learn: ": разбор чата",
+        tidy: ": уборка памяти",
       }[e.purpose];
       return `Запрос к ${modelName(e.model)}${what}`;
     }
@@ -125,6 +128,7 @@ export function logTitle(e: LogEntry): string {
       return PROBLEMS[e.code] ?? "Ошибка модели";
     case "tool":
       if (e.tool === LEARN_TOOL) return "Чат разобран";
+      if (e.tool === TIDY_TOOL) return "Память прибрана";
       return e.ok ? e.tool : `${e.tool}: не вышло`;
     case "action": {
       const value =

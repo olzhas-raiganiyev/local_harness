@@ -316,6 +316,7 @@ export async function openHarness(opts: HarnessOptions): Promise<Harness> {
           model: modelNow,
           effort: reasoningEffort,
           journal,
+          ...(opts.dbPath === ":memory:" ? {} : { home: join(opts.dbPath, "..") }),
           ...(journal ? { onError: (e: unknown) => journal.failure(e) } : {}),
         })
       : undefined;

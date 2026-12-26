@@ -197,7 +197,7 @@ export class HarnessStore {
     client.onNotification("schedule/changed", ({ schedules }) => this.set({ schedules }));
     client.onNotification("learn/changed", (learn) =>
       // разбор закончился — открытая страница памяти перечитает записи
-      this.set({ learn, ...(learn.now ? {} : { memoryRev: this.snap.memoryRev + 1 }) }),
+      this.set({ learn, ...(learn.now || learn.tidying ? {} : { memoryRev: this.snap.memoryRev + 1 }) }),
     );
     client.onNotification("schedule/notice", (n) => {
       for (const l of this.noticeListeners) l(n);

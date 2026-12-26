@@ -74,7 +74,7 @@ export interface MemoryResult {
 }
 
 /** Откуда правка — для журнала. */
-export type MemoryOrigin = Pick<MemoryChange, "threadId" | "turnId" | "itemId" | "quote">;
+export type MemoryOrigin = Pick<MemoryChange, "threadId" | "turnId" | "itemId" | "quote" | "why">;
 
 const digest = (entries: string[]) => createHash("sha256").update(entries.join("\n")).digest("hex");
 const usedChars = (entries: string[]) => entries.join("\n").length;

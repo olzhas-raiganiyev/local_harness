@@ -28,7 +28,7 @@ export const MemoryLogEntry = z.object({
   kind: z.enum(["user", "memory", "skill"]),
   /** Имя файла памяти или навыка. */
   name: z.string(),
-  action: z.enum(["add", "replace", "remove", "edit", "external", "revert", "undo"]),
+  action: z.enum(["add", "replace", "remove", "edit", "external", "revert", "undo", "archive"]),
   source: z.enum(["agent", "user", "external"]),
   before: z.string().optional(),
   after: z.string().optional(),
@@ -38,6 +38,8 @@ export const MemoryLogEntry = z.object({
   turnId: TurnId.optional(),
   /** Слова человека, на которых держится запись: агент сделал её сам, разбирая чат (0.25.0). */
   quote: z.string().optional(),
+  /** Почему запись изменила еженедельная уборка (0.26.0). */
+  why: z.string().optional(),
   /** revert — к состоянию после какой правки; undo — какую правку отменили. */
   target: z.number().int().optional(),
   /** Эту правку уже отменили. */
@@ -45,12 +47,29 @@ export const MemoryLogEntry = z.object({
 });
 export type MemoryLogEntry = z.infer<typeof MemoryLogEntry>;
 
+/** Чем кончилась последняя уборка памяти (0.26.0, P6-06). */
+export const TidySummary = z.object({
+  at: Timestamp,
+  /** Записи: убраны и исправлены. */
+  removed: z.number().int(),
+  changed: z.number().int(),
+  /** Навыки, ушедшие в архив. */
+  archived: z.number().int(),
+  /** Старые копии картинок, расшифровки и выводы команд. */
+  files: z.number().int(),
+  bytes: z.number().int(),
+});
+export type TidySummary = z.infer<typeof TidySummary>;
+
 /** Разбор законченных чатов (0.25.0, P6-05). */
 export const LearnState = z.object({
   /** Чат, который агент разбирает сейчас. */
   now: z.object({ threadId: ThreadId, title: z.string() }).optional(),
   /** Сколько чатов ещё не разобрано. */
   waiting: z.number().int().nonnegative(),
+  /** Сейчас идёт уборка (0.26.0). */
+  tidying: z.boolean().optional(),
+  tidied: TidySummary.optional(),
 });
 export type LearnState = z.infer<typeof LearnState>;
 
@@ -296,8 +315,16 @@ export const ClientRequests = {
           body: z.string(),
           /** Файл дословно — для ручной правки; только у своих навыков (0.25.0). */
           text: z.string().optional(),
+          /** Сколько дней навыком не пользовались, если уже больше двух недель; потом он уйдёт в архив (0.26.0). */
+          idleDays: z.number().int().optional(),
         }),
       ),
+      /** Навыки в архиве: `memory/undo` с номером `change` вернёт навык (0.26.0). */
+      archived: z
+        .array(
+          z.object({ change: z.number().int(), name: z.string(), description: z.string(), at: Timestamp }),
+        )
+        .optional(),
     }),
   },
   /** Правка своего навыка целиком (0.25.0); пустой `text` — удалить, `base` — что видел пользователь. */

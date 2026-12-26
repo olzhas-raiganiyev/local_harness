@@ -7,12 +7,13 @@ import {
   readFileSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeWs, type Ws } from "./__tests__/helpers.js";
-import { clock, findFfmpeg, transcriptLines, whisperModel } from "./audio.js";
+import { clock, findFfmpeg, stored, transcriptLines, whisperModel } from "./audio.js";
 import { documentsProject, envPython } from "./documents.js";
 import { defaultSandbox, noSandbox } from "./sandbox.js";
 import { agentTemp } from "./temp.js";
@@ -68,6 +69,19 @@ it("не установлено — говорит, какой командой 
   } finally {
     own.cleanup();
   }
+});
+
+describe("готовый ответ на диске", () => {
+  it("второй раз не считается, а дата файла обновляется: уборка видит, что он ещё нужен", async () => {
+    const file = join(ws.dir, "transcripts", "a.json");
+    let made = 0;
+    const make = async () => ({ n: ++made });
+    expect(await stored(file, make)).toEqual({ n: 1 });
+    const old = new Date(Date.now() - 40 * 24 * 60 * 60_000);
+    utimesSync(file, old, old);
+    expect(await stored(file, make)).toEqual({ n: 1 });
+    expect(Date.now() - statSync(file).mtimeMs).toBeLessThan(60_000);
+  });
 });
 
 /** Окружение, где вместо Python — скрипт: проверяем хост, а не распознавание. */

@@ -57,32 +57,46 @@ export type NudgeKind = keyof typeof NUDGE_TEXT;
 /** Длиннее в записку не кладём: такой навык модель откроет сама. */
 const MAX_HINT = 4_000;
 
+/** Самый похожий на эту работу навык; undefined — похожего нет. */
+function nearest<T extends { name: string; description: string; text: string }>(
+  message: string,
+  skills: T[],
+): T | undefined {
+  let best: { skill: T; score: number } | undefined;
+  for (const skill of skills) {
+    // порядок — слова человека о той же работе; у навыков самого агента тело слишком общее
+    const about = `${skill.name} ${skill.description}\n${skill.text.match(/^> .*$/gm)?.join("\n") ?? ""}`;
+    const score = sameWork(message, about, skill.text);
+    if (score > (best?.score ?? 0)) best = { skill, score };
+  }
+  return best?.skill;
+}
+
 /**
  * Записка со своим навыком для такой же работы (P6-05): по строке в общем списке Qwen4 открывал его через
  * раз и подбирал всё заново. Уже открыт или подсказан в этом чате — null.
  */
 export function skillHint(message: string, skills: SkillStore, entries: HistoryEntry[]): string | null {
-  let best = { name: "", score: 0 };
-  for (const s of skills.list(skills.dir)) {
-    if (s.source !== "user") continue;
-    const text = skills.text(s.name);
-    // порядок — слова человека о той же работе; у навыков самого агента тело слишком общее
-    const score = sameWork(
-      message,
-      `${s.name} ${s.description}\n${text.match(/^> .*$/gm)?.join("\n") ?? ""}`,
-      text,
-    );
-    if (score > best.score) best = { name: s.name, score };
-  }
+  const live = nearest(
+    message,
+    skills
+      .list(skills.dir)
+      .flatMap((s) => (s.source === "user" ? [{ ...s, text: skills.text(s.name) }] : [])),
+  );
+  // раз в месяц закрывают и месяц: навык к этому времени уже в архиве, но работа всё та же
+  const archived = live ? undefined : nearest(message, skills.archived());
+  const best = live ?? archived;
+  if (!best) return null;
+  const { name } = best;
   const known = ({ item }: HistoryEntry) =>
-    (item.type === "nudge" && item.kind === "skillHint" && item.text.includes(` ${best.name}.`)) ||
-    (item.type === "toolCall" && item.tool === SKILL_VIEW && item.arguments.includes(`"${best.name}"`));
-  if (!best.score || entries.some(known)) return null;
-  const body = skills.view({ name: best.name }, skills.dir).content;
-  const shown =
-    body.length > MAX_HINT ? `Он длинный: открой его через skill_view, name: ${best.name}.` : body;
+    (item.type === "nudge" && item.kind === "skillHint" && item.text.includes(` ${name}.`)) ||
+    (item.type === "toolCall" && item.tool === SKILL_VIEW && item.arguments.includes(`"${name}"`));
+  if (entries.some(known)) return null;
+  if (archived && !skills.restore(name, "снова понадобился")) return null;
+  const body = skills.view({ name }, skills.dir).content;
+  const shown = body.length > MAX_HINT ? `Он длинный: открой его через skill_view, name: ${name}.` : body;
   return NUDGE_TEXT.skillHint
-    .replace("{name}", best.name)
+    .replace("{name}", name)
     .replace("{body}", () => shown)
     .replace("{task}", () => message.slice(0, 600));
 }

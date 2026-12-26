@@ -66,8 +66,11 @@ export const RECOVERY_TURN_ERROR = "Харнесс был перезапущен
 /** Запись журнала памяти (P3-03): что было, что стало и откуда. */
 export interface MemoryChange {
   path: string;
-  /** edit — ручная правка в UI; external — файл правили не через харнесс; revert — откат; undo — отмена одной правки. */
-  action: "add" | "replace" | "remove" | "edit" | "external" | "revert" | "undo";
+  /**
+   * edit — ручная правка в UI; external — файл правили не через харнесс; revert — откат; undo — отмена одной
+   * правки; archive — навык давно не нужен (P6-06).
+   */
+  action: "add" | "replace" | "remove" | "edit" | "external" | "revert" | "undo" | "archive";
   source: "agent" | "user" | "external";
   /** Файл целиком до и после; null — файла нет. */
   before: string | null;
@@ -79,6 +82,8 @@ export interface MemoryChange {
   itemId?: string;
   /** Слова человека, на которых держится запись; есть только у разбора чатов (P6-05). */
   quote?: string;
+  /** Почему правку сделала уборка (P6-06). */
+  why?: string;
   /** revert — к состоянию после какой записи; undo — какую запись отменили. */
   revertTo?: number;
 }
@@ -388,6 +393,71 @@ export class SessionStore {
 
   setLearned(threadId: string, until: string): void {
     this.run("UPDATE threads SET learned = ? WHERE id = ?", until, threadId);
+  }
+
+  // ───────────────────────── уборка (P6-06) ─────────────────────────
+
+  /** Заметка приложения о себе: когда была уборка и чем кончилась. */
+  note(name: string): string | undefined {
+    const row = this.stmt("SELECT value FROM notes WHERE name = ?").get(name);
+    return (row as { value: string } | undefined)?.value;
+  }
+
+  setNote(name: string, value: string): void {
+    this.run(
+      "INSERT INTO notes (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+      name,
+      value,
+    );
+  }
+
+  /**
+   * Что человек писал в чатах, по порядку. Поручения помощнику пишет агент, а первое сообщение задачи по
+   * расписанию отправляет приложение: их здесь нет.
+   */
+  humanMessages(): Array<Extract<Item, { type: "userMessage" }>> {
+    const rows = this.stmt(
+      `SELECT i.data FROM items i JOIN threads t ON t.id = i.thread_id
+       WHERE i.type = 'userMessage' AND i.done = 1 AND t.parent IS NULL AND (t.schedule IS NULL OR
+         i.turn_id <> (SELECT id FROM turns WHERE thread_id = t.id ORDER BY rowid LIMIT 1))`,
+    ).all() as Array<{ data: string }>;
+    return rows
+      .map((r) => JSON.parse(r.data) as Extract<Item, { type: "userMessage" }>)
+      .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  }
+
+  /** Когда каждый навык последний раз открывали или подсказывали. */
+  skillUses(): Map<string, string> {
+    const rows = this.stmt(
+      `SELECT data FROM items WHERE (type = 'toolCall' AND data LIKE '%"skill_view"%')
+         OR (type = 'nudge' AND data LIKE '%"skillHint"%')`,
+    ).all() as Array<{ data: string }>;
+    const out = new Map<string, string>();
+    for (const r of rows) {
+      const item = JSON.parse(r.data) as Item;
+      const name =
+        item.type === "toolCall" && item.tool === "skill_view" && item.status === "completed"
+          ? /"name"\s*:\s*"([^"]+)"/.exec(item.arguments)?.[1]
+          : item.type === "nudge" && item.kind === "skillHint"
+            ? /из навыка ([a-z0-9-]+)/.exec(item.text)?.[1]
+            : undefined;
+      if (name && item.createdAt > (out.get(name) ?? "")) out.set(name, item.createdAt);
+    }
+    return out;
+  }
+
+  /** Имена картинок и сохранённых выводов, на которые ссылаются чаты, где что-то было после `since`. */
+  filesInUse(since: string): Set<string> {
+    const rows = this.stmt(
+      `SELECT i.data FROM items i JOIN threads t ON t.id = i.thread_id
+       WHERE i.type = 'toolCall' AND t.updated_at >= ?
+         AND (i.data LIKE '%/images/%' OR i.data LIKE '%/tool-output/%')`,
+    ).all(since) as Array<{ data: string }>;
+    return new Set(
+      rows.flatMap((r) =>
+        [...r.data.matchAll(/\/(?:images|tool-output)\/([\w.-]+\.(?:jpg|txt))/g)].map((m) => m[1] as string),
+      ),
+    );
   }
 
   archiveThread(threadId: string): void {
@@ -754,7 +824,7 @@ export class SessionStore {
 
   addMemoryChange(c: MemoryChange): number {
     const r = this.stmt(
-      "INSERT INTO memory_ledger (at, path, action, source, before, after, entry_before, entry_after, thread_id, turn_id, item_id, revert_to, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO memory_ledger (at, path, action, source, before, after, entry_before, entry_after, thread_id, turn_id, item_id, revert_to, quote, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       this.iso(),
       c.path,
@@ -769,6 +839,7 @@ export class SessionStore {
       c.itemId ?? null,
       c.revertTo ?? null,
       c.quote ?? null,
+      c.why ?? null,
     );
     return Number(r.lastInsertRowid);
   }
@@ -1228,6 +1299,7 @@ interface MemoryRow {
   item_id: string | null;
   revert_to: number | null;
   quote: string | null;
+  why: string | null;
 }
 
 function toMemoryEntry(r: MemoryRow): MemoryLedgerEntry {
@@ -1246,6 +1318,7 @@ function toMemoryEntry(r: MemoryRow): MemoryLedgerEntry {
     ...(r.item_id !== null ? { itemId: r.item_id } : {}),
     ...(r.revert_to !== null ? { revertTo: r.revert_to } : {}),
     ...(r.quote !== null ? { quote: r.quote } : {}),
+    ...(r.why !== null ? { why: r.why } : {}),
   };
 }
 

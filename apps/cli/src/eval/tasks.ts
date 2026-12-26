@@ -10,7 +10,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { ChatTurn } from "./chat.js";
+import type { ChatTurn, OldRecord } from "./chat.js";
 import { type Check, expandHome } from "./graders.js";
 
 export interface Task {
@@ -39,6 +39,8 @@ export interface TaskSession {
   next?: string[];
   /** Вместо prompt — готовый чат, который кладётся в базу как есть: модель не вызывается (набор learn). */
   chat?: ChatTurn[];
+  /** Что агент записал в память, разбирая этот чат: здесь уборке есть что проверять (набор tidy). */
+  records?: OldRecord[];
   checks?: Check[];
   max_steps?: number;
   reference_answer?: string;
@@ -60,6 +62,7 @@ export interface SessionPlan {
   prompt: string;
   next?: string[];
   chat?: ChatTurn[];
+  records?: OldRecord[];
   checks: Check[];
   max_steps?: number;
   reference_answer?: string;
